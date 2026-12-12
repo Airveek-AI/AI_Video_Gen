@@ -1,0 +1,37 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter Variable", Inter, sans-serif;
+  --color-canvas: oklch(0.985 0.001 106.423);
+  --color-ink: oklch(0.147 0.004 49.25);
+  --color-muted: #74716b;
+  --color-surface: oklch(0.97 0.001 106.424);
+  --color-line: #e6e4e0;
+  --color-brand: oklch(0.897 0.196 126.665);
+  --color-brand-ink: oklch(0.405 0.101 131.063);
+  --color-brand-hover: oklch(0.86 0.197 126.665);
+}
+
+@layer base {
+  html { color-scheme: light; }
+  body { @apply bg-canvas font-sans text-ink antialiased; }
+  button:enabled { cursor: pointer; }
+  :is(button, a, video):focus-visible {
+    outline: 2px solid #79ae30;
+    outline-offset: 2px;
+  }
+}
+
+@keyframes auth-appear {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes sidebar-enter {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+
+@keyframes sidebar-exit {
+  to { transform: translateX(-100%); }
+}

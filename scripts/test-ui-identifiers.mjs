@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+import ts from "typescript";
+
+const app = new URL("../app/", import.meta.url);
+// A small set of useful DevTools entry points, not an ID requirement on every tag.
+const keyIds = ["video-editor", "sidebar", "composer", "send-prompt", "profile-settings", "upgrade-dialog"];
+const kebabCase = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+test("key UI elements have IDs and literal IDs are unique kebab-case", () => {
+  const findings = [];
+  const literals = new Map();
+  const files = readdirSync(app, { recursive: true }).filter((file) => file.endsWith(".tsx"));
+
+  for (const file of files) {
+    const source = ts.createSourceFile(file, readFileSync(new URL(file, app), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    function visit(node) {
+      if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+        const id = node.attributes.properties.find((attr) => ts.isJsxAttribute(attr) && attr.name.getText(source) === "id");
+        const at = `${file}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`;
+        if (id?.initializer && ts.isStringLiteral(id.initializer)) {
+          const value = id.initializer.text;
+          if (!kebabCase.test(value)) findings.push(`${at} invalid id: ${value}`);
+          if (literals.has(value)) findings.push(`${at} duplicate id "${value}" (first at ${literals.get(value)})`);
+          literals.set(value, at);
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  for (const id of keyIds) {
+    if (!literals.has(id)) findings.push(`Missing key UI id "${id}"`);
+  }
+  assert.deepEqual(findings, []);
+});

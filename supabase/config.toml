@@ -1,0 +1,15 @@
+project_id = "airveek"
+
+# Supabase Auth signs each request. The function verifies that signature
+# before parsing the request or contacting Brevo.
+[functions.send-otp]
+verify_jwt = false
+
+# Before sign-in: the browser has no user JWT. The function validates the
+# request and uses a database-backed challenge, not CORS, for authentication.
+[functions.email-code]
+verify_jwt = false
+
+# Verify the bearer token with Auth before authorizing the delete.
+[functions.delete-account]
+verify_jwt = false
