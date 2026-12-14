@@ -1,0 +1,490 @@
+-- Integration regression test for video jobs. Uses only synthetic accounts and rolls back all changes.
+-- Run: psql -v ON_ERROR_STOP=1 -f supabase/tests/videos.sql
+begin;
+
+create function pg_temp.u(n integer) returns uuid language sql immutable as $$
+  select ('00000000-0000-4000-8000-00000000e00' || n)::uuid
+$$;
+
+create function pg_temp.a(n text) returns uuid language sql as $$
+  select current_setting('test.' || n)::uuid
+$$;
+
+insert into auth.users (id, email, email_confirmed_at)
+select pg_temp.u(n), 'videos-' || n || '@example.invalid', now() from generate_series(1, 9) as n;
+
+create function pg_temp.as_user(p_user uuid) returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claim.sub', p_user::text, true);
+  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'role', 'authenticated')::text, true);
+end $$;
+
+create function pg_temp.expect(actual text, expected text) returns void language plpgsql as $$
+begin
+  if actual is distinct from expected then
+    raise exception 'Expected [%] but got [%]', expected, actual;
+  end if;
+end $$;
+
+create function pg_temp.expect_like(actual text, pattern text) returns void language plpgsql as $$
+begin
+  if actual not like pattern then
+    raise exception 'Expected like [%] but got [%]', pattern, actual;
+  end if;
+end $$;
+
+create function pg_temp.try_sql(q text) returns text language plpgsql as $$
+begin
+  execute q;
+  return 'OK';
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end $$;
+
+create function pg_temp.create_video(p_user uuid, p_files text, p_prompt text default 'Hello', p_style text default null, p_cap bigint default 9663676416)
+returns jsonb language plpgsql as $$
+begin
+  return public.airveek_create_video(p_user, p_prompt, p_style, p_files::jsonb, p_cap);
+end $$;
+
+create function pg_temp.try_create(p_user uuid, p_files text, p_prompt text default 'Hello', p_style text default null, p_cap bigint default 9663676416)
+returns text language plpgsql as $$
+begin
+  perform public.airveek_create_video(p_user, p_prompt, p_style, p_files::jsonb, p_cap);
+  return 'OK';
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end $$;
+
+create function pg_temp.try_submit(p_user uuid, p_video uuid) returns text language plpgsql as $$
+begin
+  return public.airveek_submit_video(p_user, p_video);
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end $$;
+
+create function pg_temp.try_begin(p_user uuid, p_video uuid) returns text language plpgsql as $$
+begin
+  return public.airveek_begin_delete_video(p_user, p_video)::text;
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end $$;
+
+create function pg_temp.try_finish(p_user uuid, p_video uuid) returns text language plpgsql as $$
+begin
+  perform public.airveek_finish_delete_video(p_user, p_video);
+  return 'OK';
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end $$;
+
+-- Bytes that count toward the limits: uploads older than 24 hours are excluded.
+create function pg_temp.live_bytes() returns bigint language sql as $$
+  select coalesce(sum(f.size), 0) from public.airveek_video_files as f
+  join public.airveek_videos as v on v.id = f.video_id
+  where not (v.status = 'uploading' and v.created_at < now() - interval '24 hours')
+$$;
+
+-- Only the service role may call the four RPCs. Anonymous and signed-in users cannot read upload ids or paths.
+set local role anon;
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_create_video(gen_random_uuid(), 'x', null, '[]'::jsonb, 1)$q$), '42501 permission denied for function airveek_create_video');
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_submit_video(gen_random_uuid(), gen_random_uuid())$q$), '42501 permission denied for function airveek_submit_video');
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_begin_delete_video(gen_random_uuid(), gen_random_uuid())$q$), '42501 permission denied for function airveek_begin_delete_video');
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_finish_delete_video(gen_random_uuid(), gen_random_uuid())$q$), '42501 permission denied for function airveek_finish_delete_video');
+select pg_temp.expect(pg_temp.try_sql('select 1 from public.airveek_videos'), '42501 permission denied for table airveek_videos');
+select pg_temp.expect(pg_temp.try_sql('select 1 from public.airveek_video_files'), '42501 permission denied for table airveek_video_files');
+reset role;
+
+set local role authenticated;
+select pg_temp.as_user(pg_temp.u(1));
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_create_video(auth.uid(), 'x', null, '[]'::jsonb, 1)$q$), '42501 permission denied for function airveek_create_video');
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_submit_video(auth.uid(), gen_random_uuid())$q$), '42501 permission denied for function airveek_submit_video');
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_begin_delete_video(auth.uid(), gen_random_uuid())$q$), '42501 permission denied for function airveek_begin_delete_video');
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_finish_delete_video(auth.uid(), gen_random_uuid())$q$), '42501 permission denied for function airveek_finish_delete_video');
+select pg_temp.expect(pg_temp.try_sql('select upload_id from public.airveek_video_files'), '42501 permission denied for table airveek_video_files');
+select pg_temp.expect(pg_temp.try_sql('select path from public.airveek_video_files'), '42501 permission denied for table airveek_video_files');
+select pg_temp.expect(pg_temp.try_sql('select * from public.airveek_video_files'), '42501 permission denied for table airveek_video_files');
+select pg_temp.expect(pg_temp.try_sql('select id, video_id, user_id, position, file_name, mime, size, created_at from public.airveek_video_files'), 'OK');
+select pg_temp.expect(pg_temp.try_sql($q$insert into public.airveek_videos (user_id, title) values (auth.uid(), 'x')$q$), '42501 permission denied for table airveek_videos');
+select pg_temp.expect(pg_temp.try_sql($q$update public.airveek_videos set title = 'x'$q$), '42501 permission denied for table airveek_videos');
+select pg_temp.expect(pg_temp.try_sql($q$delete from public.airveek_videos$q$), '42501 permission denied for table airveek_videos');
+select pg_temp.expect(pg_temp.try_sql($q$insert into public.airveek_video_files (video_id, user_id, position, path, file_name, mime, size) values (gen_random_uuid(), auth.uid(), 0, gen_random_uuid()::text, 'x', 'video/mp4', 1)$q$), '42501 permission denied for table airveek_video_files');
+select pg_temp.expect(pg_temp.try_sql($q$update public.airveek_video_files set file_name = 'x'$q$), '42501 permission denied for table airveek_video_files');
+select pg_temp.expect(pg_temp.try_sql($q$delete from public.airveek_video_files$q$), '42501 permission denied for table airveek_video_files');
+reset role;
+
+-- Creation: trimmed prompt, style, two files ordered by position, planned paths and returned fields.
+set local role service_role;
+select set_config('test.a1', (pg_temp.create_video(pg_temp.u(1), '[{"name":"clip one.mp4","size":1000,"mime":"video/mp4"},{"name":"logo.png","size":200,"mime":"image/png"}]', '  Make a sunset  ', 'cinematic')->>'id'), true);
+select pg_temp.expect((select title || '|' || prompt || '|' || style || '|' || status from public.airveek_videos where id = pg_temp.a('a1')), 'Make a sunset|Make a sunset|cinematic|uploading');
+select pg_temp.expect((select string_agg(position::text || ':' || (path ~ ('^' || pg_temp.u(1)::text || '/' || pg_temp.a('a1')::text || '/[0-9a-f-]{36}\.(mp4|png)$'))::text, ',' order by position)
+  from public.airveek_video_files where video_id = pg_temp.a('a1')), '0:true,1:true');
+reset role;
+
+-- Invalid input is refused with invalid_request and creates nothing.
+set local role service_role;
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '[]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), (select jsonb_agg(jsonb_build_object('name', 'f' || i || '.mp4', 'size', 1, 'mime', 'video/mp4'))::text from generate_series(1, 11) as i)), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '[{"name":"a.mp4","size":0,"mime":"video/mp4"}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '[{"name":"a.mp4","size":524288001,"mime":"video/mp4"}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '[{"name":"a.mp4","size":"abc","mime":"video/mp4"}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '[{"name":"a.mp4","size":1.5,"mime":"video/mp4"}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '[{"name":"a.pdf","size":1,"mime":"application/pdf"}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '[{"name":"a.mp3","size":1,"mime":"audio/mpeg"}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '[{"name":"a\u0007.mp4","size":1,"mime":"video/mp4"}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '[{"name":"a.mp4","size":1,"mime":"video/mp4"}]', repeat('a', 4001)), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '{"name":"a.mp4","size":1,"mime":"video/mp4"}'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '["a.mp4"]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), 'null'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), null), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '[{"name":"a.mp4","mime":"video/mp4"}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '[{"name":"   ","size":1,"mime":"video/mp4"}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '[{"name":"' || repeat('n', 256) || '.mp4","size":1,"mime":"video/mp4"}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(null, '[{"name":"a.mp4","size":1,"mime":"video/mp4"}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '[{"name":"a.mp4","size":1,"mime":"video/mp4"}]', 'Hello', null, null), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '[{"name":"a.mp4","size":1,"mime":"video/mp4"}]', 'Hello', null, 0), '22023 invalid_request');
+reset role;
+
+-- Video limit: a fourth active video is refused.
+set local role service_role;
+select set_config('test.a2', (pg_temp.create_video(pg_temp.u(1), '[{"name":"two.mp4","size":1,"mime":"video/mp4"}]', 'Second')->>'id'), true);
+select set_config('test.a3', (pg_temp.create_video(pg_temp.u(1), '[{"name":"three.mp4","size":1,"mime":"video/mp4"}]', 'Third')->>'id'), true);
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '[{"name":"four.mp4","size":1,"mime":"video/mp4"}]'), 'P0001 video_limit');
+
+-- Submit: a video queues once its row is uploading; a repeat returns queued; other owners get not_found.
+select pg_temp.expect(pg_temp.try_submit(pg_temp.u(1), pg_temp.a('a1')), 'queued');
+select pg_temp.expect(pg_temp.try_submit(pg_temp.u(1), pg_temp.a('a1')), 'queued');
+select pg_temp.expect(pg_temp.try_submit(pg_temp.u(2), pg_temp.a('a2')), 'P0002 not_found');
+select pg_temp.expect(pg_temp.try_submit(pg_temp.u(1), gen_random_uuid()), 'P0002 not_found');
+reset role;
+
+-- Queued videos still count toward the limit, and a processing video cannot be deleted.
+update public.airveek_videos set status = 'processing' where id = pg_temp.a('a1');
+set local role service_role;
+select pg_temp.expect(pg_temp.try_begin(pg_temp.u(1), pg_temp.a('a1')), 'P0001 video_busy');
+reset role;
+update public.airveek_videos set status = 'queued' where id = pg_temp.a('a1');
+
+-- Stale uploads (older than 24 hours) cannot be submitted, and stop counting toward the video limit.
+update public.airveek_videos set created_at = now() - interval '25 hours' where id = pg_temp.a('a3');
+set local role service_role;
+select pg_temp.expect(pg_temp.try_submit(pg_temp.u(1), pg_temp.a('a3')), 'P0001 upload_incomplete');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(1), '[{"name":"after.mp4","size":1,"mime":"video/mp4"}]'), 'OK');
+reset role;
+update public.airveek_videos set created_at = now() where id = pg_temp.a('a3');
+
+-- Begin and finish delete: other owners see an empty list, missing rows return an empty list, and busy is refused.
+set local role service_role;
+select pg_temp.expect(pg_temp.try_begin(pg_temp.u(2), pg_temp.a('a1')), '[]');
+select pg_temp.expect(pg_temp.try_begin(pg_temp.u(1), gen_random_uuid()), '[]');
+select pg_temp.expect((select status from public.airveek_videos where id = pg_temp.a('a1')), 'queued');
+select pg_temp.expect(pg_temp.try_finish(pg_temp.u(1), pg_temp.a('a2')), 'OK');
+select pg_temp.expect((select count(*) from public.airveek_videos where id = pg_temp.a('a2'))::text, '1');
+reset role;
+
+update public.airveek_video_files set upload_id = 'up-a1-0' where video_id = pg_temp.a('a1') and position = 0;
+
+set local role service_role;
+select pg_temp.expect((select public.airveek_begin_delete_video(pg_temp.u(1), pg_temp.a('a1'))->0->>'upload_id'), 'up-a1-0');
+select pg_temp.expect((select jsonb_array_length(public.airveek_begin_delete_video(pg_temp.u(1), pg_temp.a('a1')))::text), '2');
+select pg_temp.expect((select status from public.airveek_videos where id = pg_temp.a('a1')), 'deleting');
+select pg_temp.expect(pg_temp.try_submit(pg_temp.u(1), pg_temp.a('a1')), 'P0002 not_found');
+select pg_temp.expect(pg_temp.try_finish(pg_temp.u(2), pg_temp.a('a1')), 'OK');
+select pg_temp.expect((select count(*) from public.airveek_videos where id = pg_temp.a('a1'))::text, '1');
+reset role;
+
+-- A deleting video is hidden from its owner; other rows stay visible to the owner.
+set local role authenticated;
+select pg_temp.as_user(pg_temp.u(1));
+select pg_temp.expect((select count(*) from public.airveek_videos where id = pg_temp.a('a1'))::text, '0');
+select pg_temp.expect((select count(*) from public.airveek_videos where id = pg_temp.a('a2'))::text, '1');
+reset role;
+
+-- Finish removes only the row that is deleting, and removes its files by cascade. Repeats and missing rows are fine.
+set local role service_role;
+select pg_temp.expect(pg_temp.try_finish(pg_temp.u(1), pg_temp.a('a2')), 'OK');
+select pg_temp.expect((select count(*) from public.airveek_videos where id = pg_temp.a('a2'))::text, '1');
+select pg_temp.expect(pg_temp.try_finish(pg_temp.u(1), pg_temp.a('a1')), 'OK');
+select pg_temp.expect(pg_temp.try_finish(pg_temp.u(1), pg_temp.a('a1')), 'OK');
+select pg_temp.expect(pg_temp.try_finish(pg_temp.u(1), gen_random_uuid()), 'OK');
+select pg_temp.expect((select count(*) from public.airveek_videos where id = pg_temp.a('a1'))::text, '0');
+select pg_temp.expect((select count(*) from public.airveek_video_files where video_id = pg_temp.a('a1'))::text, '0');
+reset role;
+
+-- Limits: an uploading row older than 24 hours does not count toward the video limit.
+set local role service_role;
+select set_config('test.c1', (pg_temp.create_video(pg_temp.u(3), '[{"name":"c.mp4","size":1,"mime":"video/mp4"}]', 'C one')->>'id'), true);
+select pg_temp.create_video(pg_temp.u(3), '[{"name":"c.mp4","size":1,"mime":"video/mp4"}]', 'C two');
+select pg_temp.create_video(pg_temp.u(3), '[{"name":"c.mp4","size":1,"mime":"video/mp4"}]', 'C three');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(3), '[{"name":"c.mp4","size":1,"mime":"video/mp4"}]'), 'P0001 video_limit');
+update public.airveek_videos set created_at = now() - interval '25 hours' where id = pg_temp.a('c1');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(3), '[{"name":"c.mp4","size":1,"mime":"video/mp4"}]'), 'OK');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(3), '[{"name":"c.mp4","size":1,"mime":"video/mp4"}]'), 'P0001 video_limit');
+reset role;
+
+-- Per-user storage: exactly 2 GiB is allowed, one byte more is storage_limit.
+set local role service_role;
+select pg_temp.create_video(pg_temp.u(4), (select jsonb_agg(jsonb_build_object('name', 'big' || i || '.mp4', 'size', 524288000, 'mime', 'video/mp4'))::text from generate_series(1, 4) as i), 'Big');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(4), '[{"name":"exact.mp4","size":50331648,"mime":"video/mp4"}]'), 'OK');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(4), '[{"name":"over.mp4","size":1,"mime":"video/mp4"}]'), 'P0001 storage_limit');
+reset role;
+
+-- Project-wide storage: the total may reach the cap exactly, but one byte more is storage_full.
+set local role service_role;
+select set_config('test.total', pg_temp.live_bytes()::text, true);
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(5), '[{"name":"full.mp4","size":100,"mime":"video/mp4"}]', 'Hello', null, current_setting('test.total')::bigint + 99), 'P0001 storage_full');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(5), '[{"name":"fits.mp4","size":100,"mime":"video/mp4"}]', 'Hello', null, current_setting('test.total')::bigint + 100), 'OK');
+reset role;
+
+-- Stale uploads do not count toward either sum: a stale 2 GiB upload leaves room for a new video.
+set local role service_role;
+select pg_temp.create_video(pg_temp.u(6), (select jsonb_agg(jsonb_build_object('name', 'stale' || i || '.mp4', 'size', 524288000, 'mime', 'video/mp4'))::text from generate_series(1, 4) as i), 'Stale');
+reset role;
+update public.airveek_videos set created_at = now() - interval '25 hours' where user_id = pg_temp.u(6);
+set local role service_role;
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(6), '[{"name":"after.mp4","size":1,"mime":"video/mp4"}]'), 'OK');
+select set_config('test.total', pg_temp.live_bytes()::text, true);
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(6), '[{"name":"edge.mp4","size":1,"mime":"video/mp4"}]', 'Hello', null, current_setting('test.total')::bigint + 1), 'OK');
+reset role;
+
+-- Titles come from the prompt, then the first video file name, then the fallback.
+set local role service_role;
+select set_config('test.t1', (pg_temp.create_video(pg_temp.u(7), '[{"name":"x.mp4","size":1,"mime":"video/mp4"}]', E'\n  Line one   with\t spaces \nLine two')->>'id'), true);
+select pg_temp.expect((select title from public.airveek_videos where id = pg_temp.a('t1')), 'Line one with spaces');
+select set_config('test.t2', (pg_temp.create_video(pg_temp.u(7), '[{"name":"x.mp4","size":1,"mime":"video/mp4"}]', repeat('word ', 30))->>'id'), true);
+select pg_temp.expect((select title from public.airveek_videos where id = pg_temp.a('t2')), repeat('word ', 15) || 'word');
+select set_config('test.t3', (pg_temp.create_video(pg_temp.u(7), '[{"name":"  My Clip.final.mov  ","size":1,"mime":"video/quicktime"}]', '')->>'id'), true);
+select pg_temp.expect((select title from public.airveek_videos where id = pg_temp.a('t3')), 'My Clip.final');
+select set_config('test.t4', (pg_temp.create_video(pg_temp.u(8), '[{"name":".mp4","size":1,"mime":"video/mp4"}]', '   ')->>'id'), true);
+select pg_temp.expect((select title from public.airveek_videos where id = pg_temp.a('t4')), 'Untitled video');
+reset role;
+
+-- Anonymous clients cannot read rows.
+set local role anon;
+select pg_temp.expect(pg_temp.try_sql('select 1 from public.airveek_video_files'), '42501 permission denied for table airveek_video_files');
+reset role;
+
+-- Deleting the auth user removes its video rows and file rows.
+select pg_temp.create_video(pg_temp.u(9), '[{"name":"gone.mp4","size":1,"mime":"video/mp4"}]');
+delete from auth.users where id = pg_temp.u(9);
+select pg_temp.expect((select count(*) from public.airveek_videos where user_id = pg_temp.u(9))::text, '0');
+select pg_temp.expect((select count(*) from public.airveek_video_files where user_id = pg_temp.u(9))::text, '0');
+
+-- Worker functions: grants, claims, progress, complete, fail, sweeps, totals and result deletion.
+-- The queue starts empty inside this transaction.
+update public.airveek_videos set status = 'failed', finished_at = now(), error = 'Test setup.' where status in ('queued', 'processing');
+
+create function pg_temp.add_video(
+  p_key text, p_user uuid, p_status text, p_submitted timestamptz,
+  p_created timestamptz default now(), p_updated timestamptz default now(),
+  p_claim uuid default null, p_attempts smallint default 0, p_heartbeat timestamptz default null, p_finished timestamptz default null
+) returns uuid language plpgsql as $$
+declare
+  v uuid := gen_random_uuid();
+begin
+  insert into public.airveek_videos (id, user_id, title, prompt, status, submitted_at, created_at, updated_at, claim, attempts, heartbeat_at, finished_at)
+  values (v, p_user, 'Title ' || p_key, 'Prompt ' || p_key, p_status, p_submitted, p_created, p_updated, p_claim, p_attempts, p_heartbeat, p_finished);
+  insert into public.airveek_video_files (video_id, user_id, position, path, file_name, mime, size)
+  values (v, p_user, 0, p_user::text || '/' || v::text || '/' || gen_random_uuid()::text || '.mp4', 'clip.mp4', 'video/mp4', 10);
+  perform set_config('test.' || p_key, v::text, true);
+  return v;
+end $$;
+
+create function pg_temp.j(n text) returns jsonb language sql as $$
+  select current_setting('test.' || n)::jsonb
+$$;
+
+create function pg_temp.ids(j jsonb) returns text[] language sql as $$
+  select coalesce(array_agg(e->>'id'), '{}') from jsonb_array_elements(j) as e
+$$;
+
+-- Every byte that counts toward the project cap: live originals plus every result.
+create function pg_temp.total_bytes() returns bigint language sql as $$
+  select coalesce((select sum(f.size) from public.airveek_video_files as f join public.airveek_videos as v on v.id = f.video_id
+    where f.removed_at is null and not (v.status = 'uploading' and v.created_at < now() - interval '24 hours')), 0)
+  + coalesce((select sum(v.result_size) from public.airveek_videos as v), 0)
+$$;
+
+-- Grants: the worker columns and functions are service-only.
+set local role anon;
+select pg_temp.expect(pg_temp.try_sql('select claim from public.airveek_videos'), '42501 permission denied for table airveek_videos');
+select pg_temp.expect(pg_temp.try_sql('select public.airveek_claim_video()'), '42501 permission denied for function airveek_claim_video');
+select pg_temp.expect(pg_temp.try_sql('select public.airveek_progress_video(gen_random_uuid(), gen_random_uuid(), null)'), '42501 permission denied for function airveek_progress_video');
+select pg_temp.expect(pg_temp.try_sql('select public.airveek_complete_video(gen_random_uuid(), gen_random_uuid(), null, 1, null, null)'), '42501 permission denied for function airveek_complete_video');
+select pg_temp.expect(pg_temp.try_sql('select public.airveek_fail_video(gen_random_uuid(), gen_random_uuid(), null)'), '42501 permission denied for function airveek_fail_video');
+select pg_temp.expect(pg_temp.try_sql('select public.airveek_expired_videos()'), '42501 permission denied for function airveek_expired_videos');
+select pg_temp.expect(pg_temp.try_sql('select public.airveek_expired_originals()'), '42501 permission denied for function airveek_expired_originals');
+select pg_temp.expect(pg_temp.try_sql('select public.airveek_mark_originals_removed(null)'), '42501 permission denied for function airveek_mark_originals_removed');
+reset role;
+
+set local role authenticated;
+select pg_temp.as_user(pg_temp.u(1));
+select pg_temp.expect(pg_temp.try_sql('select claim from public.airveek_videos'), '42501 permission denied for table airveek_videos');
+select pg_temp.expect(pg_temp.try_sql('select attempts from public.airveek_videos'), '42501 permission denied for table airveek_videos');
+select pg_temp.expect(pg_temp.try_sql('select heartbeat_at from public.airveek_videos'), '42501 permission denied for table airveek_videos');
+select pg_temp.expect(pg_temp.try_sql('select result_path from public.airveek_videos'), '42501 permission denied for table airveek_videos');
+select pg_temp.expect(pg_temp.try_sql('select result_size from public.airveek_videos'), '42501 permission denied for table airveek_videos');
+select pg_temp.expect(pg_temp.try_sql('select * from public.airveek_videos'), '42501 permission denied for table airveek_videos');
+select pg_temp.expect(pg_temp.try_sql('select id, title, prompt, style, status, step, error, created_at, updated_at, submitted_at, finished_at, result_seconds, notes from public.airveek_videos'), 'OK');
+select pg_temp.expect(pg_temp.try_sql('select removed_at from public.airveek_video_files'), 'OK');
+select pg_temp.expect(pg_temp.try_sql('select public.airveek_claim_video()'), '42501 permission denied for function airveek_claim_video');
+select pg_temp.expect(pg_temp.try_sql('select public.airveek_progress_video(gen_random_uuid(), gen_random_uuid(), null)'), '42501 permission denied for function airveek_progress_video');
+select pg_temp.expect(pg_temp.try_sql('select public.airveek_complete_video(gen_random_uuid(), gen_random_uuid(), null, 1, null, null)'), '42501 permission denied for function airveek_complete_video');
+select pg_temp.expect(pg_temp.try_sql('select public.airveek_fail_video(gen_random_uuid(), gen_random_uuid(), null)'), '42501 permission denied for function airveek_fail_video');
+select pg_temp.expect(pg_temp.try_sql('select public.airveek_expired_videos()'), '42501 permission denied for function airveek_expired_videos');
+select pg_temp.expect(pg_temp.try_sql('select public.airveek_expired_originals()'), '42501 permission denied for function airveek_expired_originals');
+select pg_temp.expect(pg_temp.try_sql('select public.airveek_mark_originals_removed(null)'), '42501 permission denied for function airveek_mark_originals_removed');
+reset role;
+
+-- Claims: oldest queued first, two claims never share a row, uploading rows are not claimed, empty queue gives null.
+set local role service_role;
+select pg_temp.add_video('q_new', pg_temp.u(2), 'queued', now() - interval '1 hour');
+select pg_temp.add_video('q_old', pg_temp.u(1), 'queued', now() - interval '3 hours');
+select pg_temp.add_video('q_wait', pg_temp.u(3), 'uploading', now() - interval '4 hours');
+select set_config('test.j1', public.airveek_claim_video()::text, true);
+select pg_temp.expect(pg_temp.j('j1')->>'id', pg_temp.a('q_old')::text);
+select pg_temp.expect(pg_temp.j('j1')->>'user_id', pg_temp.u(1)::text);
+select pg_temp.expect(jsonb_array_length(pg_temp.j('j1')->'files')::text || '|' || (pg_temp.j('j1')->'files'->0->>'file_name') || '|' || (pg_temp.j('j1')->'files'->0->>'mime'), '1|clip.mp4|video/mp4');
+select pg_temp.expect(pg_temp.j('j1')->>'prompt', 'Prompt q_old');
+select pg_temp.expect((select status || '|' || attempts || '|' || step || '|' || (claim = (pg_temp.j('j1')->>'claim')::uuid)::text || '|' || (heartbeat_at > now() - interval '1 minute')::text
+  from public.airveek_videos where id = pg_temp.a('q_old')), 'processing|1|Starting|true|true');
+select set_config('test.j2', public.airveek_claim_video()::text, true);
+select pg_temp.expect(pg_temp.j('j2')->>'id', pg_temp.a('q_new')::text);
+select pg_temp.expect((public.airveek_claim_video() is null)::text, 'true');
+select pg_temp.expect((select status from public.airveek_videos where id = pg_temp.a('q_wait')), 'uploading');
+
+-- Progress: heartbeat and step; null keeps the step; step text is cut to 200; a lost or wrong claim gives false.
+select pg_temp.expect(public.airveek_progress_video(pg_temp.a('q_old'), (pg_temp.j('j1')->>'claim')::uuid, 'Cutting')::text, 'true');
+select pg_temp.expect((select step from public.airveek_videos where id = pg_temp.a('q_old')), 'Cutting');
+select pg_temp.expect(public.airveek_progress_video(pg_temp.a('q_old'), (pg_temp.j('j1')->>'claim')::uuid, null)::text, 'true');
+select pg_temp.expect((select step from public.airveek_videos where id = pg_temp.a('q_old')), 'Cutting');
+select pg_temp.expect(public.airveek_progress_video(pg_temp.a('q_old'), (pg_temp.j('j1')->>'claim')::uuid, repeat('s', 300))::text, 'true');
+select pg_temp.expect((select char_length(step)::text from public.airveek_videos where id = pg_temp.a('q_old')), '200');
+select pg_temp.expect(public.airveek_progress_video(pg_temp.a('q_old'), gen_random_uuid(), 'Other')::text, 'false');
+select pg_temp.expect(public.airveek_progress_video(pg_temp.a('q_old'), null, 'Other')::text, 'false');
+select pg_temp.expect(public.airveek_progress_video(pg_temp.a('q_new'), (pg_temp.j('j1')->>'claim')::uuid, 'Other')::text, 'false');
+select pg_temp.expect(public.airveek_progress_video(gen_random_uuid(), (pg_temp.j('j1')->>'claim')::uuid, 'Other')::text, 'false');
+
+-- Complete: the path must be exactly <user>/<video>/result-<claim>.mp4; a lost claim gives false and changes nothing.
+select pg_temp.expect(pg_temp.try_sql(format($q$select public.airveek_complete_video(%L, %L, %L, 500, 42.5, null)$q$, pg_temp.a('q_old'), pg_temp.j('j1')->>'claim', pg_temp.u(2)::text || '/' || pg_temp.a('q_old')::text || '/result-' || (pg_temp.j('j1')->>'claim') || '.mp4')), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_sql(format($q$select public.airveek_complete_video(%L, %L, %L, 500, 42.5, null)$q$, pg_temp.a('q_old'), pg_temp.j('j1')->>'claim', pg_temp.u(1)::text || '/' || pg_temp.a('q_old')::text || '/result-' || (pg_temp.j('j1')->>'claim') || '.mp4x')), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_sql(format($q$select public.airveek_complete_video(%L, %L, %L, 500, 42.5, null)$q$, pg_temp.a('q_old'), pg_temp.j('j1')->>'claim', 'result.mp4')), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_sql(format($q$select public.airveek_complete_video(%L, %L, %L, 0, 42.5, null)$q$, pg_temp.a('q_old'), pg_temp.j('j1')->>'claim', pg_temp.u(1)::text || '/' || pg_temp.a('q_old')::text || '/result-' || (pg_temp.j('j1')->>'claim') || '.mp4')), '22023 invalid_request');
+select pg_temp.expect(public.airveek_complete_video(pg_temp.a('q_old'), gen_random_uuid(), pg_temp.u(1)::text || '/' || pg_temp.a('q_old')::text || '/result-' || gen_random_uuid()::text || '.mp4', 500, 42.5, null)::text, 'false');
+select pg_temp.expect((select status from public.airveek_videos where id = pg_temp.a('q_old')), 'processing');
+select pg_temp.expect(public.airveek_complete_video(pg_temp.a('q_old'), (pg_temp.j('j1')->>'claim')::uuid, pg_temp.u(1)::text || '/' || pg_temp.a('q_old')::text || '/result-' || (pg_temp.j('j1')->>'claim') || '.mp4', 500, 42.5, repeat('n', 1500))::text, 'true');
+select pg_temp.expect((select status || '|' || result_size || '|' || result_seconds || '|' || char_length(notes) || '|' || coalesce(step, 'null') || '|' || coalesce(claim::text, 'null') || '|' || (finished_at is not null)::text
+  || '|' || (result_path = pg_temp.u(1)::text || '/' || pg_temp.a('q_old')::text || '/result-' || (pg_temp.j('j1')->>'claim') || '.mp4')::text
+  from public.airveek_videos where id = pg_temp.a('q_old')), 'done|500|42.50|1000|null|null|true|true');
+select pg_temp.expect(public.airveek_complete_video(pg_temp.a('q_old'), (pg_temp.j('j1')->>'claim')::uuid, pg_temp.u(1)::text || '/' || pg_temp.a('q_old')::text || '/result-' || (pg_temp.j('j1')->>'claim') || '.mp4', 500, 42.5, null)::text, 'false');
+select pg_temp.expect(public.airveek_progress_video(pg_temp.a('q_old'), (pg_temp.j('j1')->>'claim')::uuid, 'Late')::text, 'false');
+
+-- Fail: a lost claim gives false; the error is cut to 500 characters and the video is failed.
+select pg_temp.expect(public.airveek_fail_video(pg_temp.a('q_new'), gen_random_uuid(), 'Nope')::text, 'false');
+select pg_temp.expect(public.airveek_fail_video(pg_temp.a('q_new'), (pg_temp.j('j2')->>'claim')::uuid, repeat('e', 600))::text, 'true');
+select pg_temp.expect((select status || '|' || char_length(error) || '|' || coalesce(step, 'null') || '|' || coalesce(claim::text, 'null') || '|' || (finished_at is not null)::text || '|' || (result_path is null)::text
+  from public.airveek_videos where id = pg_temp.a('q_new')), 'failed|500|null|null|true|true');
+select pg_temp.expect(public.airveek_fail_video(pg_temp.a('q_new'), (pg_temp.j('j2')->>'claim')::uuid, 'Again')::text, 'false');
+reset role;
+
+-- Stale work: once is requeued and claimed again; twice fails; a heartbeat 9 minutes old is left alone.
+update public.airveek_videos set status = 'failed', finished_at = now(), error = 'Test setup.' where status in ('queued', 'processing');
+set local role service_role;
+select pg_temp.add_video('s_once', pg_temp.u(4), 'processing', now() - interval '5 hours', p_claim => '00000000-0000-4000-8000-0000000c1a11', p_attempts => 1::smallint, p_heartbeat => now() - interval '11 minutes');
+select pg_temp.add_video('s_twice', pg_temp.u(4), 'processing', now() - interval '4 hours', p_claim => '00000000-0000-4000-8000-0000000c1a12', p_attempts => 2::smallint, p_heartbeat => now() - interval '11 minutes');
+select pg_temp.add_video('s_fresh', pg_temp.u(4), 'processing', now() - interval '6 hours', p_claim => '00000000-0000-4000-8000-0000000c1a13', p_attempts => 1::smallint, p_heartbeat => now() - interval '9 minutes');
+select set_config('test.j3', public.airveek_claim_video()::text, true);
+select pg_temp.expect(pg_temp.j('j3')->>'id', pg_temp.a('s_once')::text);
+select pg_temp.expect((select attempts::text from public.airveek_videos where id = pg_temp.a('s_once')), '2');
+select pg_temp.expect(public.airveek_progress_video(pg_temp.a('s_once'), '00000000-0000-4000-8000-0000000c1a11', 'Old')::text, 'false');
+select pg_temp.expect(public.airveek_progress_video(pg_temp.a('s_once'), (pg_temp.j('j3')->>'claim')::uuid, 'New')::text, 'true');
+select pg_temp.expect((select status || '|' || coalesce(error, 'null') || '|' || (finished_at is not null)::text || '|' || coalesce(claim::text, 'null') from public.airveek_videos where id = pg_temp.a('s_twice')),
+  'failed|Editing stopped unexpectedly. Delete this video and send it again.|true|null');
+select pg_temp.expect((select status || '|' || attempts::text || '|' || (claim = '00000000-0000-4000-8000-0000000c1a13'::uuid)::text from public.airveek_videos where id = pg_temp.a('s_fresh')), 'processing|1|true');
+select pg_temp.expect((public.airveek_claim_video() is null)::text, 'true');
+reset role;
+
+-- Expiry: uploads older than 25 hours and stalled deletions (over 1 hour) are returned; 24h59m and 59m are not.
+set local role service_role;
+select pg_temp.add_video('e_up_old', pg_temp.u(5), 'uploading', null, p_created => now() - interval '25 hours 1 minute', p_updated => now() - interval '25 hours 1 minute');
+select pg_temp.add_video('e_up_edge', pg_temp.u(5), 'uploading', null, p_created => now() - interval '24 hours 59 minutes', p_updated => now() - interval '24 hours 59 minutes');
+select pg_temp.add_video('e_del_old', pg_temp.u(5), 'deleting', null, p_created => now() - interval '2 hours', p_updated => now() - interval '61 minutes');
+select pg_temp.add_video('e_del_new', pg_temp.u(5), 'deleting', null, p_created => now() - interval '2 hours', p_updated => now() - interval '59 minutes');
+select pg_temp.add_video('e_done', pg_temp.u(5), 'done', null, p_created => now() - interval '30 hours', p_updated => now() - interval '30 hours', p_finished => now() - interval '30 hours');
+update public.airveek_videos set result_path = pg_temp.u(5)::text || '/' || pg_temp.a('e_del_old')::text || '/result-aaaa.mp4', result_size = 77 where id = pg_temp.a('e_del_old');
+update public.airveek_video_files set upload_id = 'up-e' where video_id = pg_temp.a('e_up_old');
+select set_config('test.x1', public.airveek_expired_videos()::text, true);
+select pg_temp.expect((pg_temp.a('e_up_old')::text = any(pg_temp.ids(pg_temp.j('x1'))))::text, 'true');
+select pg_temp.expect((pg_temp.a('e_del_old')::text = any(pg_temp.ids(pg_temp.j('x1'))))::text, 'true');
+select pg_temp.expect((pg_temp.a('e_up_edge')::text = any(pg_temp.ids(pg_temp.j('x1'))))::text, 'false');
+select pg_temp.expect((pg_temp.a('e_del_new')::text = any(pg_temp.ids(pg_temp.j('x1'))))::text, 'false');
+select pg_temp.expect((pg_temp.a('e_done')::text = any(pg_temp.ids(pg_temp.j('x1'))))::text, 'false');
+select pg_temp.expect((select status from public.airveek_videos where id = pg_temp.a('e_up_old')), 'deleting');
+select pg_temp.expect((select status from public.airveek_videos where id = pg_temp.a('e_up_edge')), 'uploading');
+select pg_temp.expect((select e->'objects'->0->>'upload_id' from jsonb_array_elements(pg_temp.j('x1')) e where e->>'id' = pg_temp.a('e_up_old')::text), 'up-e');
+select pg_temp.expect((select e->'objects'->-1->>'path' || '|' || jsonb_typeof(e->'objects'->-1->'upload_id') || '|' || jsonb_array_length(e->'objects')::text
+  from jsonb_array_elements(pg_temp.j('x1')) e where e->>'id' = pg_temp.a('e_del_old')::text), pg_temp.u(5)::text || '/' || pg_temp.a('e_del_old')::text || '/result-aaaa.mp4|null|2');
+
+-- At most 20 per call; the next call returns the rest, never the same ones.
+select pg_temp.add_video('bulk' || i::text, pg_temp.u(6), 'uploading', null, p_created => now() - interval '26 hours', p_updated => now() - interval '26 hours')
+from generate_series(1, 22) as i;
+select set_config('test.x2', public.airveek_expired_videos()::text, true);
+select pg_temp.expect(jsonb_array_length(pg_temp.j('x2'))::text, '20');
+select set_config('test.x3', public.airveek_expired_videos()::text, true);
+select pg_temp.expect((select count(*) from unnest(pg_temp.ids(pg_temp.j('x2'))) as a where a = any(pg_temp.ids(pg_temp.j('x3'))))::text, '0');
+select pg_temp.expect((jsonb_array_length(pg_temp.j('x3')) >= 1)::text, 'true');
+
+-- Originals: removed 24 hours after a video finished (23h59m stays, 24h01m goes), failed videos too, removed files and uploads never.
+select pg_temp.add_video('o_old', pg_temp.u(7), 'done', now() - interval '3 hours', p_finished => now() - interval '24 hours 1 minute');
+select pg_temp.add_video('o_edge', pg_temp.u(7), 'done', now() - interval '3 hours', p_finished => now() - interval '23 hours 59 minutes');
+select pg_temp.add_video('o_failed', pg_temp.u(7), 'failed', now() - interval '3 hours', p_finished => now() - interval '25 hours');
+select pg_temp.add_video('o_removed', pg_temp.u(7), 'done', now() - interval '3 hours', p_finished => now() - interval '25 hours');
+update public.airveek_video_files set removed_at = now() - interval '1 hour' where video_id = pg_temp.a('o_removed');
+select pg_temp.add_video('o_up', pg_temp.u(7), 'uploading', null);
+select pg_temp.add_video('o_many', pg_temp.u(8), 'done', now() - interval '3 hours', p_finished => now() - interval '30 hours');
+insert into public.airveek_video_files (video_id, user_id, position, path, file_name, mime, size)
+select pg_temp.a('o_many'), pg_temp.u(8), i, pg_temp.u(8)::text || '/' || pg_temp.a('o_many')::text || '/' || gen_random_uuid()::text || '.mp4', 'more.mp4', 'video/mp4', 10
+from generate_series(1, 100) as i;
+select set_config('test.y1', public.airveek_expired_originals()::text, true);
+select pg_temp.expect(jsonb_array_length(pg_temp.j('y1'))::text, '100');
+select pg_temp.expect((select count(*) from jsonb_array_elements(pg_temp.j('y1')) e where e->>'path' in (select path from public.airveek_video_files where video_id = pg_temp.a('o_edge')))::text, '0');
+select pg_temp.expect((select count(*) from jsonb_array_elements(pg_temp.j('y1')) e where e->>'path' in (select path from public.airveek_video_files where video_id = pg_temp.a('o_removed')))::text, '0');
+select pg_temp.expect((select count(*) from jsonb_array_elements(pg_temp.j('y1')) e where e->>'path' in (select path from public.airveek_video_files where video_id = pg_temp.a('o_up')))::text, '0');
+select pg_temp.expect((select count(*) from jsonb_array_elements(pg_temp.j('y1')) e where e->>'path' in (select path from public.airveek_video_files where video_id = pg_temp.a('o_old')))::text, '0');
+select pg_temp.expect(public.airveek_mark_originals_removed(array(select (e->>'id')::uuid from jsonb_array_elements(pg_temp.j('y1')) e))::text, '');
+select set_config('test.y2', public.airveek_expired_originals()::text, true);
+-- Two 30-hour-old originals of o_many and e_done were in the first batch's tie; the rest are these four.
+select pg_temp.expect(jsonb_array_length(pg_temp.j('y2'))::text, '4');
+select pg_temp.expect((select count(*) from jsonb_array_elements(pg_temp.j('y2')) e where e->>'path' in (select path from public.airveek_video_files where video_id = pg_temp.a('o_old')))::text, '1');
+select pg_temp.expect((select count(*) from jsonb_array_elements(pg_temp.j('y2')) e where e->>'path' in (select path from public.airveek_video_files where video_id = pg_temp.a('o_failed')))::text, '1');
+select pg_temp.expect(public.airveek_mark_originals_removed(array(select (e->>'id')::uuid from jsonb_array_elements(pg_temp.j('y2')) e))::text, '');
+select pg_temp.expect((select count(*) from public.airveek_video_files where removed_at is null and video_id in (pg_temp.a('o_old'), pg_temp.a('o_failed')))::text, '0');
+-- Marking is only for done or failed videos: an uploading file stays.
+select pg_temp.expect(public.airveek_mark_originals_removed(array(select id from public.airveek_video_files where video_id = pg_temp.a('o_up')))::text, '');
+select pg_temp.expect((select count(*) from public.airveek_video_files where video_id = pg_temp.a('o_up') and removed_at is null)::text, '1');
+reset role;
+
+-- Totals: results count in full and removed originals do not.
+set local role service_role;
+select pg_temp.add_video('d_res', pg_temp.u(2), 'done', now() - interval '2 hours', p_finished => now() - interval '1 hour');
+update public.airveek_videos set result_path = pg_temp.u(2)::text || '/' || pg_temp.a('d_res')::text || '/result-bbbb.mp4', result_size = 1000 where id = pg_temp.a('d_res');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(5), '[{"name":"capped.mp4","size":1,"mime":"video/mp4"}]', 'Hello', null, pg_temp.total_bytes()), 'P0001 storage_full');
+select pg_temp.expect(pg_temp.try_create(pg_temp.u(5), '[{"name":"capped.mp4","size":1,"mime":"video/mp4"}]', 'Hello', null, pg_temp.total_bytes() + 1), 'OK');
+select pg_temp.expect((select count(*) from public.airveek_videos where user_id = pg_temp.u(2) and result_size = 1000)::text, '1');
+
+-- Begin delete returns the originals first, then the result object, and a delete is refused for a processing video.
+select pg_temp.expect((select jsonb_array_length(public.airveek_begin_delete_video(pg_temp.u(2), pg_temp.a('d_res')))::text), '2');
+select pg_temp.expect(((public.airveek_begin_delete_video(pg_temp.u(2), pg_temp.a('d_res'))->-1)->>'path' like '%/result-bbbb.mp4')::text, 'true');
+select pg_temp.expect(jsonb_typeof(public.airveek_begin_delete_video(pg_temp.u(2), pg_temp.a('d_res'))->-1->'upload_id'), 'null');
+select pg_temp.expect((select status from public.airveek_videos where id = pg_temp.a('d_res')), 'deleting');
+select pg_temp.expect(pg_temp.try_finish(pg_temp.u(2), pg_temp.a('d_res')), 'OK');
+reset role;
+
+-- The owner sees the finished video and its result fields (the result path stays hidden, checked above).
+set local role authenticated;
+select pg_temp.as_user(pg_temp.u(1));
+select pg_temp.expect((select count(*) from public.airveek_videos where id = pg_temp.a('q_old'))::text, '1');
+select pg_temp.expect((select (result_seconds::text || '|' || (notes is not null)::text) from public.airveek_videos where id = pg_temp.a('q_old')), '42.50|true');
+reset role;
+
+rollback;

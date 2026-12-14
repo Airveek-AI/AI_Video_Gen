@@ -1,0 +1,421 @@
+import assert from "node:assert/strict";
+import { mock, test } from "node:test";
+import { downloadName, videoUploadHandler } from "../supabase/functions/video-upload/handler.ts";
+
+const MiB = 1024 * 1024;
+const origin = "https://airveek.example";
+const user = "7368b4bc-4c12-4222-882a-6b51622c0b64";
+const video = "6f9619ff-8b86-4d11-b42d-00c04fc964ff";
+const token = "header.payload.signature";
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const files = [
+  { id: "1b4e28ba-2fa1-41d2-883f-0016d3cca427", position: 0, path: `${user}/${video}/1b4e28ba-2fa1-41d2-883f-0016d3cca427.mp4`, mime: "video/mp4", size: 25 * MiB, uploadId: "up-0" },
+  { id: "2c5f39cb-3a02-42e3-994g-1127e4ddb538", position: 1, path: `${user}/${video}/2c5f39cb-3a02-42e3-994a-1127e4ddb538.png`, mime: "image/png", size: 1000, uploadId: "up-1" },
+];
+const partsOf = {
+  [files[0].path]: [10 * MiB, 10 * MiB, 5 * MiB],
+  [files[1].path]: [1000],
+};
+const listedFor = (path) => partsOf[path].map((size, index) => ({ partNumber: index + 1, size, etag: `&quot;e${index + 1}&quot;` }));
+const indexOfPath = (path) => files.findIndex((file) => file.path === path);
+const resultPath = `${user}/${video}/result-9d4b6e2a-1f3c-4b7e-8a52-3c1d0e9f7a11.mp4`;
+
+// Every dependency records its call so the tests can check order and arguments.
+function fake(overrides = {}) {
+  const log = [];
+  const record = (name, fn) => async (...args) => {
+    log.push([name, ...args.map((arg) => (typeof arg === "object" && arg !== null ? JSON.stringify(arg) : arg))].join("|"));
+    return fn(...args);
+  };
+  const db = {
+    createVideo: async () => ({ id: video, files: files.map(({ id, position, path, mime, size }) => ({ id, position, path, mime, size })) }),
+    saveUpload: async () => {},
+    uploadFile: async (_userId, _videoId, position) => {
+      const file = files[position];
+      return file ? { path: file.path, size: file.size, uploadId: file.uploadId, status: "uploading" } : null;
+    },
+    videoFiles: async () => files.map(({ path, size, uploadId }) => ({ path, size, uploadId })),
+    submit: async () => "queued",
+    beginDelete: async () => files.map(({ path, uploadId }) => ({ path, uploadId })),
+    finishDelete: async () => {},
+    resultFile: async () => ({ path: resultPath, title: "My clip" }),
+    ...overrides.db,
+  };
+  const storage = {
+    createUpload: async (path) => `up-${indexOfPath(path)}`,
+    signParts: async (path, _uploadId, sizes) => sizes.map((_, index) => `https://r2.example/${path}?part=${index + 1}`),
+    listParts: async (path) => listedFor(path),
+    completeUpload: async () => true,
+    abortUpload: async () => {},
+    objectSize: async () => null,
+    deleteObject: async () => {},
+    signGet: async (path, options = {}) => `https://r2.example/${path}?${new URLSearchParams(options).toString()}`,
+    ...overrides.storage,
+  };
+  const recordedDb = Object.fromEntries(Object.entries(db).map(([name, fn]) => [name, record(name, fn)]));
+  const recordedStorage = Object.fromEntries(Object.entries(storage).map(([name, fn]) => [name, record(name, fn)]));
+  const deps = {
+    origins: new Set([origin]),
+    userId: record("userId", overrides.userId ?? (async () => user)),
+    db: recordedDb,
+    storage: recordedStorage,
+  };
+  return { handler: videoUploadHandler(deps), log };
+}
+
+async function call(handler, body, { method = "POST", requestOrigin = origin, auth = `Bearer ${token}`, type = "application/json" } = {}) {
+  const headers = { origin: requestOrigin };
+  if (auth !== null) headers.authorization = auth;
+  if (type !== null) headers["content-type"] = type;
+  const init = { method, headers };
+  if (method === "POST" && body !== undefined) init.body = typeof body === "string" ? body : JSON.stringify(body);
+  const response = await handler(new Request("https://supabase.example/functions/v1/video-upload", init));
+  const text = await response.text();
+  return { status: response.status, body: text ? JSON.parse(text) : null, headers: response.headers };
+}
+
+test("HTTP hygiene: origin, method, token, content type and body size are checked before any dependency", async () => {
+  const { handler, log } = fake();
+  const preflight = await call(handler, undefined, { method: "OPTIONS" });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), origin);
+  assert.equal(preflight.headers.get("cache-control"), "no-store");
+  assert.equal(preflight.headers.get("vary"), "Origin");
+  assert.deepEqual(await call(handler, { action: "start" }, { requestOrigin: "https://example.invalid" }).then((r) => r.body), { error: "origin" });
+  assert.equal((await call(handler, undefined, { method: "GET" })).status, 405);
+  assert.deepEqual((await call(handler, { action: "start" }, { auth: null })).body, { error: "session" });
+  assert.deepEqual((await call(handler, { action: "start" }, { auth: "Bearer short" })).body, { error: "session" });
+  assert.deepEqual((await call(handler, { action: "start" }, { type: "text/plain" })).body, { error: "invalid_request" });
+  assert.deepEqual((await call(handler, "[]")).body, { error: "invalid_request" });
+  assert.deepEqual((await call(handler, "not json")).body, { error: "invalid_request" });
+  assert.equal((await call(handler, "x".repeat(70000))).status, 413);
+  assert.deepEqual((await call(handler, { action: "rename" })).body, { error: "invalid_request" });
+  assert.deepEqual(log, [`userId|${token}`]);
+});
+
+test("an unknown user is 401 and an auth outage is 503", async () => {
+  const missing = fake({ userId: async () => null });
+  assert.deepEqual((await call(missing.handler, { action: "start" })).body, { error: "session" });
+  const outage = fake({ userId: async () => { throw new Error("auth down"); } });
+  const response = await call(outage.handler, { action: "start" });
+  assert.equal(response.status, 503);
+  assert.deepEqual(response.body, { error: "unavailable" });
+  assert.deepEqual(missing.log, ["userId|" + token]);
+});
+
+test("start plans the files, creates one multipart upload per file and saves each id", async () => {
+  const { handler, log } = fake();
+  const response = await call(handler, {
+    action: "start",
+    prompt: "Make it",
+    style: "cinematic",
+    files: [{ name: "clip.mp4", size: 25 * MiB, mime: "video/mp4" }, { name: "logo.png", size: 1000, mime: "image/png" }],
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, { id: video, files: [{ position: 0 }, { position: 1 }] });
+  assert.deepEqual(log, [
+    `userId|${token}`,
+    `createVideo|${user}|Make it|cinematic|${JSON.stringify([{ name: "clip.mp4", size: 25 * MiB, mime: "video/mp4" }, { name: "logo.png", size: 1000, mime: "image/png" }])}`,
+    `createUpload|${files[0].path}|video/mp4`,
+    `saveUpload|${files[0].id}|up-0`,
+    `createUpload|${files[1].path}|image/png`,
+    `saveUpload|${files[1].id}|up-1`,
+  ]);
+  assert.ok(!JSON.stringify(response.body).includes(files[0].path));
+});
+
+test("start rejects malformed input before any database call", async () => {
+  const bad = [
+    { action: "start", prompt: 5, style: null, files: [] },
+    { action: "start", prompt: "x", style: 7, files: [] },
+    { action: "start", prompt: "x", style: null, files: "clip.mp4" },
+    { action: "start", prompt: "x", style: null, files: [{ size: 1, mime: "video/mp4" }] },
+    { action: "start", prompt: "x", style: null, files: [{ name: "a.mp4", size: "1", mime: "video/mp4" }] },
+    { action: "start", prompt: "x", style: null, files: [null] },
+    { action: "start", prompt: "x", style: null, files: [{ name: "a.mp4", size: 1.5, mime: "video/mp4" }] },
+  ];
+  for (const body of bad) {
+    const { handler, log } = fake();
+    assert.deepEqual((await call(handler, body)).body, { error: "invalid_request" }, JSON.stringify(body));
+    assert.deepEqual(log, [`userId|${token}`]);
+  }
+});
+
+test("start cleans up like delete when R2 fails, and answers 503", async () => {
+  const body = { action: "start", prompt: "x", style: null, files: [{ name: "a.mp4", size: 25 * MiB, mime: "video/mp4" }, { name: "b.png", size: 1000, mime: "image/png" }] };
+  const second = fake({
+    storage: {
+      createUpload: async (path) => {
+        if (path === files[1].path) throw new Error("r2 request failed");
+        return "up-0";
+      },
+    },
+    db: { beginDelete: async () => [{ path: files[0].path, uploadId: "up-0" }, { path: files[1].path, uploadId: null }] },
+  });
+  const response = await call(second.handler, body);
+  assert.equal(response.status, 503);
+  assert.deepEqual(response.body, { error: "unavailable" });
+  const cleanup = second.log.slice(second.log.findIndex((line) => line.startsWith("beginDelete")));
+  assert.equal(cleanup[0], `beginDelete|${user}|${video}`);
+  assert.equal(cleanup.at(-1), `finishDelete|${user}|${video}`);
+  assert.equal(cleanup.filter((line) => line.startsWith("abortUpload|")).length, 1, "one abort, for the upload that exists");
+  assert.ok(cleanup.indexOf(`abortUpload|${files[0].path}|up-0`) < cleanup.indexOf(`deleteObject|${files[0].path}`));
+  assert.equal(cleanup.filter((line) => line.startsWith("deleteObject|")).length, 2);
+  const saving = fake({ db: { saveUpload: async () => { throw new Error("db down"); }, beginDelete: async () => [] } });
+  assert.equal((await call(saving.handler, body)).status, 503);
+  assert.ok(saving.log.includes(`abortUpload|${files[0].path}|up-0`), "a created upload is aborted even when its id was not saved");
+  assert.equal(saving.log.at(-1), `finishDelete|${user}|${video}`);
+
+  const cleanupFails = fake({
+    storage: { createUpload: async () => { throw new Error("r2 request failed"); } },
+    db: { beginDelete: async () => { throw new Error("db down"); } },
+  });
+  assert.equal((await call(cleanupFails.handler, body)).status, 503);
+});
+
+test("start maps database codes to their statuses and anything else to 503", async () => {
+  const cases = [
+    ["video_limit", 409], ["storage_limit", 409], ["storage_full", 409], ["invalid_request", 400],
+    ["permission denied for function airveek_create_video", 503],
+  ];
+  for (const [code, status] of cases) {
+    const { handler } = fake({ db: { createVideo: async () => { throw new Error(code); } } });
+    const response = await call(handler, { action: "start", prompt: "x", style: null, files: [{ name: "a.mp4", size: 1, mime: "video/mp4" }] });
+    assert.equal(response.status, status, code);
+    assert.deepEqual(response.body, { error: status === 503 ? "unavailable" : code }, code);
+  }
+});
+
+test("sign issues one presigned PUT per part, using the planned part sizes", async () => {
+  const { handler, log } = fake();
+  const response = await call(handler, { action: "sign", video, position: 0 });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.partSize, 10 * MiB);
+  assert.equal(response.body.urls.length, 3);
+  assert.ok(log.includes(`signParts|${files[0].path}|up-0|${JSON.stringify([10 * MiB, 10 * MiB, 5 * MiB])}`));
+  const small = await call(handler, { action: "sign", video, position: 1 });
+  assert.equal(small.body.urls.length, 1);
+});
+
+test("sign answers 404 for another owner, a finished video, or a missing upload id", async () => {
+  const notFound = [
+    fake({ db: { uploadFile: async () => null } }),
+    fake({ db: { uploadFile: async () => ({ path: files[0].path, size: files[0].size, uploadId: "up-0", status: "queued" }) } }),
+    fake({ db: { uploadFile: async () => ({ path: files[0].path, size: files[0].size, uploadId: null, status: "uploading" }) } }),
+  ];
+  for (const { handler, log } of notFound) {
+    assert.deepEqual((await call(handler, { action: "sign", video, position: 0 })).body, { error: "not_found" });
+    assert.ok(!log.some((line) => line.startsWith("signParts|")));
+  }
+});
+
+test("sign checks its inputs before the database", async () => {
+  const bad = [
+    { action: "sign", video, position: 10 },
+    { action: "sign", video, position: -1 },
+    { action: "sign", video, position: "1" },
+    { action: "sign", video, position: 1.5 },
+    { action: "sign", video: "nope", position: 0 },
+    { action: "sign", position: 0 },
+    { action: "finish", video: "nope" },
+    { action: "delete", video: 7 },
+  ];
+  for (const body of bad) {
+    const { handler, log } = fake();
+    assert.deepEqual((await call(handler, body)).body, { error: "invalid_request" }, JSON.stringify(body));
+    assert.deepEqual(log, [`userId|${token}`]);
+  }
+});
+
+test("finish completes every upload and submits the video", async () => {
+  const { handler, log } = fake();
+  const response = await call(handler, { action: "finish", video });
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, { status: "queued" });
+  assert.equal(log.filter((line) => line.startsWith("completeUpload|")).length, 2);
+  assert.ok(!log.some((line) => line.startsWith("objectSize|")));
+  assert.equal(log.at(-1), `submit|${user}|${video}`);
+});
+
+test("finish refuses incomplete part lists before completing anything", async () => {
+  const cases = {
+    missingPart: (path) => listedFor(path).slice(0, -1),
+    wrongSize: (path) => listedFor(path).map((part, index) => index === 1 ? { ...part, size: part.size - 1 } : part),
+    wrongOrder: (path) => listedFor(path).map((part, index) => index === 1 ? { ...part, partNumber: 3 } : part),
+    extraPart: (path) => [...listedFor(path), { partNumber: 4, size: 1, etag: "&quot;e4&quot;" }],
+    noParts: () => [],
+  };
+  for (const [name, listParts] of Object.entries(cases)) {
+    const { handler, log } = fake({ storage: { listParts: async (path) => listParts(path) } });
+    assert.deepEqual((await call(handler, { action: "finish", video })).body, { error: "upload_incomplete" }, name);
+    assert.ok(!log.some((line) => line.startsWith("completeUpload|")), name);
+    assert.ok(!log.some((line) => line.startsWith("submit|")), name);
+  }
+});
+
+test("finish completes nothing when only one file of a video is missing parts", async () => {
+  const { handler, log } = fake({ storage: { listParts: async (path) => path === files.at(-1).path ? [] : listedFor(path) } });
+  assert.deepEqual((await call(handler, { action: "finish", video })).body, { error: "upload_incomplete" });
+  assert.ok(!log.some((line) => line.startsWith("completeUpload|")));
+});
+
+test("finish is a safe repeat once the uploads completed, and checks the stored object size", async () => {
+  const gone = fake({ storage: { listParts: async () => null, objectSize: async (path) => files[indexOfPath(path)].size } });
+  assert.deepEqual((await call(gone.handler, { action: "finish", video })).body, { status: "queued" });
+  assert.ok(!gone.log.some((line) => line.startsWith("completeUpload|")));
+
+  const wrongObject = fake({ storage: { listParts: async () => null, objectSize: async () => 7 } });
+  assert.deepEqual((await call(wrongObject.handler, { action: "finish", video })).body, { error: "upload_incomplete" });
+  const missingObject = fake({ storage: { listParts: async () => null, objectSize: async () => null } });
+  assert.deepEqual((await call(missingObject.handler, { action: "finish", video })).body, { error: "upload_incomplete" });
+
+  const raced = fake({ storage: { completeUpload: async () => false, objectSize: async (path) => files[indexOfPath(path)].size } });
+  assert.deepEqual((await call(raced.handler, { action: "finish", video })).body, { status: "queued" });
+});
+
+test("finish answers 404 for a video the user does not own or that has no files", async () => {
+  const { handler, log } = fake({ db: { videoFiles: async () => [] } });
+  assert.deepEqual((await call(handler, { action: "finish", video })).body, { error: "not_found" });
+  assert.equal(log.length, 2);
+});
+
+test("finish after a delete meanwhile removes the objects again and answers 404", async () => {
+  const { handler, log } = fake({ db: { submit: async () => { throw new Error("not_found"); } } });
+  const response = await call(handler, { action: "finish", video });
+  assert.equal(response.status, 404);
+  assert.deepEqual(response.body, { error: "not_found" });
+  for (const file of files) {
+    assert.ok(log.includes(`deleteObject|${file.path}`), file.path);
+  }
+});
+
+test("finish passes on submit and storage errors with the right status", async () => {
+  const stale = fake({ db: { submit: async () => { throw new Error("upload_incomplete"); } } });
+  assert.deepEqual((await call(stale.handler, { action: "finish", video })).body, { error: "upload_incomplete" });
+  for (const file of files) assert.ok(stale.log.includes(`deleteObject|${file.path}`), file.path);
+  const broken = fake({ storage: { listParts: async () => { throw new Error("r2 request failed"); } } });
+  const response = await call(broken.handler, { action: "finish", video });
+  assert.equal(response.status, 503);
+  assert.deepEqual(response.body, { error: "unavailable" });
+});
+
+test("delete aborts each multipart upload before deleting its object, then removes the row last", async () => {
+  const { handler, log } = fake();
+  const response = await call(handler, { action: "delete", video });
+  assert.equal(response.status, 204);
+  assert.equal(response.body, null);
+  assert.equal(log[1], `beginDelete|${user}|${video}`);
+  assert.equal(log.at(-1), `finishDelete|${user}|${video}`);
+  for (const file of files) {
+    const abort = log.indexOf(`abortUpload|${file.path}|${file.uploadId}`);
+    const removed = log.indexOf(`deleteObject|${file.path}`);
+    assert.ok(abort >= 0 && removed > abort, file.path);
+  }
+});
+
+test("delete of a missing video, or of objects with no upload id, still succeeds", async () => {
+  const missing = fake({ db: { beginDelete: async () => [] } });
+  assert.equal((await call(missing.handler, { action: "delete", video })).status, 204);
+  assert.deepEqual(missing.log.slice(1), [`beginDelete|${user}|${video}`, `finishDelete|${user}|${video}`]);
+
+  const noUploads = fake({ db: { beginDelete: async () => [{ path: files[0].path, uploadId: null }] } });
+  assert.equal((await call(noUploads.handler, { action: "delete", video })).status, 204);
+  assert.ok(!noUploads.log.some((line) => line.startsWith("abortUpload|")));
+  assert.ok(noUploads.log.includes(`deleteObject|${files[0].path}`));
+});
+
+test("delete refuses a processing video without touching storage", async () => {
+  const { handler, log } = fake({ db: { beginDelete: async () => { throw new Error("video_busy"); } } });
+  assert.deepEqual((await call(handler, { action: "delete", video })).body, { error: "video_busy" });
+  assert.deepEqual(log, [`userId|${token}`, `beginDelete|${user}|${video}`]);
+});
+
+test("delete never runs more than ten removals at once", async () => {
+  const rows = Array.from({ length: 25 }, (_, index) => ({ path: `${user}/${video}/${index}.mp4`, uploadId: null }));
+  let running = 0;
+  let peak = 0;
+  let removed = 0;
+  const { handler } = fake({
+    db: { beginDelete: async () => rows },
+    storage: {
+      deleteObject: async () => {
+        running += 1;
+        peak = Math.max(peak, running);
+        await sleep(5);
+        running -= 1;
+        removed += 1;
+      },
+    },
+  });
+  assert.equal((await call(handler, { action: "delete", video })).status, 204);
+  assert.equal(removed, 25);
+  assert.equal(peak, 10);
+});
+
+test("unexpected errors are 503 with generic text only", async () => {
+  const errors = mock.method(console, "error", () => {});
+  try {
+    const { handler } = fake({ storage: { signParts: async () => { throw new Error("secret detail"); } } });
+    const response = await call(handler, { action: "sign", video, position: 0 });
+    assert.equal(response.status, 503);
+    assert.deepEqual(response.body, { error: "unavailable" });
+    assert.ok(!JSON.stringify(response.body).includes("secret"));
+    assert.equal(errors.mock.callCount(), 1);
+    assert.equal(errors.mock.calls[0].arguments[0], "Video upload request failed");
+  } finally {
+    errors.mock.restore();
+  }
+});
+
+test("result returns a watch link and a download link for the caller's own finished video", async () => {
+  const { handler, log } = fake();
+  const response = await call(handler, { action: "result", video });
+  assert.equal(response.status, 200);
+  assert.deepEqual(Object.keys(response.body).sort(), ["download", "watch"]);
+  assert.ok(response.body.watch.includes(resultPath));
+  assert.ok(response.body.download.includes(resultPath));
+  assert.deepEqual(log, [
+    `userId|${token}`,
+    `resultFile|${user}|${video}`,
+    `signGet|${resultPath}|${JSON.stringify({ contentType: "video/mp4" })}`,
+    `signGet|${resultPath}|${JSON.stringify({ filename: "My clip.mp4" })}`,
+  ]);
+});
+
+test("result answers 404 for a video that is not done or belongs to someone else, and signs nothing", async () => {
+  const { handler, log } = fake({ db: { resultFile: async () => null } });
+  assert.deepEqual((await call(handler, { action: "result", video })).body, { error: "not_found" });
+  assert.equal((await call(handler, { action: "result", video })).status, 404);
+  assert.ok(!log.some((line) => line.startsWith("signGet|")));
+});
+
+test("result checks the video id before the database", async () => {
+  for (const body of [{ action: "result" }, { action: "result", video: "nope" }, { action: "result", video: 7 }]) {
+    const { handler, log } = fake();
+    assert.deepEqual((await call(handler, body)).body, { error: "invalid_request" }, JSON.stringify(body));
+    assert.deepEqual(log, [`userId|${token}`]);
+  }
+});
+
+test("download names are ASCII letters, digits, spaces, dashes and underscores, at most 60 characters", () => {
+  assert.equal(downloadName("My clip"), "My clip");
+  assert.equal(downloadName("Hi_there-2"), "Hi_there-2");
+  assert.equal(downloadName('Say "hi"; then <run>'), "Say hi then run");
+  assert.equal(downloadName("Line one\nLine two\r\tEnd"), "Line one Line two End");
+  assert.equal(downloadName("Caf\u00e9 trip"), "Caf trip");
+  assert.equal(downloadName("a/b\\c"), "a b c");
+  assert.equal(downloadName("\u6771\u4eac"), "airveek-video", "non-ASCII only falls back");
+  assert.equal(downloadName("   "), "airveek-video");
+  assert.equal(downloadName(""), "airveek-video");
+  assert.equal(downloadName("x".repeat(80)), "x".repeat(60));
+  const long = downloadName("word ".repeat(15));
+  assert.ok(long.length <= 60 && !long.endsWith(" "), long);
+});
+
+test("the download link carries the cleaned title, never the raw one", async () => {
+  const { handler, log } = fake({ db: { resultFile: async () => ({ path: resultPath, title: 'Evil "name"\nnext\u00e9' }) } });
+  const response = await call(handler, { action: "result", video });
+  assert.equal(response.status, 200);
+  assert.ok(log.includes(`signGet|${resultPath}|${JSON.stringify({ filename: "Evil name next.mp4" })}`));
+});

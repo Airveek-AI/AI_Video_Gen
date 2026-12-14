@@ -2,7 +2,7 @@
 
 The static Next.js route is `/profile/settings`. The workspace layout keeps the editor mounted while it is open. Supabase Auth supplies the current user ID and read-only email; the shared account provider supplies the editable profile to the settings page and sidebar. Successful writes update both without waiting for a new login.
 
-The profile migration creates a private-by-policy `public.airveek_profiles` table keyed by `auth.users.id`. Row-level policies restrict reads and writes to the owner, and the profile save RPC updates just the requested field. Avatars are cropped and re-encoded as small 192×192 WebP images with an enforced database size and format bound. There is no separately hosted object or external URL. Account deletion removes the row and its avatar together.
+The profile migration creates a private-by-policy `public.airveek_profiles` table keyed by `auth.users.id`. Row-level policies restrict reads and writes to the owner, and the profile save RPC updates just the requested field. Avatars are cropped and re-encoded as small 192×192 WebP images with an enforced database size and format bound. There is no separately hosted object or external URL. Account deletion removes the row and its avatar together, and it removes the user’s uploaded video files and finished video results from R2 before the Auth user, so the videos migration must be applied before this function version is deployed.
 
 ## Deployment order
 

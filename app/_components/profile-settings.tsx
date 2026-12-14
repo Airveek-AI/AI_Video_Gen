@@ -156,7 +156,7 @@ function ProfileSettingsContent() {
         </>}
       </section>
       {action === "confirm" && <Dialog id="delete-dialog" title="Delete My Account" onClose={() => { if (!busy) setAction(null); }}>
-        <p className="text-sm text-muted">This permanently deletes your Airveek account and saved profile. You’ll be signed out on all devices.</p>
+        <p className="text-sm text-muted">This permanently deletes your Airveek account, saved profile, and all your videos. You’ll be signed out on all devices.</p>
         {needsCode ? <>
           <p role="status" className="mt-3 text-sm">Verify your email with a new code before deleting your account.</p>
           <div className="mt-4 flex flex-wrap justify-end gap-2">

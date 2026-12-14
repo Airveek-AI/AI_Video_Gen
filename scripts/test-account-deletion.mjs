@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accountDeletionHandler } from "../supabase/functions/delete-account/handler.ts";
+import { accountDeletionHandler, removeUserFiles, removeUserObjects } from "../supabase/functions/delete-account/handler.ts";
 
 const origin = "https://airveek.example";
 const user = "7368b4bc-4c12-4222-882a-6b51622c0b64";
@@ -23,6 +23,7 @@ test("delete endpoint only accepts explicit confirmation and a verified, recent 
       assert.equal(actualSession, session);
       return recent;
     },
+    deleteFiles: async () => {},
     deleteUser: async id => { deleted.push(id); },
   });
   assert.equal((await handler(request({ method: "OPTIONS" }))).headers.get("Access-Control-Allow-Origin"), origin);
@@ -38,4 +39,96 @@ test("delete endpoint only accepts explicit confirmation and a verified, recent 
   recent = true;
   assert.equal((await handler(request({ body: { confirmation: "DELETE", userId: "other-person" } }))).status, 204);
   assert.deepEqual(deleted, [user]);
+});
+
+test("account deletion removes uploaded files before the user and keeps the user when that fails", async () => {
+  let recent = true;
+  let failFiles = false;
+  const calls = [];
+  const handler = accountDeletionHandler({
+    origins: new Set([origin]),
+    getUserId: async () => user,
+    sessionIsRecent: async () => recent,
+    deleteFiles: async id => {
+      calls.push(`files:${id}`);
+      if (failFiles) throw new Error("storage unavailable");
+    },
+    deleteUser: async id => { calls.push(`user:${id}`); },
+  });
+  failFiles = true;
+  assert.equal((await handler(request())).status, 503);
+  assert.deepEqual(calls, [`files:${user}`]);
+  calls.length = 0;
+  failFiles = false;
+  assert.equal((await handler(request())).status, 204);
+  assert.deepEqual(calls, [`files:${user}`, `user:${user}`]);
+  calls.length = 0;
+  recent = false;
+  assert.equal((await handler(request())).status, 409);
+  assert.deepEqual(calls, []);
+});
+
+test("account file removal pages through every row, aborts uploads before deleting objects, and never runs more than ten at once", async () => {
+  const rows = Array.from({ length: 1203 }, (_, index) => ({
+    id: String(index).padStart(5, "0"),
+    path: `user/video/${index}.mp4`,
+    uploadId: index % 2 === 0 ? `up-${index}` : null,
+  }));
+  const cursors = [];
+  const events = [];
+  let running = 0;
+  let peak = 0;
+  const storage = {
+    async abortUpload(path, uploadId) {
+      events.push(`abort:${path}:${uploadId}`);
+    },
+    async deleteObject(path) {
+      running += 1;
+      peak = Math.max(peak, running);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      running -= 1;
+      events.push(`delete:${path}`);
+    },
+  };
+  await removeUserFiles(async (after) => {
+    cursors.push(after ?? null);
+    const start = after === undefined ? 0 : rows.findIndex((row) => row.id === after) + 1;
+    return rows.slice(start, start + 500);
+  }, storage);
+  assert.deepEqual(cursors, [null, "00499", "00999", "01202"]);
+  assert.equal(events.filter((event) => event.startsWith("delete:")).length, 1203);
+  assert.equal(peak, 10);
+  for (const row of rows.filter((item) => item.uploadId !== null)) {
+    assert.ok(events.indexOf(`abort:${row.path}:${row.uploadId}`) < events.indexOf(`delete:${row.path}`), row.path);
+  }
+  assert.ok(!events.some((event) => event.startsWith("abort:") && event.endsWith("null")));
+});
+
+test("account removal deletes finished results after the uploaded files, paged, and never aborts a result", async () => {
+  const pageOf = (rows, cursors) => async (after) => {
+    cursors.push(after ?? null);
+    const start = after === undefined ? 0 : rows.findIndex((row) => row.id === after) + 1;
+    return rows.slice(start, start + 500);
+  };
+  const files = Array.from({ length: 3 }, (_, index) => ({ id: `f${index}`, path: `${user}/v/${index}.mp4`, uploadId: `up-${index}` }));
+  const results = Array.from({ length: 1203 }, (_, index) => ({
+    id: String(index).padStart(5, "0"),
+    path: `${user}/r${index}/result-${index}.mp4`,
+    uploadId: null,
+  }));
+  const fileCursors = [];
+  const resultCursors = [];
+  const events = [];
+  const storage = {
+    async abortUpload(path, uploadId) { events.push(`abort:${path}:${uploadId}`); },
+    async deleteObject(path) { events.push(`delete:${path}`); },
+  };
+  await removeUserObjects([pageOf(files, fileCursors), pageOf(results, resultCursors)], storage);
+  assert.deepEqual(fileCursors, [null, "f2"]);
+  assert.deepEqual(resultCursors, [null, "00499", "00999", "01202"]);
+  assert.equal(events.filter((event) => event.startsWith("delete:")).length, 1206);
+  assert.equal(events.filter((event) => event.startsWith("abort:")).length, 3);
+  assert.ok(!events.some((event) => results.some((row) => event === `abort:${row.path}:null`)));
+  assert.ok(events.indexOf(`delete:${results[0].path}`) > events.indexOf(`delete:${files[2].path}`), "files go before results");
+  assert.ok(events.includes(`delete:${results[1202].path}`));
 });

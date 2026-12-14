@@ -2,10 +2,46 @@ type Dependencies = {
   origins: ReadonlySet<string>;
   getUserId: (token: string) => Promise<string | null>;
   sessionIsRecent: (userId: string, sessionId: string) => Promise<boolean>;
+  deleteFiles: (userId: string) => Promise<void>;
   deleteUser: (id: string) => Promise<void>;
 };
 
+export type StoredFile = { id: string; path: string; uploadId: string | null };
+export type RemoveStorage = {
+  abortUpload(path: string, uploadId: string): Promise<void>;
+  deleteObject(path: string): Promise<void>;
+};
+
 const sessionIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+// Reads the user's file rows page by page (by id) and removes each object, 10 at a time.
+export async function removeUserFiles(
+  page: (after: string | undefined) => Promise<StoredFile[]>,
+  storage: RemoveStorage,
+) {
+  let after: string | undefined;
+  for (;;) {
+    const rows = await page(after);
+    if (rows.length === 0) return;
+    for (let index = 0; index < rows.length; index += 10) {
+      await Promise.all(rows.slice(index, index + 10).map(async (row) => {
+        if (row.uploadId !== null) await storage.abortUpload(row.path, row.uploadId);
+        await storage.deleteObject(row.path);
+      }));
+    }
+    after = rows[rows.length - 1].id;
+  }
+}
+
+// Runs each source in turn; every source is paged and removed the same way as removeUserFiles.
+export async function removeUserObjects(
+  sources: Array<(after: string | undefined) => Promise<StoredFile[]>>,
+  storage: RemoveStorage,
+) {
+  for (const page of sources) {
+    await removeUserFiles(page, storage);
+  }
+}
 
 export function verifiedSessionId(token: string, userId: string) {
   try {
@@ -67,6 +103,7 @@ export function accountDeletionHandler(deps: Dependencies) {
       const sessionId = verifiedSessionId(token, userId);
       if (!sessionId) return reply(401, "session");
       if (!(await deps.sessionIsRecent(userId, sessionId))) return reply(409, "verify_email");
+      await deps.deleteFiles(userId);
       await deps.deleteUser(userId);
       return reply(204);
     } catch {

@@ -13,3 +13,7 @@ verify_jwt = false
 # Verify the bearer token with Auth before authorizing the delete.
 [functions.delete-account]
 verify_jwt = false
+
+# The bearer token is checked with Auth inside the function before any upload URL is issued.
+[functions.video-upload]
+verify_jwt = false

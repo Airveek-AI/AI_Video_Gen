@@ -1,0 +1,215 @@
+import { getEmailAuth } from "./email-auth";
+import { uploadParts } from "./part-upload";
+import { mediaType, parseSeconds, videoErrorText, type VideoStatus } from "./video-rules";
+
+export type Video = {
+  id: string;
+  title: string;
+  prompt: string;
+  style: string | null;
+  status: VideoStatus;
+  step: string | null;
+  error: string | null;
+  createdAt: string;
+  notes: string | null;
+  resultSeconds: number | null;
+  originalsRemoved: boolean;
+  files: { name: string; size: number }[];
+};
+
+export type VideoResult = { watch: string; download: string };
+
+const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+
+type Row = Record<string, unknown>;
+const isRecord = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
+const isStatus = (value: unknown): value is VideoStatus =>
+  value === "uploading" || value === "queued" || value === "processing" || value === "done" || value === "failed";
+const listError = () => new Error("Couldn’t load your videos.");
+const isNullableString = (value: unknown): value is string | null => value === null || typeof value === "string";
+
+function client() {
+  const auth = getEmailAuth();
+  if (!auth) throw new Error("Videos are not available on this deployment yet.");
+  return auth;
+}
+
+function parseFile(value: unknown) {
+  if (!isRecord(value) || typeof value.file_name !== "string" || typeof value.size !== "number" || !Number.isSafeInteger(value.size)
+    || typeof value.position !== "number" || !isNullableString(value.removed_at)) throw listError();
+  return { name: value.file_name, size: value.size, position: value.position, removed: value.removed_at !== null };
+}
+
+function parseVideo(value: unknown): Video {
+  if (!isRecord(value) || typeof value.id !== "string" || typeof value.title !== "string" || typeof value.prompt !== "string"
+    || !(value.style === null || typeof value.style === "string") || !isStatus(value.status)
+    || !(value.step === null || typeof value.step === "string") || !(value.error === null || typeof value.error === "string")
+    || typeof value.created_at !== "string" || !isNullableString(value.notes) || !Array.isArray(value.airveek_video_files)) throw listError();
+  const resultSeconds = parseSeconds(value.result_seconds);
+  if (resultSeconds === undefined) throw listError();
+  const parsed = value.airveek_video_files.map(parseFile).sort((a, b) => a.position - b.position);
+  return {
+    id: value.id, title: value.title, prompt: value.prompt, style: value.style, status: value.status,
+    step: value.step, error: value.error, createdAt: value.created_at, notes: value.notes, resultSeconds,
+    originalsRemoved: parsed.length > 0 && parsed.every((file) => file.removed),
+    files: parsed.map(({ name, size }) => ({ name, size })),
+  };
+}
+
+export async function listVideos(userId: string, signal: AbortSignal): Promise<Video[]> {
+  const { data, error } = await client()
+    .from("airveek_videos")
+    .select("id,title,prompt,style,status,step,error,created_at,notes,result_seconds,airveek_video_files(file_name,size,position,removed_at)")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .order("position", { referencedTable: "airveek_video_files" })
+    .limit(50)
+    .abortSignal(signal);
+  if (error || !Array.isArray(data)) throw listError();
+  // Rows with a status this UI does not know (such as 'deleting') are skipped, not fatal.
+  return data.filter((row) => isRecord(row) && isStatus(row.status)).map(parseVideo);
+}
+
+async function accessToken(userId: string): Promise<string> {
+  const { data } = await client().auth.getSession();
+  const session = data.session;
+  if (!session || session.user.id !== userId) throw new Error(videoErrorText("session"));
+  return session.access_token;
+}
+
+async function callVideoFunction(userId: string, body: Row, timeoutMs: number): Promise<unknown> {
+  if (!url || !publishableKey) throw new Error("Uploads are not available on this deployment yet.");
+  const token = await accessToken(userId);
+  let response: Response;
+  try {
+    response = await fetch(`${url}/functions/v1/video-upload`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, apikey: publishableKey, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      cache: "no-store",
+      credentials: "omit",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch {
+    throw new Error(videoErrorText(""));
+  }
+  if (response.status === 204) return undefined;
+  const data: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(videoErrorText(isRecord(data) && typeof data.error === "string" ? data.error : ""));
+  return data;
+}
+
+function parseCreated(value: unknown) {
+  if (!isRecord(value) || typeof value.id !== "string" || !Array.isArray(value.files)) throw new Error(videoErrorText("invalid_request"));
+  const files = value.files.map((item) => {
+    if (!isRecord(item) || typeof item.position !== "number") throw new Error(videoErrorText("invalid_request"));
+    return { position: item.position };
+  }).sort((a, b) => a.position - b.position);
+  return { id: value.id, files };
+}
+
+function parseSigned(value: unknown, size: number) {
+  const partSize = isRecord(value) ? value.partSize : undefined;
+  const raw = isRecord(value) ? value.urls : undefined;
+  if (typeof partSize !== "number" || !Number.isSafeInteger(partSize) || partSize <= 0 || !Array.isArray(raw)) {
+    throw new Error(videoErrorText("invalid_request"));
+  }
+  const urls = raw.filter((item): item is string => typeof item === "string");
+  if (urls.length !== raw.length || urls.length !== Math.ceil(size / partSize)) throw new Error(videoErrorText("invalid_request"));
+  return { partSize, urls };
+}
+
+const abortError = () => new DOMException("Upload cancelled.", "AbortError");
+
+type SendInput = {
+  userId: string;
+  prompt: string;
+  style: string | undefined;
+  files: File[];
+  signal: AbortSignal;
+  onCreated: (id: string) => void;
+  onProgress: (progress: number) => void;
+};
+
+export async function sendVideo({ userId, prompt, style, files, signal, onCreated, onProgress }: SendInput): Promise<string> {
+  const mimes = files.map((file) => {
+    const mime = mediaType(file);
+    if (!mime) throw new Error(videoErrorText("invalid_request"));
+    return mime;
+  });
+
+  // No abort signal on this call: a row it creates must be cleaned up below, and an aborted call would hide its id.
+  const created = parseCreated(await callVideoFunction(userId, {
+    action: "start",
+    prompt,
+    style: style ?? null,
+    files: files.map((file, index) => ({ name: file.name, size: file.size, mime: mimes[index] })),
+  }, 30_000));
+  onCreated(created.id);
+
+  const total = files.reduce((sum, file) => sum + file.size, 0);
+  let completed = 0;
+  let reported = 0;
+  const report = (bytes: number) => {
+    const next = Math.max(reported, Math.min(1, bytes / total));
+    if (next === reported) return;
+    reported = next;
+    onProgress(next);
+  };
+
+  try {
+    if (created.files.length !== files.length || created.files.some((target, index) => target.position !== index)) {
+      throw new Error(videoErrorText("invalid_request"));
+    }
+    report(0);
+    for (const [index, file] of files.entries()) {
+      if (signal.aborted) throw abortError();
+      const base = completed;
+      const signFile = async () => parseSigned(await callVideoFunction(userId, { action: "sign", video: created.id, position: index }, 30_000), file.size);
+      const plan = await signFile();
+      await uploadParts({
+        file,
+        partSize: plan.partSize,
+        urls: plan.urls,
+        resign: async () => (await signFile()).urls,
+        signal,
+        onBytes: (sent) => report(base + sent),
+      }).catch((failure: unknown) => {
+        if (signal.aborted) throw failure;
+        throw new Error(videoErrorText("upload_incomplete"));
+      });
+      completed += file.size;
+      report(completed);
+    }
+    await callVideoFunction(userId, { action: "finish", video: created.id }, 60_000);
+    return created.id;
+  } catch (failure) {
+    await deleteVideo(userId, created.id).catch(() => undefined);
+    throw failure;
+  }
+}
+
+// Links are valid for one hour. Plain http is allowed only for a local development server.
+function safeUrl(value: unknown): string {
+  if (typeof value !== "string") throw new Error(videoErrorText(""));
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error(videoErrorText(""));
+  }
+  const local = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
+  if (parsed.protocol === "https:" || (parsed.protocol === "http:" && local)) return value;
+  throw new Error(videoErrorText(""));
+}
+
+export async function getResult(userId: string, id: string): Promise<VideoResult> {
+  const data = await callVideoFunction(userId, { action: "result", video: id }, 30_000);
+  if (!isRecord(data)) throw new Error(videoErrorText(""));
+  return { watch: safeUrl(data.watch), download: safeUrl(data.download) };
+}
+
+export async function deleteVideo(userId: string, id: string): Promise<void> {
+  await callVideoFunction(userId, { action: "delete", video: id }, 60_000);
+}

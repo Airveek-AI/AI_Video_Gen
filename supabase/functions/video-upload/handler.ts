@@ -1,0 +1,246 @@
+import { partSizes, PART_BYTES } from "../_shared/r2-xml.ts";
+
+export type NewFile = { name: string; size: number; mime: string };
+export type PlannedFile = { id: string; position: number; path: string; mime: string; size: number };
+export type StoredFile = { path: string; uploadId: string | null };
+export type ListedPart = { partNumber: number; size: number; etag: string };
+
+export type Storage = {
+  createUpload(path: string, mime: string): Promise<string>;
+  signParts(path: string, uploadId: string, sizes: number[]): Promise<string[]>;
+  listParts(path: string, uploadId: string): Promise<ListedPart[] | null>;
+  completeUpload(path: string, uploadId: string, parts: Array<{ partNumber: number; etag: string }>): Promise<boolean>;
+  abortUpload(path: string, uploadId: string): Promise<void>;
+  objectSize(path: string): Promise<number | null>;
+  deleteObject(path: string): Promise<void>;
+  signGet(path: string, options?: { filename?: string; contentType?: string }): Promise<string>;
+};
+
+// Database calls reject with an Error whose message is the error code (for example "not_found").
+export type Database = {
+  createVideo(userId: string, prompt: string, style: string | null, files: NewFile[]): Promise<{ id: string; files: PlannedFile[] }>;
+  saveUpload(fileId: string, uploadId: string): Promise<void>;
+  uploadFile(userId: string, videoId: string, position: number): Promise<{ path: string; size: number; uploadId: string | null; status: string } | null>;
+  videoFiles(userId: string, videoId: string): Promise<Array<StoredFile & { size: number }>>;
+  submit(userId: string, videoId: string): Promise<string>;
+  beginDelete(userId: string, videoId: string): Promise<StoredFile[]>;
+  finishDelete(userId: string, videoId: string): Promise<void>;
+  // Null unless the video belongs to the user and is done.
+  resultFile(userId: string, videoId: string): Promise<{ path: string; title: string } | null>;
+};
+
+export type Dependencies = {
+  origins: ReadonlySet<string>;
+  userId: (token: string) => Promise<string | null>;
+  db: Database;
+  storage: Storage;
+};
+
+const statuses = new Map<string, number>([
+  ["invalid_request", 400],
+  ["session", 401],
+  ["origin", 403],
+  ["not_found", 404],
+  ["video_limit", 409],
+  ["storage_limit", 409],
+  ["storage_full", 409],
+  ["upload_incomplete", 409],
+  ["video_busy", 409],
+]);
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const maxBodyBytes = 64 * 1024;
+
+// The download name: ASCII letters, digits, spaces, dashes and underscores; any other run becomes one space.
+export function downloadName(title: string): string {
+  const cleaned = title.replace(/[^A-Za-z0-9 _-]+/g, " ").replace(/ +/g, " ").trim().slice(0, 60).trim();
+  return cleaned || "airveek-video";
+}
+
+function invalid(): never {
+  throw new Error("invalid_request");
+}
+
+function uuidOf(value: unknown): string {
+  if (typeof value !== "string" || !uuid.test(value)) invalid();
+  return value;
+}
+
+function positionOf(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 9) invalid();
+  return value;
+}
+
+function fileOf(value: unknown): NewFile {
+  if (!value || typeof value !== "object") invalid();
+  const { name, size, mime } = value as Record<string, unknown>;
+  if (typeof name !== "string" || typeof mime !== "string" || typeof size !== "number" || !Number.isSafeInteger(size)) invalid();
+  return { name, size, mime };
+}
+
+// Cleanup is per object: abort the multipart upload if one exists, then delete the object. 404 counts as done.
+async function removeStored(rows: StoredFile[], storage: Pick<Storage, "abortUpload" | "deleteObject">) {
+  for (let index = 0; index < rows.length; index += 10) {
+    await Promise.all(rows.slice(index, index + 10).map(async (row) => {
+      if (row.uploadId !== null) await storage.abortUpload(row.path, row.uploadId);
+      await storage.deleteObject(row.path);
+    }));
+  }
+}
+
+// One entry per object; a multipart id known from either source is kept, so a failed save still gets aborted.
+async function removeVideo(deps: Dependencies, userId: string, videoId: string, extra: StoredFile[] = []) {
+  const rows = await deps.db.beginDelete(userId, videoId);
+  const byPath = new Map<string, StoredFile>();
+  for (const row of [...rows, ...extra]) {
+    byPath.set(row.path, { path: row.path, uploadId: byPath.get(row.path)?.uploadId ?? row.uploadId });
+  }
+  await removeStored([...byPath.values()], deps.storage);
+  await deps.db.finishDelete(userId, videoId);
+}
+
+async function start(deps: Dependencies, userId: string, body: Record<string, unknown>) {
+  const { prompt, style, files } = body;
+  if (typeof prompt !== "string" || (style !== null && typeof style !== "string") || !Array.isArray(files)) invalid();
+  const video = await deps.db.createVideo(userId, prompt, style as string | null, files.map(fileOf));
+  const created: StoredFile[] = [];
+  try {
+    for (const file of video.files) {
+      const uploadId = await deps.storage.createUpload(file.path, file.mime);
+      created.push({ path: file.path, uploadId });
+      await deps.db.saveUpload(file.id, uploadId);
+    }
+  } catch {
+    try {
+      await removeVideo(deps, userId, video.id, created);
+    } catch {
+      console.error("Video upload cleanup failed");
+    }
+    throw new Error("unavailable");
+  }
+  return { id: video.id, files: video.files.map((file) => ({ position: file.position })) };
+}
+
+async function sign(deps: Dependencies, userId: string, body: Record<string, unknown>) {
+  const videoId = uuidOf(body.video);
+  const position = positionOf(body.position);
+  const file = await deps.db.uploadFile(userId, videoId, position);
+  if (!file || file.status !== "uploading" || file.uploadId === null) throw new Error("not_found");
+  const urls = await deps.storage.signParts(file.path, file.uploadId, partSizes(file.size));
+  return { partSize: PART_BYTES, urls };
+}
+
+async function finish(deps: Dependencies, userId: string, body: Record<string, unknown>) {
+  const videoId = uuidOf(body.video);
+  const files = await deps.db.videoFiles(userId, videoId);
+  if (files.length === 0) throw new Error("not_found");
+  const { storage } = deps;
+  // The upload is gone when it completed earlier (safe repeat) or never started, so only the object counts.
+  const requireObject = async (file: { path: string; size: number }) => {
+    if ((await storage.objectSize(file.path)) !== file.size) throw new Error("upload_incomplete");
+  };
+  // Check every file before completing any: a partly finished video must not leave stored objects behind.
+  const ready: Array<{ path: string; size: number; uploadId: string; parts: ListedPart[] }> = [];
+  for (const file of files) {
+    const parts = file.uploadId === null ? null : await storage.listParts(file.path, file.uploadId);
+    if (file.uploadId === null || parts === null) {
+      await requireObject(file);
+      continue;
+    }
+    const sizes = partSizes(file.size);
+    if (parts.length !== sizes.length || parts.some((part, index) => part.partNumber !== index + 1 || part.size !== sizes[index])) {
+      throw new Error("upload_incomplete");
+    }
+    ready.push({ path: file.path, size: file.size, uploadId: file.uploadId, parts });
+  }
+  for (const file of ready) {
+    if (!await storage.completeUpload(file.path, file.uploadId, file.parts)) await requireObject(file);
+  }
+  try {
+    return { status: await deps.db.submit(userId, videoId) };
+  } catch (error) {
+    // Deleted meanwhile, or older than 24 hours: the files no longer count against the cap, so they must go.
+    if (error instanceof Error && (error.message === "not_found" || error.message === "upload_incomplete")) {
+      await removeStored(files, storage);
+    }
+    throw error;
+  }
+}
+
+// Presigned links for the caller's own finished video. Both expire after an hour.
+async function result(deps: Dependencies, userId: string, body: Record<string, unknown>) {
+  const file = await deps.db.resultFile(userId, uuidOf(body.video));
+  if (!file) throw new Error("not_found");
+  const [watch, download] = await Promise.all([
+    deps.storage.signGet(file.path, { contentType: "video/mp4" }),
+    deps.storage.signGet(file.path, { filename: `${downloadName(file.title)}.mp4` }),
+  ]);
+  return { watch, download };
+}
+
+async function remove(deps: Dependencies, userId: string, body: Record<string, unknown>) {
+  await removeVideo(deps, userId, uuidOf(body.video));
+}
+
+export function videoUploadHandler(deps: Dependencies) {
+  return async (request: Request) => {
+    const origin = request.headers.get("Origin") ?? "";
+    const headers = new Headers({ "Cache-Control": "no-store", Vary: "Origin" });
+    const send = (status: number, body?: Record<string, unknown>) => body
+      ? Response.json(body, { status, headers })
+      : new Response(null, { status, headers });
+    const fail = (status: number, error: string) => send(status, { error });
+    if (!deps.origins.has(origin)) return fail(403, "origin");
+    headers.set("Access-Control-Allow-Origin", origin);
+    headers.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+    headers.set("Access-Control-Allow-Headers", "authorization, apikey, content-type, x-client-info");
+    if (request.method === "OPTIONS") return send(204);
+    if (request.method !== "POST") return fail(405, "method");
+
+    const token = request.headers.get("Authorization")?.match(/^Bearer ([A-Za-z0-9_.-]{10,8192})$/)?.[1];
+    if (!token) return fail(401, "session");
+    if (request.headers.get("content-type")?.split(";")[0] !== "application/json") return fail(400, "invalid_request");
+    const reader = request.body?.getReader();
+    if (!reader) return fail(400, "invalid_request");
+    let body: Record<string, unknown>;
+    try {
+      const decoder = new TextDecoder();
+      let size = 0;
+      let text = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > maxBodyBytes) {
+          void reader.cancel().catch(() => undefined);
+          return fail(413, "body");
+        }
+        text += decoder.decode(value, { stream: true });
+      }
+      const parsed: unknown = JSON.parse(text + decoder.decode());
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return fail(400, "invalid_request");
+      body = parsed as Record<string, unknown>;
+    } catch {
+      return fail(400, "invalid_request");
+    } finally {
+      reader.releaseLock();
+    }
+
+    try {
+      const userId = await deps.userId(token);
+      if (!userId) return fail(401, "session");
+      if (body.action === "start") return send(200, await start(deps, userId, body));
+      if (body.action === "sign") return send(200, await sign(deps, userId, body));
+      if (body.action === "finish") return send(200, await finish(deps, userId, body));
+      if (body.action === "result") return send(200, await result(deps, userId, body));
+      if (body.action === "delete") {
+        await remove(deps, userId, body);
+        return send(204);
+      }
+      return fail(400, "invalid_request");
+    } catch (error) {
+      const code = error instanceof Error && statuses.has(error.message) ? error.message : "unavailable";
+      if (code === "unavailable") console.error("Video upload request failed");
+      return fail(statuses.get(code) ?? 503, code);
+    }
+  };
+}
