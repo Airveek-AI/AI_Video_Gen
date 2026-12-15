@@ -1,4 +1,4 @@
-import { ArrowRight, FileVideo, ImageIcon, Plus, X } from "lucide-react";
+import { ArrowRight, FileVideo, ImageIcon, Plus, Sparkles, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { mobileSuggestions, suggestions, type VideoStyle } from "../_lib/editor-data";
 import { fileKey, readDuration } from "../_lib/media";
@@ -17,6 +17,10 @@ type ComposerProps = {
   onRemoveStyle: () => void;
   onRemoveFile: (file: File) => void;
   onSend: () => void;
+  conversation: boolean;
+  reuseFootage: boolean;
+  submissionFiles: File[];
+  onChooseStyle: () => void;
   uploadProgress: number | null;
   onCancelUpload: () => void;
 };
@@ -29,6 +33,7 @@ function resizePrompt(field: HTMLTextAreaElement) {
 export function Composer({
   prompt, setPrompt, style, files, fileError, input, onChooseFiles, onAddMedia,
   onDropFiles, onRemoveStyle, onRemoveFile, onSend, uploadProgress, onCancelUpload,
+  conversation, reuseFootage, submissionFiles, onChooseStyle,
 }: ComposerProps) {
   const [suggestion, setSuggestion] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -40,7 +45,7 @@ export function Composer({
   const locked = uploadProgress !== null || checking;
   const [lengthError, setLengthError] = useState<{ files: File[]; text: string } | null>(null);
   const sending = useRef(false);
-  const placeholder = style ? "Describe your video, or just hit send" : examples[suggestion % examples.length];
+  const placeholder = conversation ? "Ask for another edit…" : style ? "Describe your video, or just hit send" : examples[suggestion % examples.length];
 
   useEffect(() => {
     const phone = window.matchMedia("(width < 48rem)");
@@ -52,10 +57,10 @@ export function Composer({
   }, [input]);
 
   useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (conversation || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const timer = window.setInterval(() => setSuggestion((index) => (index + 1) % examples.length), mobile ? 9500 : 5200);
     return () => window.clearInterval(timer);
-  }, [examples.length, mobile]);
+  }, [conversation, examples.length, mobile]);
 
   // Keep the fallback for browsers without native textarea field sizing.
   useLayoutEffect(() => {
@@ -78,7 +83,7 @@ export function Composer({
     setChecking(true);
     setLengthError(null);
     try {
-      const videos = files.filter((file) => mediaType(file)?.startsWith("video/"));
+      const videos = submissionFiles.filter((file) => mediaType(file)?.startsWith("video/"));
       const durations = await Promise.all(videos.map((file) => readDuration(file)));
       const problem = totalLengthError(durations);
       if (problem) setLengthError({ files, text: problem });
@@ -142,11 +147,14 @@ export function Composer({
             ))}
           </div>
         )}
+        {reuseFootage && uploadProgress === null && (
+          <p className="px-4 pb-2 text-xs text-muted">Uses the previous footage unless you attach new media.</p>
+        )}
         {uploadProgress !== null && (
           <div className="flex items-center gap-3 px-4 pb-2 text-xs">
-            <label htmlFor="upload-progress" className="shrink-0 tabular-nums">Uploading {Math.round(uploadProgress * 100)}%</label>
+            <label htmlFor="upload-progress" className="shrink-0 tabular-nums">{uploadProgress === 1 ? "Finalizing upload…" : `Uploading ${Math.round(uploadProgress * 100)}%`}</label>
             <progress id="upload-progress" value={uploadProgress} max={1} className="h-1.5 min-w-0 flex-1 accent-brand-ink" />
-            <button id="cancel-upload" type="button" className="shrink-0 rounded-full px-2.5 py-1 font-medium hover:bg-surface" onClick={onCancelUpload}>Cancel</button>
+            {uploadProgress < 1 && <button id="cancel-upload" type="button" className="shrink-0 rounded-full px-2.5 py-1 font-medium hover:bg-surface" onClick={onCancelUpload}>Cancel</button>}
           </div>
         )}
         {fileError && <p className="px-4 pb-1 text-xs text-red-700" role="alert">{fileError}</p>}
@@ -163,6 +171,9 @@ export function Composer({
             </span>
           )}
           <button id="open-media" type="button" disabled={locked} className="flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-[#f2f2f0] px-4 text-[13px] md:px-3 whitespace-nowrap hover:bg-surface disabled:pointer-events-none disabled:opacity-50 md:h-8" onClick={onAddMedia}><ImageIcon size={14} /> <span className={style ? "max-[370px]:sr-only" : undefined}>Add media</span></button>
+          {conversation && !style && (
+            <button id="chat-choose-style" type="button" disabled={locked} aria-label="Choose style" title="Choose style" className="grid size-9 shrink-0 place-items-center rounded-full hover:bg-surface disabled:opacity-50" onClick={onChooseStyle}><Sparkles aria-hidden="true" size={16} /></button>
+          )}
           <button id="send-prompt" type="submit" className="ml-auto grid size-10 shrink-0 place-items-center rounded-full bg-brand text-brand-ink enabled:hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-surface disabled:text-[#a1a09b] md:size-8" disabled={!hasContent || locked} aria-label="Send"><ArrowRight size={17} /></button>
         </div>
       </form>

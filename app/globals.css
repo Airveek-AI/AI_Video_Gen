@@ -35,3 +35,8 @@
 @keyframes sidebar-exit {
   to { transform: translateX(-100%); }
 }
+
+@keyframes chat-enter {
+  from { opacity: 0; transform: translateY(0.5rem); }
+  to { opacity: 1; transform: translateY(0); }
+}
