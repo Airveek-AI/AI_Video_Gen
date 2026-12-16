@@ -1,24 +1,50 @@
-import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
-import { statusText, timeText, videoErrorText } from "../_lib/video-rules";
-import { deleteVideo, getResult, type Video } from "../_lib/videos";
-
-const statusMessage: Record<Video["status"], (video: Video) => string> = {
-  queued: () => "Your video is in line. You can close this page and come back later.",
-  processing: () => "We’re editing your video. This usually takes a few minutes. You can close this page.",
-  failed: (video) => video.error ?? "Something went wrong. Try again.",
-  uploading: () => "This upload didn’t finish. Delete it and send your video again.",
-  done: () => "Your video is ready.",
-};
+import { Check, CircleAlert, Copy, Download, Trash2 } from "lucide-react";
+import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { timeText } from "../_lib/video-rules";
+import { getResult, type Video } from "../_lib/videos";
 
 // Download links are valid for one hour; ask for new ones a little before that.
 const LINK_LIFETIME_MS = 50 * 60 * 1000;
-const playerClass = "mx-auto mt-6 block aspect-[9/16] max-h-[70vh] w-full max-w-[calc(70vh*9/16)] rounded-2xl object-contain";
+const box = "mt-4 aspect-[9/16] h-[min(52vh,560px)] self-start max-w-full rounded-2xl";
+const ghost = "grid size-9 shrink-0 place-items-center rounded-full text-muted hover:bg-surface hover:text-ink";
 
 type Links = { watch: string; download: string; loadedAt: number };
 // The result belongs to one video id; a result for another video is never shown.
 type Result = { id: string; links: Links | null; failed: boolean };
 
-function ResultPlayer({ video, userId }: { video: Video; userId: string }) {
+function VideoActions({ video, onDelete, download }: { video: Video; onDelete: (id: string) => void; download?: ReactNode }) {
+  const [copied, setCopied] = useState(false);
+  const finished = video.status === "done" || video.status === "failed";
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  if (video.status === "processing") return null;
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="mt-2 flex flex-wrap items-center gap-1">
+        {download}
+        {video.prompt && (
+          <button type="button" aria-label="Copy prompt" title="Copy prompt" className={ghost}
+            onClick={() => navigator.clipboard?.writeText(video.prompt).then(() => setCopied(true)).catch(() => setCopied(false))}>
+            {copied ? <Check aria-hidden="true" size={18} /> : <Copy aria-hidden="true" size={18} />}
+          </button>
+        )}
+        <button type="button" aria-label="Delete video" title="Delete video" className={ghost} onClick={() => onDelete(video.id)}>
+          <Trash2 aria-hidden="true" size={18} />
+        </button>
+      </div>
+      {finished && (
+        <p className="text-xs text-muted">{video.originalsRemoved ? "Original files were removed." : "Your original files are removed one day after editing."}</p>
+      )}
+    </div>
+  );
+}
+
+function ResultPlayer({ video, userId, onDelete }: { video: Video; userId: string; onDelete: (id: string) => void }) {
   const notesHeading = useId();
   const [result, setResult] = useState<Result>({ id: video.id, links: null, failed: false });
   const [round, setRound] = useState(0);
@@ -74,88 +100,66 @@ function ResultPlayer({ video, userId }: { video: Video; userId: string }) {
   return (
     <>
       {current?.failed ? (
-        <div className="mt-6 flex flex-col items-start gap-3">
+        <div className={`${box} flex flex-col items-center justify-center gap-3 bg-surface p-4 text-center`}>
           <p role="alert" className="text-sm text-red-700">Couldn’t load your video. Try again.</p>
-          <button type="button" className="rounded-full bg-surface px-4 py-2 text-[13px] font-medium hover:bg-line" onClick={() => { videoReloads.current = 0; reload(); }}>Try again</button>
+          <button type="button" className="rounded-full bg-white px-4 py-2 text-[13px] font-medium hover:bg-line" onClick={() => { videoReloads.current = 0; reload(); }}>Try again</button>
         </div>
       ) : links ? (
-        <>
-          <video
-            key={links.watch}
-            src={links.watch}
-            controls
-            playsInline
-            preload="metadata"
-            aria-label={video.title}
-            className={`${playerClass} bg-black`}
-            onError={onVideoError}
-          />
-          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-            <a ref={downloadLink} href={links.download} download rel="noreferrer" onClick={onDownload} className="rounded-full bg-brand px-5 py-2.5 text-[13px] font-medium text-brand-ink hover:bg-brand-hover">Download</a>
-            {video.resultSeconds !== null && <span className="text-sm text-muted">Length {timeText(video.resultSeconds)}</span>}
-          </div>
-        </>
+        <video
+          key={links.watch}
+          src={links.watch}
+          controls
+          playsInline
+          preload="metadata"
+          aria-label={video.title}
+          className={`${box} block bg-black object-contain`}
+          onError={onVideoError}
+        />
       ) : (
-        <div aria-hidden="true" className={`${playerClass} bg-surface`} />
+        <div aria-hidden="true" className={`${box} bg-surface`} />
       )}
 
       {video.notes && (
-        <section aria-labelledby={notesHeading} className="mt-6 flex flex-col gap-2 rounded-2xl bg-surface p-5 text-sm">
-          <h2 id={notesHeading} className="font-medium">What we changed</h2>
-          <p className="break-words whitespace-pre-wrap text-muted">{video.notes}</p>
+        <section aria-labelledby={notesHeading} className="mt-6 flex flex-col gap-2">
+          <h3 id={notesHeading} className="text-[15px] font-medium">What we changed</h3>
+          <p className="text-[15px] leading-7 break-words whitespace-pre-wrap">{video.notes}</p>
         </section>
       )}
+
+      <VideoActions video={video} onDelete={onDelete} download={links && (
+        <a ref={downloadLink} href={links.download} download rel="noreferrer" onClick={onDownload} className="mr-1 inline-flex h-9 items-center gap-1.5 rounded-full bg-brand px-4 text-[13px] font-medium text-brand-ink hover:bg-brand-hover">
+          <Download aria-hidden="true" size={16} />Download
+        </a>
+      )} />
     </>
   );
 }
 
-type VideoViewProps = { video: Video; userId: string; onDeleted: (id: string) => void };
+type VideoViewProps = { video: Video; userId: string; onDelete: (id: string) => void };
 
-export function VideoView({ video, userId, onDeleted }: VideoViewProps) {
-  const [confirming, setConfirming] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState("");
+export function VideoView({ video, userId, onDelete }: VideoViewProps) {
   const titleId = useId();
 
-  async function remove() {
-    setDeleting(true);
-    setDeleteError("");
-    try {
-      await deleteVideo(userId, video.id);
-      onDeleted(video.id);
-    } catch (error) {
-      setDeleteError(error instanceof Error ? error.message : videoErrorText(""));
-      setDeleting(false);
-    }
-  }
-
   return (
-    <article aria-labelledby={titleId} className="flex w-full flex-col rounded-2xl border border-line bg-white/80 p-4 md:p-5">
-      <h2 id={titleId} className="break-words text-sm font-medium">{video.title}</h2>
-      <p role="status" className="mt-1 text-sm text-muted">
-        {statusText(video.status)}{video.step && ` · ${video.step}`}
-      </p>
-      <p className="mt-2 break-words text-sm leading-6">{statusMessage[video.status](video)}</p>
-      {(video.status === "done" || video.status === "failed") && (
-        <p className="mt-2 text-sm text-muted">{video.originalsRemoved ? "Original files were removed." : "Your original files are removed one day after editing."}</p>
+    <article aria-labelledby={titleId} className="flex w-full min-w-0 flex-col">
+      <h2 id={titleId} className="sr-only">{video.title}</h2>
+      {video.status === "done" && (
+        <p role="status" className="text-[15px] leading-7">Your video is ready.{video.resultSeconds !== null && ` It’s ${timeText(video.resultSeconds)} long.`}</p>
+      )}
+      {video.status === "failed" && (
+        <>
+          <p role="status" className="flex items-start gap-2 text-[15px] leading-7">
+            <CircleAlert aria-hidden="true" size={16} className="mt-1.5 shrink-0 text-red-600" />
+            {video.error ?? "Something went wrong. Try again."}
+          </p>
+          <p className="text-[13px] text-muted">Attach a clip below to try again.</p>
+        </>
+      )}
+      {video.status === "uploading" && (
+        <p role="status" className="text-[15px] leading-7">This upload didn’t finish. Delete it and send your video again.</p>
       )}
 
-      {video.status === "done" && <ResultPlayer video={video} userId={userId} />}
-
-      {video.status !== "processing" && (
-        <div className="mt-6 flex flex-col items-start gap-3">
-          {!confirming ? (
-            <button type="button" className="rounded-full px-4 py-2 text-[13px] font-medium text-red-700 hover:bg-red-50" onClick={() => setConfirming(true)}>Delete video</button>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              <span>Delete this video and its files?</span>
-              <button type="button" disabled={deleting} className="rounded-full bg-red-700 px-4 py-2 text-[13px] font-medium text-white hover:bg-red-800 disabled:opacity-60" onClick={() => void remove()}>Delete</button>
-              <button type="button" disabled={deleting} className="rounded-full bg-surface px-4 py-2 text-[13px] font-medium hover:bg-line disabled:opacity-60" onClick={() => setConfirming(false)}>Keep</button>
-            </div>
-          )}
-          {deleteError && <p role="alert" className="text-sm text-red-700">{deleteError}</p>}
-        </div>
-      )}
+      {video.status === "done" ? <ResultPlayer video={video} userId={userId} onDelete={onDelete} /> : <VideoActions video={video} onDelete={onDelete} />}
     </article>
   );
 }

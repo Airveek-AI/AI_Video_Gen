@@ -1,6 +1,9 @@
 import { createClient } from "npm:@supabase/supabase-js@2.120.0";
 import { r2FromEnv } from "../_shared/r2.ts";
+import { wakeEngine } from "../_shared/wake.ts";
 import { videoUploadHandler } from "./handler.ts";
+
+declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
 const url = Deno.env.get("SUPABASE_URL") ?? "";
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -9,6 +12,8 @@ const capBytes = Number(Deno.env.get("R2_CAP_BYTES"));
 if (!Number.isSafeInteger(capBytes) || capBytes < 1) throw new Error("R2_CAP_BYTES must be a positive integer");
 const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
 const storage = r2FromEnv();
+const wakeUrl = Deno.env.get("ENGINE_WAKE_URL");
+const wakeSecret = Deno.env.get("ENGINE_WAKE_SECRET");
 
 type Row = Record<string, unknown>;
 
@@ -113,6 +118,12 @@ Deno.serve(videoUploadHandler({
       const { error } = await admin.rpc("airveek_finish_delete_video", { p_user: userId, p_video: videoId });
       rpcError(error);
     },
+    async answer(userId, videoId, answers) {
+      const { data, error } = await admin.rpc("airveek_answer_video", { p_user: userId, p_video: videoId, p_answers: answers });
+      rpcError(error);
+      const merged = rowOf(data);
+      return Object.fromEntries(Object.entries(merged).map(([key, text]) => [key, textOf(text)]));
+    },
     async resultFile(userId, videoId) {
       const { data, error } = await admin.from("airveek_videos").select("title, status, result_path")
         .eq("id", videoId).eq("user_id", userId).maybeSingle();
@@ -124,4 +135,5 @@ Deno.serve(videoUploadHandler({
     },
   },
   storage,
+  wake: wakeUrl && wakeSecret ? () => EdgeRuntime.waitUntil(wakeEngine(wakeUrl, wakeSecret)) : undefined,
 }));

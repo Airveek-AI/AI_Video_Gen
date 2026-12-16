@@ -1,8 +1,10 @@
-import { PanelLeft, Plus } from "lucide-react";
-import type { ReactNode } from "react";
+import { Ellipsis, PanelLeft, Search, SquarePen, Trash2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { groupVideos } from "../_lib/video-groups";
 import { isActive, statusText, type VideoStatus } from "../_lib/video-rules";
 import { type Video } from "../_lib/videos";
 import { AccountMenu, type AccountMenuAction } from "./account-menu";
+import { Menu } from "./menu";
 
 type EditorSidebarProps = {
   scope: string;
@@ -22,22 +24,30 @@ type EditorSidebarProps = {
   videosStatus: "loading" | "ready" | "error";
   selectedVideoId?: string;
   onSelectVideo: (id: string) => void;
+  onDeleteVideo: (id: string) => void;
   onRetryVideos: () => void;
 };
 
-const pill = "flex min-w-0 items-center gap-2 rounded-full text-left text-[13px]/4 font-medium transition-colors";
+const row = "flex min-w-0 items-center gap-2 rounded-lg text-left text-sm font-normal transition-colors";
 
 function VideoStatusMark({ status }: { status: VideoStatus }) {
+  const hide = "group-hover/video:hidden group-focus-within/video:hidden group-has-[[aria-expanded=true]]/video:hidden pointer-coarse:hidden";
   return <>
     <span className="sr-only">{statusText(status)}</span>
-    {status === "failed" && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-red-600" />}
-    {isActive(status) && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-brand-ink motion-safe:animate-pulse" />}
+    {status === "failed" && <span aria-hidden="true" className={`size-2 shrink-0 rounded-full bg-red-600 ${hide}`} />}
+    {isActive(status) && <span aria-hidden="true" className={`size-2 shrink-0 rounded-full bg-brand-ink motion-safe:animate-pulse ${hide}`} />}
   </>;
 }
 
-export function EditorSidebar({ scope, brand, email, name, avatar, collapsed = false, drawer = false, onToggle, onNewVideo, onProfileOpen, loggingOut, onAccountAction, newVideoDisabled, videos, videosStatus, selectedVideoId, onSelectVideo, onRetryVideos }: EditorSidebarProps) {
+export function EditorSidebar({ scope, brand, email, name, avatar, collapsed = false, drawer = false, onToggle, onNewVideo, onProfileOpen, loggingOut, onAccountAction, newVideoDisabled, videos, videosStatus, selectedVideoId, onSelectVideo, onDeleteVideo, onRetryVideos }: EditorSidebarProps) {
   const toggleLabel = collapsed ? "Show sidebar" : drawer ? "Close sidebar" : "Hide sidebar";
   const labelTransition = "min-w-0 overflow-hidden whitespace-nowrap motion-safe:transition-[max-width,opacity,margin] motion-safe:duration-300";
+  const [query, setQuery] = useState("");
+  const needle = videos.length > 5 ? query.trim().toLocaleLowerCase() : "";
+  const shown = needle
+    ? videos.filter((video) => video.title.toLocaleLowerCase().includes(needle) || video.prompt.toLocaleLowerCase().includes(needle))
+    : videos;
+  const groups = groupVideos(shown, new Date());
 
   return (
     <div className={`flex h-full min-h-0 flex-col gap-2 overflow-hidden px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] md:py-2 ${drawer ? "bg-canvas" : "bg-surface"}`}>
@@ -50,8 +60,8 @@ export function EditorSidebar({ scope, brand, email, name, avatar, collapsed = f
       </div>
       <nav id={`${scope}-nav`} aria-label="Video navigation" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
         <button id={`${scope}-new-video`} type="button" aria-current={selectedVideoId ? undefined : "page"} aria-label="New Video" title={collapsed ? "New Video" : undefined} onClick={onNewVideo} disabled={newVideoDisabled}
-          className={`${pill} h-10 w-full ${selectedVideoId ? "hover:bg-stone-200" : "bg-stone-200 hover:bg-stone-300"} disabled:cursor-not-allowed disabled:opacity-60 md:h-9 ${collapsed ? "gap-0 px-2.5" : "px-3"}`}>
-          <Plus aria-hidden="true" size={16} className="shrink-0" />
+          className={`${row} h-9 w-full ${selectedVideoId ? "hover:bg-stone-200" : "bg-stone-200 hover:bg-stone-300"} disabled:cursor-not-allowed disabled:opacity-60 ${collapsed ? "gap-0 px-2.5" : "px-3"}`}>
+          <SquarePen aria-hidden="true" size={16} className="shrink-0" />
           <span aria-hidden="true" className={`${labelTransition} ${collapsed ? "max-w-0 opacity-0" : "max-w-40 opacity-100"}`}>New Video</span>
         </button>
         {!collapsed && videosStatus === "error" && (
@@ -59,22 +69,37 @@ export function EditorSidebar({ scope, brand, email, name, avatar, collapsed = f
             Couldn’t load your videos. <button id={`${scope}-videos-retry`} type="button" onClick={onRetryVideos} className="underline hover:text-ink">Retry</button>
           </p>
         )}
-        {!collapsed && videosStatus === "ready" && videos.length > 0 && (
-          <section aria-labelledby={`${scope}-videos-heading`} className="pt-4">
-            <h2 id={`${scope}-videos-heading`} className="px-3 pb-1 text-xs font-medium text-muted">Your videos</h2>
+        {!collapsed && videosStatus === "ready" && videos.length > 5 && (
+          <div className="relative pt-2">
+            <Search aria-hidden="true" size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
+            <input id={`${scope}-video-search`} type="search" aria-label="Search videos" placeholder="Search videos" value={query} onChange={(event) => setQuery(event.target.value)}
+              className="h-9 w-full rounded-lg bg-transparent py-0 pr-3 pl-9 text-sm outline-none hover:bg-stone-200/60 focus:bg-stone-200/60" />
+          </div>
+        )}
+        {!collapsed && videosStatus === "ready" && needle && groups.length === 0 && (
+          <p className="px-3 pt-4 text-[13px] text-muted">No videos found.</p>
+        )}
+        {!collapsed && videosStatus === "ready" && groups.map((group) => (
+          <section key={group.key} aria-labelledby={`${scope}-videos-${group.key}`} className="pt-4">
+            <h2 id={`${scope}-videos-${group.key}`} className="px-3 pb-1 text-xs font-medium text-muted">{group.label}</h2>
             <ul className="flex flex-col gap-0.5">
-              {videos.map((video) => (
-                <li key={video.id}>
+              {group.videos.map((video) => (
+                <li key={video.id} className={`group/video flex min-w-0 items-center rounded-lg hover:bg-stone-200 ${video.id === selectedVideoId ? "bg-stone-200" : ""}`}>
                   <button id={`${scope}-video-${video.id}`} type="button" aria-current={video.id === selectedVideoId ? "page" : undefined} onClick={() => onSelectVideo(video.id)}
-                    className={`${pill} h-9 w-full px-3 hover:bg-stone-200 ${video.id === selectedVideoId ? "bg-stone-200" : ""}`}>
+                    className={`${row} h-9 min-w-0 flex-1 pl-3`}>
                     <span className="min-w-0 flex-1 truncate">{video.title}</span>
                     <VideoStatusMark status={video.status} />
                   </button>
+                  <Menu id={`${scope}-video-menu-${video.id}`} label="Video options"
+                    triggerClass="mr-1 grid size-7 shrink-0 place-items-center rounded-full text-muted opacity-0 transition-opacity hover:bg-stone-300 hover:text-ink focus-visible:opacity-100 group-hover/video:opacity-100 group-focus-within/video:opacity-100 aria-expanded:bg-stone-300 aria-expanded:text-ink aria-expanded:opacity-100 pointer-coarse:opacity-100"
+                    trigger={<Ellipsis aria-hidden="true" size={16} />}
+                    items={[{ id: `${scope}-video-delete-${video.id}`, label: "Delete", icon: Trash2, danger: true, disabled: video.status === "processing", onSelect: () => onDeleteVideo(video.id) }]}
+                  />
                 </li>
               ))}
             </ul>
           </section>
-        )}
+        ))}
       </nav>
       <footer id={`${scope}-footer`} aria-label="Account" className={`-mx-2 shrink-0 border-t px-2 pt-2 ${collapsed ? "border-transparent" : "border-stone-200"}`}>
         <AccountMenu id={`${scope}-account-menu`} email={email} name={name} avatar={avatar} collapsed={collapsed} drawer={drawer}

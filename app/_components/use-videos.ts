@@ -2,11 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import { isActive } from "../_lib/video-rules";
 import { listVideos, type Video } from "../_lib/videos";
 
+// Two seconds while a video is being edited, four while one is only waiting in line.
 const POLL_MS = 4000;
+const EDITING_POLL_MS = 2000;
 const none: Video[] = [];
 
-type Listing = { owner: string; videos: Video[]; failed: boolean };
-type VideoList = { videos: Video[]; status: "loading" | "ready" | "error"; refresh: () => void };
+type Listing = { owner: string; videos: Video[]; questions: boolean; failed: boolean };
+type VideoList = { videos: Video[]; status: "loading" | "ready" | "error"; questions: boolean; refresh: () => void };
 
 export function useVideos(userId: string | undefined): VideoList {
   const [listing, setListing] = useState<Listing | null>(null);
@@ -15,15 +17,18 @@ export function useVideos(userId: string | undefined): VideoList {
   const current = listing && listing.owner === userId ? listing : null;
   const videos = current?.videos ?? none;
   const active = videos.some((video) => isActive(video.status));
+  const editing = videos.some((video) => video.status === "processing");
 
   useEffect(() => {
     if (!userId) return;
     const controller = new AbortController();
     listVideos(userId, controller.signal).then((loaded) => {
-      if (!controller.signal.aborted) setListing({ owner: userId, videos: loaded, failed: false });
+      if (!controller.signal.aborted) setListing({ owner: userId, videos: loaded.videos, questions: loaded.questions, failed: false });
     }).catch(() => {
       // A failed refresh keeps the last list; only a first failure shows the error.
-      if (!controller.signal.aborted) setListing((previous) => previous?.owner === userId ? previous : { owner: userId, videos: none, failed: true });
+      if (!controller.signal.aborted) {
+        setListing((previous) => previous?.owner === userId ? previous : { owner: userId, videos: none, questions: false, failed: true });
+      }
     });
     return () => controller.abort();
   }, [userId, version]);
@@ -32,9 +37,9 @@ export function useVideos(userId: string | undefined): VideoList {
     if (!userId || !active) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") refresh();
-    }, POLL_MS);
+    }, editing ? EDITING_POLL_MS : POLL_MS);
     return () => window.clearInterval(timer);
-  }, [userId, active, refresh]);
+  }, [userId, active, editing, refresh]);
 
   useEffect(() => {
     if (!userId) return;
@@ -45,7 +50,7 @@ export function useVideos(userId: string | undefined): VideoList {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [userId, refresh]);
 
-  if (!userId) return { videos: none, status: "ready", refresh };
-  if (!current) return { videos: none, status: "loading", refresh };
-  return { videos: current.videos, status: current.failed ? "error" : "ready", refresh };
+  if (!userId) return { videos: none, status: "ready", questions: true, refresh };
+  if (!current) return { videos: none, status: "loading", questions: true, refresh };
+  return { videos: current.videos, status: current.failed ? "error" : "ready", questions: current.questions, refresh };
 }

@@ -1,4 +1,3 @@
-import { Plus } from "lucide-react";
 import { presets, styles, type VideoStyle } from "../_lib/editor-data";
 import { Carousel } from "./carousel";
 import { StyleCard } from "./style-card";
@@ -16,16 +15,18 @@ function styleCards(scope: string, { selected, onSelect }: SelectionProps) {
 
 export function Gallery({ activePreset, onPreset, onViewAll, selected, onSelect }: GalleryProps) {
   return (
-    <div id="style-gallery" className="relative mx-auto flex w-full max-w-[968px] shrink-0 flex-col gap-5 pb-6 md:gap-8 md:px-4 md:pb-10">
-      <Carousel id="templates" kind="templates">
+    <div id="style-gallery" className="relative mx-auto flex w-full max-w-[968px] shrink-0 flex-col gap-5 pb-6 md:gap-14 md:px-4 md:pb-10">
+      <div role="group" aria-label="Start from a template" className="flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] md:flex-wrap md:justify-center md:overflow-visible md:px-0 md:pt-4 [&::-webkit-scrollbar]:hidden">
         {presets.map((preset) => {
           const Icon = preset.icon;
-          return <button id={`template-${preset.id}`} key={preset.id} type="button" title={preset.title} aria-pressed={activePreset === preset.title} onClick={() => onPreset(preset)} className="group/preset flex h-[72px] md:h-[70px] w-full flex-col justify-between rounded-2xl border border-line bg-canvas px-3 pt-3 pb-2.5 text-left text-[13px] font-medium hover:bg-surface ring-brand ring-offset-2 ring-offset-canvas aria-pressed:ring-2">
-            <span className="flex w-full items-center justify-between gap-1"><Icon size={14} /><Plus className="text-muted md:opacity-0 group-hover/preset:opacity-100 group-focus-visible/preset:opacity-100" size={13} /></span>
-            <span className="w-full truncate md:hidden">{preset.mobileTitle}</span><span className="hidden w-full truncate md:block">{preset.title}</span>
-          </button>;
+          return (
+            <button id={`template-${preset.id}`} key={preset.id} type="button" title={preset.title} aria-pressed={activePreset === preset.title} onClick={() => onPreset(preset)} className="inline-flex h-9 shrink-0 items-center gap-2 rounded-full border border-line bg-white px-3.5 text-[13px] whitespace-nowrap ring-brand hover:bg-surface aria-pressed:ring-2">
+              <Icon aria-hidden="true" size={14} className="shrink-0" />
+              <span className="md:hidden">{preset.mobileTitle}</span><span className="hidden md:inline">{preset.title}</span>
+            </button>
+          );
         })}
-      </Carousel>
+      </div>
       <section id="styles-section" aria-labelledby="styles-heading">
         <div className="mb-2 flex h-5 items-center justify-between pr-4 pl-[18px] text-muted md:px-0">
           <h2 id="styles-heading" className="text-sm font-medium">Styles</h2>

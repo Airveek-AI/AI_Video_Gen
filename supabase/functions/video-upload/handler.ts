@@ -27,6 +27,8 @@ export type Database = {
   finishDelete(userId: string, videoId: string): Promise<void>;
   // Null unless the video belongs to the user and is done.
   resultFile(userId: string, videoId: string): Promise<{ path: string; title: string } | null>;
+  // Merged answers of the user's open video.
+  answer(userId: string, videoId: string, answers: Record<string, string>): Promise<Record<string, string>>;
 };
 
 export type Dependencies = {
@@ -34,6 +36,8 @@ export type Dependencies = {
   userId: (token: string) => Promise<string | null>;
   db: Database;
   storage: Storage;
+  // Starts the editing server in the background. Must not throw or delay the answer.
+  wake?: () => void;
 };
 
 const statuses = new Map<string, number>([
@@ -68,6 +72,21 @@ function uuidOf(value: unknown): string {
 function positionOf(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 9) invalid();
   return value;
+}
+
+const answerKeys = new Set(["goal", "look", "length", "q1", "q2", "q3"]);
+
+// The answers of one request: an object with 1 to 6 known keys and text of at most 200 characters.
+function answersOf(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length < 1 || entries.length > 6) invalid();
+  const answers: Record<string, string> = {};
+  for (const [key, text] of entries) {
+    if (!answerKeys.has(key) || typeof text !== "string" || [...text].length > 200) invalid();
+    answers[key] = text;
+  }
+  return answers;
 }
 
 function fileOf(value: unknown): NewFile {
@@ -117,6 +136,8 @@ async function start(deps: Dependencies, userId: string, body: Record<string, un
     }
     throw new Error("unavailable");
   }
+  // The server starts while the files are still uploading.
+  deps.wake?.();
   return { id: video.id, files: video.files.map((file) => ({ position: file.position })) };
 }
 
@@ -156,7 +177,10 @@ async function finish(deps: Dependencies, userId: string, body: Record<string, u
     if (!await storage.completeUpload(file.path, file.uploadId, file.parts)) await requireObject(file);
   }
   try {
-    return { status: await deps.db.submit(userId, videoId) };
+    const status = await deps.db.submit(userId, videoId);
+    // Again: after a long upload the server may have turned itself off.
+    deps.wake?.();
+    return { status };
   } catch (error) {
     // Deleted meanwhile, or older than 24 hours: the files no longer count against the cap, so they must go.
     if (error instanceof Error && (error.message === "not_found" || error.message === "upload_incomplete")) {
@@ -179,6 +203,12 @@ async function result(deps: Dependencies, userId: string, body: Record<string, u
 
 async function remove(deps: Dependencies, userId: string, body: Record<string, unknown>) {
   await removeVideo(deps, userId, uuidOf(body.video));
+}
+
+// The creator's answers to the first questions and to the questions from the video itself.
+async function answer(deps: Dependencies, userId: string, body: Record<string, unknown>) {
+  const videoId = uuidOf(body.video);
+  return { answers: await deps.db.answer(userId, videoId, answersOf(body.answers)) };
 }
 
 export function videoUploadHandler(deps: Dependencies) {
@@ -232,6 +262,7 @@ export function videoUploadHandler(deps: Dependencies) {
       if (body.action === "sign") return send(200, await sign(deps, userId, body));
       if (body.action === "finish") return send(200, await finish(deps, userId, body));
       if (body.action === "result") return send(200, await result(deps, userId, body));
+      if (body.action === "answer") return send(200, await answer(deps, userId, body));
       if (body.action === "delete") {
         await remove(deps, userId, body);
         return send(204);

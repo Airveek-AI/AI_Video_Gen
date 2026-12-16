@@ -1,5 +1,6 @@
 import { getEmailAuth } from "./email-auth";
 import { uploadParts } from "./part-upload";
+import type { ServerQuestion } from "./video-questions";
 import { mediaType, parseSeconds, videoErrorText, type VideoStatus } from "./video-rules";
 
 export type Video = {
@@ -15,6 +16,10 @@ export type Video = {
   resultSeconds: number | null;
   originalsRemoved: boolean;
   files: { name: string; size: number }[];
+  answers: Record<string, string>;
+  questions: ServerQuestion[] | null;
+  // Changes whenever the draft picture changes; the picture itself is read separately.
+  previewAt: string | null;
 };
 
 export type VideoResult = { watch: string; download: string };
@@ -41,6 +46,27 @@ function parseFile(value: unknown) {
   return { name: value.file_name, size: value.size, position: value.position, removed: value.removed_at !== null };
 }
 
+// Answers are text by key; anything else is ignored.
+function parseAnswers(value: unknown): Record<string, string> {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+}
+
+// Questions from the video are used only when every one is well formed; otherwise none are shown.
+function parseQuestions(value: unknown): ServerQuestion[] | null {
+  if (!Array.isArray(value)) return null;
+  const parsed: ServerQuestion[] = [];
+  for (const item of value) {
+    if (!isRecord(item) || (item.id !== "q1" && item.id !== "q2" && item.id !== "q3") || (item.kind !== "name" && item.kind !== "choice")
+      || typeof item.text !== "string" || !Array.isArray(item.options) || !item.options.every((option) => typeof option === "string")) return null;
+    parsed.push({
+      id: item.id, kind: item.kind, text: item.text, options: item.options as string[],
+      ...(typeof item.heard === "string" ? { heard: item.heard } : {}),
+    });
+  }
+  return parsed.length > 0 ? parsed : null;
+}
+
 function parseVideo(value: unknown): Video {
   if (!isRecord(value) || typeof value.id !== "string" || typeof value.title !== "string" || typeof value.prompt !== "string"
     || !(value.style === null || typeof value.style === "string") || !isStatus(value.status)
@@ -54,21 +80,58 @@ function parseVideo(value: unknown): Video {
     step: value.step, error: value.error, createdAt: value.created_at, notes: value.notes, resultSeconds,
     originalsRemoved: parsed.length > 0 && parsed.every((file) => file.removed),
     files: parsed.map(({ name, size }) => ({ name, size })),
+    // Missing when the database has not got the question columns yet (the list falls back to the old columns).
+    answers: parseAnswers(value.answers),
+    questions: parseQuestions(value.questions),
+    previewAt: typeof value.preview_at === "string" ? value.preview_at : null,
   };
 }
 
-export async function listVideos(userId: string, signal: AbortSignal): Promise<Video[]> {
-  const { data, error } = await client()
+const videoColumns = "id,title,prompt,style,status,step,error,created_at,notes,result_seconds";
+const questionColumns = `${videoColumns},answers,questions,preview_at`;
+
+function videoQuery(userId: string, signal: AbortSignal, columns: string) {
+  return client()
     .from("airveek_videos")
-    .select("id,title,prompt,style,status,step,error,created_at,notes,result_seconds,airveek_video_files(file_name,size,position,removed_at)")
+    .select(`${columns},airveek_video_files(file_name,size,position,removed_at)`)
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
     .order("position", { referencedTable: "airveek_video_files" })
     .limit(50)
     .abortSignal(signal);
+}
+
+// Returns whether the question columns exist. A database without them gets the old list once, and no questions.
+export async function listVideos(userId: string, signal: AbortSignal): Promise<{ videos: Video[]; questions: boolean }> {
+  let result = await videoQuery(userId, signal, questionColumns);
+  let questions = true;
+  if (result.error?.code === "42703") {
+    result = await videoQuery(userId, signal, videoColumns);
+    questions = false;
+  }
+  const { data, error } = result;
   if (error || !Array.isArray(data)) throw listError();
   // Rows with a status this UI does not know (such as 'deleting') are skipped, not fatal.
-  return data.filter((row) => isRecord(row) && isStatus(row.status)).map(parseVideo);
+  return { videos: data.filter((row) => isRecord(row) && isStatus(row.status)).map(parseVideo), questions };
+}
+
+// The draft picture of one video. Read on its own, only when it changed; null when there is none.
+export async function loadPreview(userId: string, id: string, signal: AbortSignal): Promise<string | null> {
+  const { data, error } = await client()
+    .from("airveek_videos")
+    .select("preview")
+    .eq("id", id)
+    .eq("user_id", userId)
+    .abortSignal(signal)
+    .maybeSingle();
+  if (error || !isRecord(data) || typeof data.preview !== "string") return null;
+  return data.preview.startsWith("data:image/jpeg;base64,") ? data.preview : null;
+}
+
+// Saves answers to the first questions or to the video's own questions. The server merges them.
+export async function answerVideo(userId: string, id: string, answers: Record<string, string>): Promise<void> {
+  const data = await callVideoFunction(userId, { action: "answer", video: id, answers }, 30_000);
+  if (!isRecord(data) || !isRecord(data.answers)) throw new Error(videoErrorText(""));
 }
 
 async function accessToken(userId: string): Promise<string> {

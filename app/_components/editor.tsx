@@ -1,12 +1,13 @@
 "use client";
 
-import { PanelLeft, Upload, Zap } from "lucide-react";
+import { PanelLeft, Zap } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { presets, tutorialUrl, type VideoStyle } from "../_lib/editor-data";
 import { fileKey, isMedia } from "../_lib/media";
-import { checkDraft } from "../_lib/video-rules";
-import { sendVideo, type Video } from "../_lib/videos";
+import { checkDraft, isActive, mediaType, videoErrorText } from "../_lib/video-rules";
+import { setAnswer, settleAnswer, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
+import { answerVideo, deleteVideo, sendVideo } from "../_lib/videos";
 import type { AccountMenuAction } from "./account-menu";
 import { useAccount } from "./account-provider";
 import { AuthModal } from "./auth-modal";
@@ -19,11 +20,11 @@ import { Tutorial } from "./tutorial";
 import { UpgradeModal } from "./upgrade-modal";
 import { useMobileComposer } from "./use-mobile-composer";
 import { useVideos } from "./use-videos";
-import { VideoConversation, type VideoMessage } from "./video-conversation";
+import { PENDING_ID, VideoConversation, type Turn } from "./video-conversation";
 
-type Modal = "styles" | "tutorial" | "media" | "login" | "signup" | "sidebar" | "upgrade" | "credits";
-type Conversation = { owner: string; turns: Video[]; footage: File[] };
-const noTurns: Video[] = [];
+type Modal = "styles" | "tutorial" | "login" | "signup" | "sidebar" | "upgrade" | "credits";
+type Conversation = { owner: string; turns: Turn[]; footage: File[] };
+const noTurns: Turn[] = [];
 const noFiles: File[] = [];
 const pillClass = "inline-flex h-10 items-center justify-center rounded-full px-4 text-[13px] font-medium whitespace-nowrap";
 const brandClass = "bg-brand text-brand-ink hover:bg-brand-hover";
@@ -42,22 +43,44 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const accountId = account?.id;
   const list = useVideos(accountId);
   const [conversation, setConversation] = useState<Conversation>();
-  const [pending, setPending] = useState<{ owner: string; message: VideoMessage }>();
   const current = conversation?.owner === accountId ? conversation : undefined;
-  const pendingMessage = pending?.owner === accountId ? pending?.message : undefined;
   const turns = current?.turns ?? noTurns;
   const footage = current?.footage ?? noFiles;
-  const inChat = turns.length > 0 || pendingMessage !== undefined;
+  const inChat = turns.length > 0;
   const usingPreviousFiles = inChat && files.length === 0 && footage.length > 0;
   const submissionFiles = usingPreviousFiles ? footage : files;
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const uploadController = useRef<AbortController | null>(null);
   const uploading = uploadProgress !== null;
   const [uploadingId, setUploadingId] = useState<string>();
+  // The turn whose file is being sent, and the creator's answers per turn (saved or still on their way).
+  const [uploadKey, setUploadKey] = useState<string>();
+  const [answers, setAnswers] = useState<AnswerStore>({});
+  // The first thing the creator does ends the automatic opening of an active video.
+  const [touched, setTouched] = useState(false);
+  const [openedFor, setOpenedFor] = useState<string>();
+  const turnCount = useRef(0);
+  const answering = useRef(new Set<string>());
+  // On a fresh visit, the newest video that is still in line or being edited opens once, unless the creator has done something.
+  if (accountId && list.status === "ready" && openedFor !== accountId && !touched) {
+    setOpenedFor(accountId);
+    const active = list.videos.find((video) => isActive(video.status));
+    if (active) setConversation({ owner: accountId, turns: [{ ...active, key: active.id }], footage: noFiles });
+  }
   // The composer already shows this one; its row would read as an unfinished upload.
   const videos = list.videos.filter((video) => video.id !== uploadingId);
   const liveById = new Map(videos.map((video) => [video.id, video]));
+  // A turn takes the live row of its video once the list has it, and keeps its own key and local data.
+  const shown: Turn[] = turns.map((turn) => {
+    const live = liveById.get(turn.id);
+    return live ? { ...turn, ...live, key: turn.key, seconds: turn.seconds, previewFile: turn.previewFile } : turn;
+  });
   const selectedId = turns.at(-1)?.id;
+  const [pendingDelete, setPendingDelete] = useState<{ owner: string; id: string }>();
+  const deleteTarget = pendingDelete?.owner === accountId ? pendingDelete : undefined;
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const deleteOwner = useRef(accountId);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const sidebarId = "sidebar-drawer";
   const [drawerClosing, setDrawerClosing] = useState(false);
@@ -88,15 +111,20 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     firstDockTop.current = composerDock.current?.getBoundingClientRect().top;
   }
 
+  // Only a new turn or an opened chat moves the page; status polls do not reach this effect.
+  const lastId = turns.at(-1)?.id;
   useLayoutEffect(() => {
     const scroller = pageScroll.current;
-    if (!scroller || !inChat) return;
-    scroller.scrollTop = scroller.scrollHeight;
-  }, [turns, pendingMessage, inChat]);
+    const target = lastId ? document.getElementById(`chat-turn-${lastId}`) : null;
+    if (!scroller || !inChat || !target) return;
+    const top = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 24;
+    scroller.scrollTo({ top });
+  }, [lastId, inChat]);
 
   // An account change or sign-out must not keep uploading into the previous account.
   useEffect(() => {
     uploadController.current?.abort();
+    deleteOwner.current = accountId;
   }, [accountId]);
 
   useEffect(() => {
@@ -105,6 +133,27 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [uploadProgress]);
+
+  // Answers go to the server once their video has an id. A failed save stays on screen with a retry.
+  useEffect(() => {
+    if (!accountId || !list.questions) return;
+    for (const turn of turns) {
+      if (turn.id === PENDING_ID) continue;
+      const entries = answers[turn.key] ?? {};
+      for (const key of Object.keys(entries) as QuestionKey[]) {
+        const entry = entries[key];
+        if (entry?.state !== "sending") continue;
+        const flight = `${turn.id}|${key}|${entry.value}`;
+        if (answering.current.has(flight)) continue;
+        answering.current.add(flight);
+        const { value } = entry;
+        answerVideo(accountId, turn.id, { [key]: value })
+          .then(() => setAnswers((previous) => settleAnswer(previous, turn.key, key, value, "saved")))
+          .catch(() => setAnswers((previous) => settleAnswer(previous, turn.key, key, value, "failed")))
+          .finally(() => answering.current.delete(flight));
+      }
+    }
+  }, [answers, turns, accountId, list.questions]);
 
   useEffect(() => {
     if (modal !== "sidebar") return;
@@ -128,6 +177,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   }
 
   function addFiles(incoming: FileList | null) {
+    setTouched(true);
     const all = Array.from(incoming ?? []);
     const media = all.filter(isMedia);
     setFileError(media.length !== all.length ? "Choose a video, image, or audio file." : "");
@@ -151,6 +201,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
 
   function chooseStyle(item: VideoStyle) {
     if (uploading) return;
+    setTouched(true);
     setStyle((current) => current?.id === item.id ? undefined : item);
     setModal(null);
     focusComposer(true);
@@ -158,6 +209,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
 
   function choosePreset(preset: (typeof presets)[number]) {
     if (uploading) return;
+    setTouched(true);
     setActivePreset(preset.title);
     setPrompt(preset.prompt);
     focusComposer(true);
@@ -173,6 +225,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
 
   function startNewVideo() {
     if (uploading) return;
+    setTouched(true);
     if (inChat) measureDock();
     resetDraft();
     setConversation(undefined);
@@ -184,10 +237,11 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   function selectVideo(id: string) {
     const video = liveById.get(id);
     if (!video || !accountId || uploading) return;
+    setTouched(true);
     if (!inChat) measureDock();
     if (!turns.some((turn) => turn.id === id)) {
       resetDraft();
-      setConversation({ owner: accountId, turns: [video], footage: noFiles });
+      setConversation({ owner: accountId, turns: [{ ...video, key: video.id }], footage: noFiles });
     } else {
       document.getElementById(`chat-turn-${id}`)?.scrollIntoView({ block: "nearest" });
     }
@@ -195,16 +249,20 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   }
 
   function removeTurn(id: string) {
-    if (turns.length === 1 && !pendingMessage) measureDock();
+    if (turns.length === 1 && turns[0]?.id === id) measureDock();
     setConversation((previous) => {
-      if (!previous || previous.owner !== accountId) return previous;
+      if (!previous || previous.owner !== accountId || !previous.turns.some((turn) => turn.id === id)) return previous;
       const remaining = previous.turns.filter((turn) => turn.id !== id);
       return remaining.length ? { ...previous, turns: remaining } : undefined;
     });
     list.refresh();
   }
 
-  async function send() {
+  function answerQuestion(turn: Turn, key: QuestionKey, value: string) {
+    setAnswers((previous) => setAnswer(previous, turn.key, key, { value, state: "sending" }));
+  }
+
+  async function send(seconds?: number) {
     if (uploadController.current) return;
     const problem = checkDraft({ prompt, files: submissionFiles });
     if (problem) {
@@ -219,43 +277,87 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
 
     const controller = new AbortController();
     uploadController.current = controller;
+    setTouched(true);
+    turnCount.current += 1;
+    const key = `turn-${turnCount.current}`;
     const message = {
       prompt: prompt.trim(),
       style: style?.id ?? null,
       files: submissionFiles.map(({ name, size }) => ({ name, size })),
     };
+    // The turn is in the conversation from the start, as pending until the server gives it an id.
+    const turn: Turn = {
+      ...message, id: PENDING_ID, key, seconds,
+      previewFile: submissionFiles.find((file) => mediaType(file)?.startsWith("video/")),
+      title: message.prompt.split("\n")[0]?.slice(0, 80) || message.files[0]?.name || "Untitled video",
+      status: "uploading", step: null, error: null, createdAt: new Date().toISOString(),
+      notes: null, resultSeconds: null, originalsRemoved: false, answers: {}, questions: null, previewAt: null,
+    };
     if (!inChat) measureDock();
     setFileError("");
-    setPending({ owner: account.id, message });
     setUploadProgress(0);
+    setUploadKey(key);
+    setConversation((previous) => ({
+      owner: account.id,
+      turns: [...(previous?.owner === account.id ? previous.turns : noTurns), turn],
+      footage: previous?.owner === account.id ? previous.footage : noFiles,
+    }));
+    const changeTurn = (change: (item: Turn) => Turn) => setConversation((previous) => previous?.owner === account.id
+      ? { ...previous, turns: previous.turns.map((item) => (item.key === key ? change(item) : item)) }
+      : previous);
     try {
-      const id = await sendVideo({ userId: account.id, prompt, style: style?.id, files: submissionFiles, signal: controller.signal, onCreated: setUploadingId, onProgress: setUploadProgress });
-      if (controller.signal.aborted) return;
-      const turn: Video = {
-        ...message, id, title: message.prompt.split("\n")[0]?.slice(0, 80) || message.files[0]?.name || "Untitled video",
-        status: "queued", step: null, error: null, createdAt: new Date().toISOString(),
-        notes: null, resultSeconds: null, originalsRemoved: false,
-      };
-      setConversation((previous) => ({
-        owner: account.id,
-        turns: [...(previous?.owner === account.id ? previous.turns : noTurns), turn],
-        footage: submissionFiles,
-      }));
+      await sendVideo({
+        userId: account.id, prompt, style: style?.id, files: submissionFiles, signal: controller.signal,
+        onCreated: (id) => {
+          setUploadingId(id);
+          changeTurn((item) => ({ ...item, id }));
+        },
+        onProgress: setUploadProgress,
+      });
+      changeTurn((item) => ({ ...item, status: "queued" }));
+      setConversation((previous) => previous?.owner === account.id ? { ...previous, footage: submissionFiles } : previous);
       resetDraft();
       list.refresh();
       focusComposer();
     } catch (error) {
-      // Cancelling keeps the draft and shows nothing.
+      // The turn goes and the draft stays. Cancelling shows nothing.
+      setConversation((previous) => {
+        if (!previous || previous.owner !== account.id) return previous;
+        const remaining = previous.turns.filter((item) => item.key !== key);
+        return remaining.length ? { ...previous, turns: remaining } : undefined;
+      });
       if (!controller.signal.aborted) setFileError(error instanceof Error ? error.message : "Something went wrong. Try again.");
     } finally {
-      setPending(undefined);
       uploadController.current = null;
       setUploadingId(undefined);
+      setUploadKey(undefined);
       setUploadProgress(null);
     }
   }
 
   const close = () => setModal(null);
+
+  function askDelete(id: string) {
+    if (!accountId) return;
+    setDeleteError("");
+    setPendingDelete({ owner: accountId, id });
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget || deleting) return;
+    const { owner, id } = deleteTarget;
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      await deleteVideo(owner, id);
+      setPendingDelete(undefined);
+      if (deleteOwner.current === owner) removeTurn(id);
+    } catch (error) {
+      if (deleteOwner.current === owner) setDeleteError(error instanceof Error ? error.message : videoErrorText(""));
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   async function accountAction(action: AccountMenuAction) {
     if (action !== "logout") {
@@ -281,7 +383,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     <div id="video-editor" ref={shell} className="relative flex h-dvh min-h-0 overflow-hidden [--dock-offset:calc(max(1rem,env(safe-area-inset-bottom))+var(--keyboard-inset,0px))]">
       {account && (
         <aside id="sidebar" aria-label="Sidebar" className={`hidden shrink-0 border-r border-white/65 motion-safe:transition-[width] motion-safe:duration-300 md:block ${sidebarCollapsed ? "w-[53px]" : "w-[289px]"}`}>
-          <EditorSidebar scope="sidebar" brand={brand} email={account.email} name={profile.name} avatar={profile.avatar} onNewVideo={startNewVideo} loggingOut={loggingOut} onAccountAction={(action) => void accountAction(action)} collapsed={sidebarCollapsed} newVideoDisabled={uploading} videos={videos} videosStatus={list.status} selectedVideoId={selectedId} onSelectVideo={selectVideo} onRetryVideos={list.refresh} onToggle={() => setSidebarCollapsed((collapsed) => !collapsed)} />
+          <EditorSidebar scope="sidebar" brand={brand} email={account.email} name={profile.name} avatar={profile.avatar} onNewVideo={startNewVideo} loggingOut={loggingOut} onAccountAction={(action) => void accountAction(action)} collapsed={sidebarCollapsed} newVideoDisabled={uploading} videos={videos} videosStatus={list.status} selectedVideoId={selectedId} onSelectVideo={selectVideo} onDeleteVideo={askDelete} onRetryVideos={list.refresh} onToggle={() => setSidebarCollapsed((collapsed) => !collapsed)} />
         </aside>
       )}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -293,6 +395,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
               </button>
               <span className="[&_svg]:h-[17px] [&_svg]:w-[104px]">{brand}</span>
             </div>
+            {inChat && turns[0] && <p id="chat-title" className="hidden min-w-0 max-w-[50%] truncate text-sm md:block">{turns[0].title}</p>}
             <button id="open-upgrade" type="button" onClick={() => setModal("upgrade")} className="ml-auto inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-[13px]/4 font-normal whitespace-nowrap text-[oklch(0.681_0.162_75.834)] transition-colors hover:bg-amber-100/60">
               <Zap aria-hidden="true" size={16} className="fill-amber-400 stroke-amber-400" /> Upgrade
             </button>
@@ -311,27 +414,32 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           role="region"
           aria-label="Editor page"
           tabIndex={0}
-          className="relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-none outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-ink pb-[calc(var(--composer-height,113px)+var(--dock-offset)+1rem)] [scrollbar-width:none] md:pb-0 md:[scrollbar-gutter:stable_both-edges] md:[scrollbar-width:auto] before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-full before:bg-[radial-gradient(circle,var(--color-line)_1px,transparent_1px)] before:bg-size-[12px_12px] before:opacity-75 md:before:opacity-60 before:[mask-image:radial-gradient(ellipse_78%_48%_at_50%_48%,black,transparent)] md:before:[mask-image:radial-gradient(ellipse_45%_45%_at_50%_45%,black,transparent)] before:[mask-repeat:no-repeat]"
+          className="relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-none outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-ink pb-[calc(var(--composer-height,113px)+var(--dock-offset)+1rem)] [scrollbar-width:none] md:pb-0 md:[scrollbar-gutter:stable_both-edges] md:[scrollbar-width:auto]"
         >
           <div id="editor-main" role={active ? "main" : undefined} aria-labelledby={active ? (inChat ? "chat-heading" : "editor-heading") : undefined}
-            className={`relative mx-auto flex w-full max-w-[552px] shrink-0 flex-col px-4 md:max-w-[672px] ${inChat ? "pt-6 pb-8 md:pt-10" : "pt-6 md:pt-16"}`}>
+            className={`relative mx-auto flex w-full max-w-[800px] shrink-0 flex-col px-4 ${inChat ? "pt-6 pb-8 md:pt-10" : "pt-6 md:pt-[14vh]"}`}>
             {inChat && accountId ? (
               <VideoConversation
-                turns={turns.map((turn) => liveById.get(turn.id) ?? turn)}
-                pending={pendingMessage}
+                turns={shown}
                 userId={accountId}
-                onDeleted={removeTurn}
+                uploadKey={uploadKey}
+                uploadProgress={uploadProgress}
+                questions={list.questions}
+                answers={answers}
+                onAnswer={answerQuestion}
+                onDelete={askDelete}
               />
             ) : (
-              <h1 id="editor-heading" className={`mx-auto max-w-60 text-center text-[32px] leading-none text-balance md:max-w-none md:text-[40px] md:leading-[1.05] ${signedIn ? "font-medium tracking-[-0.03em] md:tracking-[-0.047em]" : "font-semibold tracking-[-0.052em] md:whitespace-nowrap"}`}>Create a <em className="font-normal not-italic">video</em> worth posting</h1>
+              <h1 id="editor-heading" className={`mx-auto max-w-60 text-center text-[28px] leading-none font-medium tracking-[-0.03em] text-balance md:max-w-none md:text-[32px] md:leading-[1.05] ${signedIn ? "" : "md:whitespace-nowrap"}`}>Create a <em className="font-normal not-italic">video</em> worth posting</h1>
             )}
           </div>
-          <div ref={composerDock} id="composer-dock" className={`fixed right-4 bottom-(--dock-offset) left-[18px] z-20 md:right-auto md:left-auto md:mx-auto md:w-full md:max-w-[672px] md:px-4 ${inChat ? "md:sticky md:bottom-0 md:mt-auto md:pt-2 md:pb-4 md:bg-canvas" : "md:static md:z-auto md:pt-10 md:pb-20"}`}>
-            <Composer prompt={prompt} setPrompt={(value) => { setPrompt(value); setActivePreset(undefined); }} style={style} files={files} fileError={fileError} input={input}
-              onChooseFiles={() => picker.current?.click()} onAddMedia={() => setModal("media")} onDropFiles={addFiles}
+          <div ref={composerDock} id="composer-dock" className={`fixed right-4 bottom-(--dock-offset) left-[18px] z-20 md:right-auto md:left-auto md:mx-auto md:w-full md:max-w-[800px] md:px-4 ${inChat ? "max-md:before:absolute max-md:before:-inset-x-5 max-md:before:top-6 max-md:before:-bottom-10 max-md:before:-z-10 max-md:before:bg-canvas max-md:before:content-[''] md:shadow-[0_12px_0_var(--color-canvas)] md:sticky md:bottom-0 md:mt-auto md:pt-2 md:pb-4 md:bg-canvas md:before:absolute md:before:inset-x-0 md:before:bottom-full md:before:h-6 md:before:bg-linear-to-t md:before:from-canvas md:before:to-transparent md:before:content-['']" : "md:static md:z-auto md:pt-7"}`}>
+            {/* While the files are sent, the draft is already in the conversation. It comes back if the upload fails. */}
+            <Composer prompt={uploading ? "" : prompt} setPrompt={(value) => { setPrompt(value); setActivePreset(undefined); }} style={uploading ? undefined : style} files={uploading ? noFiles : files} fileError={fileError} input={input}
+              onChooseFiles={() => picker.current?.click()} onDropFiles={addFiles}
               onRemoveStyle={() => { setStyle(undefined); focusComposer(); }}
               onRemoveFile={(file) => setFiles((items) => items.filter((entry) => fileKey(entry) !== fileKey(file)))}
-              uploadProgress={uploadProgress} onCancelUpload={() => uploadController.current?.abort()} onSend={() => void send()}
+              uploadProgress={uploadProgress} onCancelUpload={() => uploadController.current?.abort()} onSend={(seconds) => void send(seconds)}
               conversation={inChat} reuseFootage={usingPreviousFiles} submissionFiles={submissionFiles} onChooseStyle={() => setModal("styles")}
             />
           </div>
@@ -346,18 +454,20 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       <input id="attachment-picker" hidden ref={picker} type="file" multiple accept="video/*,audio/*,image/*" onChange={(event) => { addFiles(event.target.files); event.target.value = ""; }} />
       {modal === "styles" && <Dialog id="styles-dialog" title="All styles" wide onClose={close}><AllStyles selected={style} onSelect={chooseStyle} /></Dialog>}
       {modal === "tutorial" && <Dialog id="tutorial-dialog" title="Watch the editing tutorial" wide onClose={close}><video id="editor-tutorial-video" aria-label="Video editing tutorial" className="w-full rounded-xl bg-black" controls playsInline autoPlay poster="/tutorial.webp" src={tutorialUrl} /><p className="mt-3 text-sm text-muted">2 min tutorial · <a id="editor-tutorial-direct-link" className="underline" href={tutorialUrl}>Open video directly</a></p></Dialog>}
-      {modal === "media" && <Dialog id="media-dialog" title="Add media" onClose={close}>
-        <button id="editor-choose-media-files" type="button" className="flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed border-neutral-400 px-3 py-8 text-sm hover:bg-canvas" onClick={() => picker.current?.click()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); addFiles(event.dataTransfer.files); }}>
-          <Upload size={22} /><strong>Choose media or drop files here</strong><span className="text-[13px] text-muted">Video, audio, and images</span>
-        </button>
-        {fileError && <p className="mt-2 text-sm text-red-700" role="alert">{fileError}</p>}
+      {deleteTarget && <Dialog id="delete-video-dialog" title="Delete video?" onClose={() => { if (!deleting) setPendingDelete(undefined); }}>
+        <p className="text-sm leading-6">This deletes the video and its files. You can’t undo this.</p>
+        {deleteError && <p role="alert" className="mt-3 text-sm text-red-700">{deleteError}</p>}
+        <div className="mt-6 flex justify-end gap-2">
+          <button id="delete-video-cancel" type="button" disabled={deleting} className="rounded-full bg-surface px-4 py-2 text-[13px] font-medium hover:bg-line disabled:opacity-60" onClick={() => setPendingDelete(undefined)}>Cancel</button>
+          <button id="delete-video-confirm" type="button" disabled={deleting} className="rounded-full bg-red-700 px-4 py-2 text-[13px] font-medium text-white hover:bg-red-800 disabled:opacity-60" onClick={() => void confirmDelete()}>Delete</button>
+        </div>
       </Dialog>}
       {account && modal === "sidebar" && (
         <ModalSurface id={sidebarId} labelledBy={sidebarTitle} onClose={dismissDrawer}
           onMotionEnd={(event) => { if (drawerClosing && event.currentTarget === event.target) close(); }}
           className={`fixed inset-y-0 right-auto left-0 m-0! h-dvh max-h-none w-3/4 overflow-hidden rounded-none! p-0 shadow-xl md:hidden ${drawerClosing ? "animate-[sidebar-exit_240ms_ease-in-out_both]" : "motion-safe:animate-[sidebar-enter_300ms_ease-in-out_both]"}`}>
           <h2 id={sidebarTitle} className="sr-only">Sidebar</h2>
-          <EditorSidebar scope="mobile-sidebar" brand={brand} email={account.email} name={profile.name} avatar={profile.avatar} onNewVideo={startNewVideo} loggingOut={loggingOut} onAccountAction={(action) => void accountAction(action)} drawer onToggle={dismissDrawer} onProfileOpen={close} newVideoDisabled={uploading} videos={videos} videosStatus={list.status} selectedVideoId={selectedId} onSelectVideo={selectVideo} onRetryVideos={list.refresh} />
+          <EditorSidebar scope="mobile-sidebar" brand={brand} email={account.email} name={profile.name} avatar={profile.avatar} onNewVideo={startNewVideo} loggingOut={loggingOut} onAccountAction={(action) => void accountAction(action)} drawer onToggle={dismissDrawer} onProfileOpen={close} newVideoDisabled={uploading} videos={videos} videosStatus={list.status} selectedVideoId={selectedId} onSelectVideo={selectVideo} onDeleteVideo={(id) => { close(); askDelete(id); }} onRetryVideos={list.refresh} />
         </ModalSurface>
       )}
       {signedIn && modal === "upgrade" && <UpgradeModal onClose={close} />}

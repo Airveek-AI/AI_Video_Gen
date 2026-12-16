@@ -487,4 +487,194 @@ select pg_temp.expect((select count(*) from public.airveek_videos where id = pg_
 select pg_temp.expect((select (result_seconds::text || '|' || (notes is not null)::text) from public.airveek_videos where id = pg_temp.a('q_old')), '42.50|true');
 reset role;
 
+-- Questions, answers, names and draft pictures. Users v(1) and v(2) exist only in this transaction.
+create function pg_temp.v(n integer) returns uuid language sql immutable as $$
+  select ('00000000-0000-4000-8000-00000000f00' || n)::uuid
+$$;
+
+create function pg_temp.good_questions() returns text language sql immutable as $$
+  select '[{"id":"q1","kind":"name","text":"How do you spell your company name?","options":["Lumora","Lumorra"],"heard":"Lumorra"},{"id":"q2","kind":"choice","text":"Which product do you show?","options":["Shoes","Bags"]}]'
+$$;
+
+create function pg_temp.try_answer(p_user uuid, p_video uuid, p_answers text) returns text language plpgsql as $$
+begin
+  perform public.airveek_answer_video(p_user, p_video, p_answers::jsonb);
+  return 'OK';
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end $$;
+
+create function pg_temp.try_ask(p_video uuid, p_claim uuid, p_questions text) returns text language plpgsql as $$
+begin
+  return public.airveek_ask_video(p_video, p_claim, p_questions::jsonb)::text;
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end $$;
+
+create function pg_temp.try_preview(p_video uuid, p_claim uuid, p_preview text) returns text language plpgsql as $$
+begin
+  return public.airveek_preview_video(p_video, p_claim, p_preview)::text;
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end $$;
+
+insert into auth.users (id, email, email_confirmed_at) values
+  (pg_temp.v(1), 'answers-1@example.invalid', now()),
+  (pg_temp.v(2), 'answers-2@example.invalid', now());
+
+-- Only the service role may call the new functions. Signed-in users read their own answers, questions and drafts, and their own names.
+set local role anon;
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_answer_video(gen_random_uuid(), gen_random_uuid(), '{}'::jsonb)$q$), '42501 permission denied for function airveek_answer_video');
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_ask_video(gen_random_uuid(), gen_random_uuid(), '[]'::jsonb)$q$), '42501 permission denied for function airveek_ask_video');
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_preview_video(gen_random_uuid(), gen_random_uuid(), null)$q$), '42501 permission denied for function airveek_preview_video');
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_video_context(gen_random_uuid(), gen_random_uuid())$q$), '42501 permission denied for function airveek_video_context');
+select pg_temp.expect(pg_temp.try_sql('select user_id from public.airveek_names'), '42501 permission denied for table airveek_names');
+reset role;
+
+set local role authenticated;
+select pg_temp.as_user(pg_temp.v(1));
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_answer_video(auth.uid(), gen_random_uuid(), '{}'::jsonb)$q$), '42501 permission denied for function airveek_answer_video');
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_ask_video(auth.uid(), gen_random_uuid(), '[]'::jsonb)$q$), '42501 permission denied for function airveek_ask_video');
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_preview_video(auth.uid(), gen_random_uuid(), null)$q$), '42501 permission denied for function airveek_preview_video');
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_video_context(auth.uid(), gen_random_uuid())$q$), '42501 permission denied for function airveek_video_context');
+select pg_temp.expect(pg_temp.try_sql('select answers, questions, preview, preview_at from public.airveek_videos'), 'OK');
+select pg_temp.expect(pg_temp.try_sql('select claim from public.airveek_videos'), '42501 permission denied for table airveek_videos');
+select pg_temp.expect(pg_temp.try_sql('select user_id, name, created_at from public.airveek_names'), 'OK');
+select pg_temp.expect(pg_temp.try_sql($q$insert into public.airveek_names (user_id, name) values (auth.uid(), 'Sneaky')$q$), '42501 permission denied for table airveek_names');
+select pg_temp.expect(pg_temp.try_sql($q$update public.airveek_videos set answers = '{}'$q$), '42501 permission denied for table airveek_videos');
+reset role;
+
+-- Videos for this section: a processing video (n_proc), a finished one, one being deleted, a stale lease, and a second user's processing video.
+set local role service_role;
+select pg_temp.add_video('n_up', pg_temp.v(1), 'uploading', null);
+select pg_temp.add_video('n_proc', pg_temp.v(1), 'processing', now() - interval '1 hour', p_claim => '00000000-0000-4000-8000-0000000a1001', p_attempts => 1::smallint, p_heartbeat => now());
+select pg_temp.add_video('n_done', pg_temp.v(1), 'done', now() - interval '2 hours', p_finished => now());
+select pg_temp.add_video('n_del', pg_temp.v(1), 'deleting', null);
+select pg_temp.add_video('n_stale', pg_temp.v(1), 'processing', now() - interval '2 hours', p_claim => '00000000-0000-4000-8000-0000000a1002', p_attempts => 1::smallint, p_heartbeat => now() - interval '11 minutes');
+select pg_temp.add_video('n_other', pg_temp.v(2), 'processing', now() - interval '1 hour', p_claim => '00000000-0000-4000-8000-0000000a1003', p_attempts => 1::smallint, p_heartbeat => now());
+select pg_temp.add_video('n_fail', pg_temp.v(2), 'processing', now() - interval '1 hour', p_claim => '00000000-0000-4000-8000-0000000a1004', p_attempts => 1::smallint, p_heartbeat => now());
+select pg_temp.add_video('n_queued', pg_temp.v(2), 'queued', now());
+select pg_temp.add_video('n_decoy', pg_temp.v(2), 'queued', now() - interval '1 year');
+select pg_temp.expect((select answers::text || '|' || (questions is null)::text || '|' || (preview is null)::text from public.airveek_videos where id = pg_temp.a('n_up')), '{}|true|true');
+
+-- Answers: merged, trimmed, an empty answer means "you decide", and a later answer replaces the earlier one for the same key.
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{"goal":"Get customers","look":"  Clean and professional  "}'), 'OK');
+select pg_temp.expect((select answers->>'look' || '|' || (answers->>'goal') from public.airveek_videos where id = pg_temp.a('n_proc')), 'Clean and professional|Get customers');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{"length":"","look":"Bold and energetic"}'), 'OK');
+select pg_temp.expect((select (select count(*) from jsonb_object_keys(answers))::text || '|' || (answers->>'length') || '|' || (answers->>'look') || '|' || (answers->>'goal') from public.airveek_videos where id = pg_temp.a('n_proc')), '3||Bold and energetic|Get customers');
+
+-- Bad keys and values are refused with invalid_request and change nothing.
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '[]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '"goal"'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{}'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{"mood":"calm"}'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{"goal":5}'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{"goal":null}'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{"goal":["Get customers"]}'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{"goal":"' || repeat('a', 201) || '"}'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{"goal":"a\nb"}'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{"goal":"a\u0007b"}'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{"q1":"Lumora"}'), '22023 invalid_request');
+select pg_temp.expect((select answers->>'goal' from public.airveek_videos where id = pg_temp.a('n_proc')), 'Get customers');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{"goal":"' || repeat('a', 200) || '"}'), 'OK');
+select pg_temp.expect((select char_length(answers->>'goal')::text from public.airveek_videos where id = pg_temp.a('n_proc')), '200');
+
+-- Another user's video is not_found; a finished, deleting or processing-only-by-claim video is video_busy; uploading accepts answers.
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(2), pg_temp.a('n_proc'), '{"goal":"Teach something"}'), 'P0002 not_found');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), gen_random_uuid(), '{"goal":"Teach something"}'), 'P0002 not_found');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_done'), '{"goal":"Teach something"}'), 'P0001 video_busy');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_del'), '{"goal":"Teach something"}'), 'P0001 video_busy');
+select pg_temp.expect((select answers::text from public.airveek_videos where id = pg_temp.a('n_done')), '{}');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_up'), '{"goal":"Teach something"}'), 'OK');
+
+-- Questions: one to three, ids q1..q3 in order, strict shape. The worker writes them once, with its current claim.
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', '[]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', (select jsonb_agg(jsonb_build_object('id', 'q' || i, 'kind', 'choice', 'text', 'Question number ' || i, 'options', jsonb_build_array('A', 'B')))::text from generate_series(1, 4) as i)), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', '[{"id":"q2","kind":"choice","text":"Which product do you show?","options":["Shoes","Bags"]}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', '[{"id":"q1","kind":"other","text":"Which product do you show?","options":["Shoes","Bags"]}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', '[{"id":"q1","kind":"choice","text":"Hi","options":["Shoes","Bags"]}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', '[{"id":"q1","kind":"choice","text":"Which product do you show?","options":["Shoes"]}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', '[{"id":"q1","kind":"choice","text":"Which product do you show?","options":["A","B","C","D","E"]}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', '[{"id":"q1","kind":"choice","text":"Which product do you show?","options":["Shoes","Shoes"]}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', '[{"id":"q1","kind":"choice","text":"Which product do you show?","options":["Shoes",""]}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', '[{"id":"q1","kind":"choice","text":"Which product do you show?","options":["Shoes","' || repeat('x', 41) || '"]}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', '[{"id":"q1","kind":"name","text":"How do you spell your company name?","options":["Lumora","Lumorra"]}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', '[{"id":"q1","kind":"choice","text":"Which product do you show?","options":["Shoes","Bags"],"heard":"Bags"}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', '[{"id":"q1","kind":"name","text":"How do you spell your company name?","options":["Lumora","Lumorra"],"heard":"' || repeat('h', 61) || '"}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', '[{"id":"q1","kind":"choice","text":"Which product do you show?","options":["Shoes","Bags"],"extra":1}]'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', '{"id":"q1"}'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1099', pg_temp.good_questions()), 'false');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_done'), '00000000-0000-4000-8000-0000000a1001', pg_temp.good_questions()), 'false');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', pg_temp.good_questions()), 'true');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', pg_temp.good_questions()), 'false');
+select pg_temp.expect((select jsonb_array_length(questions)::text || '|' || (questions->0->>'heard') from public.airveek_videos where id = pg_temp.a('n_proc')), '2|Lumorra');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_other'), '00000000-0000-4000-8000-0000000a1003', pg_temp.good_questions()), 'true');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(2), pg_temp.a('n_other'), '{"q1":"Zoe Mart","q2":"Bags"}'), 'OK');
+
+-- Names: a name answer is kept once per user (case does not matter), only for name questions, 2 to 30 characters, and only the 30 newest.
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{"q1":"Lumora"}'), 'OK');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{"q1":"lumora"}'), 'OK');
+select pg_temp.expect((select count(*) from public.airveek_names where user_id = pg_temp.v(1))::text, '1');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{"q1":"A","q2":"Shoes"}'), 'OK');
+-- A corrected answer takes the earlier spelling back; one letter is too short to save.
+select pg_temp.expect((select count(*) from public.airveek_names where user_id = pg_temp.v(1))::text, '0');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{"q1":""}'), 'OK');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{"q1":"' || repeat('m', 31) || '"}'), 'OK');
+select pg_temp.expect((select count(*) from public.airveek_names where user_id = pg_temp.v(1))::text, '0');
+insert into public.airveek_names (user_id, name, created_at) select pg_temp.v(1), 'Name ' || lpad(i::text, 2, '0'), clock_timestamp() - make_interval(hours => 40 - i) from generate_series(1, 30) as i;
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_proc'), '{"q1":"Name 31"}'), 'OK');
+select pg_temp.expect((select count(*) from public.airveek_names where user_id = pg_temp.v(1))::text, '30');
+select pg_temp.expect((select count(*) from public.airveek_names where user_id = pg_temp.v(1) and name in ('Lumora', 'Name 01'))::text, '0');
+select pg_temp.expect((select count(*) from public.airveek_names where user_id = pg_temp.v(1) and name = 'Name 31')::text, '1');
+reset role;
+
+-- Names are readable only by their owner.
+set local role authenticated;
+select pg_temp.as_user(pg_temp.v(1));
+select pg_temp.expect((select count(*) from public.airveek_names)::text, '30');
+select pg_temp.expect((select count(*) from public.airveek_names where user_id = pg_temp.v(2))::text, '0');
+select pg_temp.as_user(pg_temp.v(2));
+select pg_temp.expect((select count(*) from public.airveek_names)::text, '1');
+select pg_temp.expect((select name from public.airveek_names), 'Zoe Mart');
+reset role;
+
+-- Context for the worker: answers and the owner's names, newest first; null for a claim that is not valid.
+set local role service_role;
+select pg_temp.expect((public.airveek_video_context(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1099') is null)::text, 'true');
+select pg_temp.expect((public.airveek_video_context(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001')->'answers'->>'look'), 'Bold and energetic');
+select pg_temp.expect((public.airveek_video_context(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001')->'names'->>0), 'Name 31');
+select pg_temp.expect((select jsonb_array_length(public.airveek_video_context(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001')->'names'))::text, '30');
+
+-- Draft pictures: only the JPEG data URL shape and at most 300000 characters, with the right claim.
+select pg_temp.expect(pg_temp.try_preview(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1099', 'data:image/jpeg;base64,AAAA'), 'false');
+select pg_temp.expect(pg_temp.try_preview(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', 'data:image/png;base64,AAAA'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_preview(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', 'data:image/jpeg;base64,'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_preview(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', 'data:image/jpeg;base64,AA AA'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_preview(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', 'data:image/jpeg;base64,' || repeat('A', 300000)), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_preview(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', null), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_preview(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', 'data:image/jpeg;base64,' || repeat('A', 299977)), 'true');
+select pg_temp.expect(pg_temp.try_preview(pg_temp.a('n_proc'), '00000000-0000-4000-8000-0000000a1001', 'data:image/jpeg;base64,AAAA'), 'true');
+select pg_temp.expect((select (preview = 'data:image/jpeg;base64,AAAA')::text || '|' || (preview_at is not null)::text from public.airveek_videos where id = pg_temp.a('n_proc')), 'true|true');
+
+-- A preview is cleared when the video is done, failed, deleted, or queued again after a lost lease (questions and their answers go too).
+select pg_temp.expect(pg_temp.try_preview(pg_temp.a('n_other'), '00000000-0000-4000-8000-0000000a1003', 'data:image/jpeg;base64,AAAA'), 'true');
+select pg_temp.expect(public.airveek_complete_video(pg_temp.a('n_other'), '00000000-0000-4000-8000-0000000a1003', pg_temp.v(2)::text || '/' || pg_temp.a('n_other')::text || '/result-00000000-0000-4000-8000-0000000a1003.mp4', 500, 10, null)::text, 'true');
+select pg_temp.expect((select (preview is null)::text || '|' || (preview_at is null)::text || '|' || status || '|' || (answers->>'q1') from public.airveek_videos where id = pg_temp.a('n_other')), 'true|true|done|Zoe Mart');
+select pg_temp.expect(pg_temp.try_preview(pg_temp.a('n_fail'), '00000000-0000-4000-8000-0000000a1004', 'data:image/jpeg;base64,AAAA'), 'true');
+select pg_temp.expect(public.airveek_fail_video(pg_temp.a('n_fail'), '00000000-0000-4000-8000-0000000a1004', 'Broken')::text, 'true');
+select pg_temp.expect((select (preview is null)::text || '|' || (preview_at is null)::text || '|' || status from public.airveek_videos where id = pg_temp.a('n_fail')), 'true|true|failed');
+update public.airveek_videos set preview = 'data:image/jpeg;base64,AAAA', preview_at = now() where id = pg_temp.a('n_queued');
+select pg_temp.expect((public.airveek_begin_delete_video(pg_temp.v(2), pg_temp.a('n_queued')) is not null)::text, 'true');
+select pg_temp.expect((select (preview is null)::text || '|' || (preview_at is null)::text || '|' || status from public.airveek_videos where id = pg_temp.a('n_queued')), 'true|true|deleting');
+select pg_temp.expect(pg_temp.try_ask(pg_temp.a('n_stale'), '00000000-0000-4000-8000-0000000a1002', pg_temp.good_questions()), 'true');
+select pg_temp.expect(pg_temp.try_answer(pg_temp.v(1), pg_temp.a('n_stale'), '{"goal":"Teach something","q1":"Stalewood"}'), 'OK');
+select pg_temp.expect(pg_temp.try_preview(pg_temp.a('n_stale'), '00000000-0000-4000-8000-0000000a1002', 'data:image/jpeg;base64,AAAA'), 'true');
+-- The lease is 11 minutes old: the next claim takes it back and queues it. The decoy is older, so it is claimed instead.
+select pg_temp.expect(((public.airveek_claim_video()->>'id') = pg_temp.a('n_decoy')::text)::text, 'true');
+select pg_temp.expect((select status || '|' || (preview is null)::text || '|' || (preview_at is null)::text || '|' || (questions is null)::text || '|' || (answers ? 'q1')::text || '|' || (answers->>'goal') from public.airveek_videos where id = pg_temp.a('n_stale')), 'queued|true|true|true|false|Teach something');
+reset role;
+
+-- Legacy rows and the old worker: a row written without the new columns gets the defaults, and the answers stay a plain object.
+select pg_temp.expect((select answers::text || '|' || (questions is null)::text || '|' || (preview is null)::text from public.airveek_videos where id = pg_temp.a('n_done')), '{}|true|true');
+
 rollback;

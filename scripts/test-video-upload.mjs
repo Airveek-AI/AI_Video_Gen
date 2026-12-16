@@ -40,6 +40,7 @@ function fake(overrides = {}) {
     beginDelete: async () => files.map(({ path, uploadId }) => ({ path, uploadId })),
     finishDelete: async () => {},
     resultFile: async () => ({ path: resultPath, title: "My clip" }),
+    answer: async (_userId, _videoId, answers) => answers,
     ...overrides.db,
   };
   const storage = {
@@ -418,4 +419,72 @@ test("the download link carries the cleaned title, never the raw one", async () 
   const response = await call(handler, { action: "result", video });
   assert.equal(response.status, 200);
   assert.ok(log.includes(`signGet|${resultPath}|${JSON.stringify({ filename: "Evil name next.mp4" })}`));
+});
+
+test("the editing server is woken when an upload starts and again when it is submitted, not on a failed start", async () => {
+  let woken = 0;
+  const deps = (db = {}) => {
+    const base = { createVideo: async () => ({ id: video, files: [] }), videoFiles: async () => [{ path: files[0].path, size: 5, uploadId: null }], submit: async () => "queued", ...db };
+    return videoUploadHandler({ origins: new Set([origin]), userId: async () => user, db: base, storage: { objectSize: async () => 5 }, wake: () => { woken += 1; } });
+  };
+  assert.equal((await call(deps(), { action: "start", prompt: "", style: null, files: [] })).status, 200);
+  assert.equal(woken, 1);
+  assert.equal((await call(deps(), { action: "finish", video })).status, 200);
+  assert.equal(woken, 2);
+  assert.equal((await call(deps({ createVideo: async () => { throw new Error("video_limit"); } }), { action: "start", prompt: "", style: null, files: [] })).status, 409);
+  assert.equal(woken, 2);
+});
+
+test("answer saves the creator's answers through the database and returns the merged answers", async () => {
+  const { handler, log } = fake();
+  const answers = { goal: "Get customers", look: "", length: "About 15 seconds" };
+  const response = await call(handler, { action: "answer", video, answers });
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, { answers });
+  assert.deepEqual(log, [`userId|${token}`, `answer|${user}|${video}|${JSON.stringify(answers)}`]);
+});
+
+test("answer accepts all six known keys and refuses anything else before any database call", async () => {
+  const everyKey = { goal: "a", look: "b", length: "c", q1: "d", q2: "e", q3: "f" };
+  const ok = fake();
+  assert.equal((await call(ok.handler, { action: "answer", video, answers: everyKey })).status, 200);
+  const bad = [
+    { action: "answer", video, answers: [] },
+    { action: "answer", video, answers: "goal" },
+    { action: "answer", video, answers: null },
+    { action: "answer", video, answers: {} },
+    { action: "answer", video, answers: { mood: "calm" } },
+    { action: "answer", video, answers: { goal: 5 } },
+    { action: "answer", video, answers: { goal: null } },
+    { action: "answer", video, answers: { goal: ["Get customers"] } },
+    { action: "answer", video, answers: { goal: "x".repeat(201) } },
+    { action: "answer", video, answers: { goal: "x", mood: "calm" } },
+    { action: "answer", video: "not-a-uuid", answers: { goal: "x" } },
+    { action: "answer", video },
+  ];
+  for (const body of bad) {
+    const { handler, log } = fake();
+    assert.deepEqual((await call(handler, body)).body, { error: "invalid_request" }, JSON.stringify(body));
+    assert.deepEqual(log, [`userId|${token}`], JSON.stringify(body));
+  }
+});
+
+test("answer counts characters the way the database does: 200 emoji are fine, 201 are not", async () => {
+  const { handler } = fake();
+  assert.equal((await call(handler, { action: "answer", video, answers: { goal: "é".repeat(200) } })).status, 200);
+  assert.equal((await call(handler, { action: "answer", video, answers: { goal: "😀".repeat(200) } })).status, 200);
+  assert.deepEqual((await call(handler, { action: "answer", video, answers: { goal: "😀".repeat(201) } })).body, { error: "invalid_request" });
+});
+
+test("answer passes the database error codes on, and any other failure is 503", async () => {
+  for (const [code, status] of [["not_found", 404], ["video_busy", 409], ["invalid_request", 400]]) {
+    const { handler } = fake({ db: { answer: async () => { throw new Error(code); } } });
+    const response = await call(handler, { action: "answer", video, answers: { goal: "Get customers" } });
+    assert.equal(response.status, status);
+    assert.deepEqual(response.body, { error: code });
+  }
+  const { handler } = fake({ db: { answer: async () => { throw new Error("database down"); } } });
+  const response = await call(handler, { action: "answer", video, answers: { goal: "Get customers" } });
+  assert.equal(response.status, 503);
+  assert.deepEqual(response.body, { error: "unavailable" });
 });

@@ -10,7 +10,15 @@ Video files go to Cloudflare R2, never to Supabase. Supabase keeps login, the da
 4. `finish`: checks every part (count, numbers, sizes), completes each upload and sets the video to `queued`. Safe to repeat.
 5. The worker (below) claims the video, edits it and stores the result at `<user>/<video>/result-<claim>.mp4`. The row becomes `done` (or `failed`).
 6. `result`: presigned GET links for the owner's `done` video, valid 1 hour. `watch` plays it inline; `download` names the file from the title (ASCII letters, digits, spaces, dashes and underscores, max 60 characters, fallback `airveek-video`).
-7. `delete`: marks the video `deleting`, aborts open uploads, deletes the originals and the result, then removes the row. Account deletion (`delete-account`) removes every original and result the same way, before the Auth user.
+7. `answer` (action `answer`): saves the creator's answers for one video. Up to six keys: `goal`, `look`, `length` (first questions, asked while the video waits) and `q1`..`q3` (questions the worker asks about the footage). Values are trimmed, at most 200 characters, no control characters. A `name` answer also goes into `airveek_names` (the creator's last 30 names, used to suggest spellings). Answers are refused with 409 `video_busy` once the video is past its questions and not `uploading`, `queued` or `processing`.
+8. `delete`: marks the video `deleting`, aborts open uploads, deletes the originals and the result, then removes the row. Account deletion (`delete-account`) removes every original and result the same way, before the Auth user.
+
+## Questions and draft picture
+
+- While a video is `processing`, the worker may ask up to three questions once (`airveek_ask_video`): `name` (spelling of a name heard in the footage, with the heard value) or `choice` (2 to 4 options). It writes `airveek_videos.questions` only if its claim matches, the video is `processing` and no questions were written before.
+- The worker may save one JPEG draft frame (`airveek_preview_video`): a `data:image/jpeg;base64,` string of at most 300,000 characters, stored in `airveek_videos.preview` with `preview_at`. When the video becomes done, failed or deleting, the frame is cleared. When it goes from processing back to queued, the questions are cleared and the `q1`..`q3` answers are removed.
+- The browser reads these columns directly (`answers`, `questions`, `preview`, `preview_at`, granted to `authenticated`). `airveek_video_context` gives the worker the creator's answers and recent names.
+- Columns and RPCs come from `supabase/migrations/20261216120000_airveek_video_questions.sql`. If the browser finds no `answers` or `questions` column, it still lists videos (without questions).
 
 ## Worker (outside this repo)
 
@@ -20,6 +28,7 @@ The worker runs on a private machine and its code is not in this public repo. It
 - A worker that sends no heartbeat for 10 minutes loses the video: the first time it is queued again, the second time it fails.
 - Originals are removed from R2 24 hours after the video finished (done or failed), then marked removed in the database.
 - Input: at most 10 minutes of footage in total across the files (`SHORTS_MAX_INPUT_SEC` = 600). Output: at most 60 seconds, unless the brief sets less.
+- The worker also calls `airveek_ask_video`, `airveek_preview_video` and `airveek_video_context` (service role only), and `airveek_answer_video` is called by the `answer` action.
 - Worker environment variable names: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `JOBS_DIR`, `KEEP_JOBS`, `SHORTS_MODEL`, `SHORTS_MAX_INPUT_SEC`, `GEMINI_PROJECT`, `GEMINI_LOCATION`, `GEMINI_MODEL`, `GEMINI_OFF`. Values are never written in the repo.
 
 ## Limits
@@ -32,6 +41,8 @@ The worker runs on a private machine and its code is not in this public repo. It
 - Originals are removed 24 hours after editing; results stay until the user deletes the video.
 
 ## Secrets (names only)
+
+The editing server sleeps when it is idle. `video-upload` starts it on `start` (so it boots during the upload) and again on `finish`. Optional settings: `ENGINE_WAKE_URL` (the wake service, which may only start that one VM) and `ENGINE_WAKE_SECRET` (shared with it). Without them nothing is started and videos wait in the queue.
 
 Set in Supabase for `video-upload` and `delete-account`: `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_CAP_BYTES`. `AIRVEEK_CODE_ORIGINS` is shared with the other functions. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` come from Supabase.
 
@@ -46,12 +57,12 @@ Set in Supabase for `video-upload` and `delete-account`: `R2_ENDPOINT`, `R2_BUCK
 
 1. Set up the R2 bucket, token, CORS and lifecycle rule (above).
 2. Set the secrets.
-3. Apply `supabase/migrations/20261213060000_airveek_videos.sql`.
+3. Apply `supabase/migrations/20261213060000_airveek_videos.sql`, then `supabase/migrations/20261216120000_airveek_video_questions.sql`.
 4. Deploy the `video-upload` and `delete-account` functions.
 5. Start the worker, then publish the frontend.
 
 ## Checks
 
 - SQL: `psql -v ON_ERROR_STOP=1 -f supabase/tests/videos.sql` (rolls back, synthetic accounts only).
-- Unit: `pnpm test`. The video handler, account deletion and R2 XML tests use fake dependencies.
+- Unit: `pnpm test`. The video handler, account deletion, R2 XML, progress and question tests use fake dependencies.
 - Type check: `deno check` on both functions. In this repo, set `DENO_NO_PACKAGE_JSON=1` so Deno ignores the root `package.json`.
