@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { presets, tutorialUrl, type VideoStyle } from "../_lib/editor-data";
 import { fileKey, isMedia } from "../_lib/media";
-import { checkDraft, isActive, MAX_CHANGE, mediaType, videoErrorText } from "../_lib/video-rules";
+import { checkDraft, isActive, MAX_CHANGE, mediaType, videoErrorText, type VideoQuality } from "../_lib/video-rules";
 import { branchOf, changeBase, chatIdOf, chatsOf } from "../_lib/video-chats";
 import { setAnswer, settleAnswer, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
 import { answerVideo, changeVideo, deleteVideo, sendVideo, type Video } from "../_lib/videos";
@@ -38,6 +38,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const [prompt, setPrompt] = useState("");
   const [activePreset, setActivePreset] = useState<string>();
   const [style, setStyle] = useState<VideoStyle>();
+  const [quality, setQuality] = useState<VideoQuality>("normal");
   const [files, setFiles] = useState<File[]>([]);
   const [fileError, setFileError] = useState("");
   const [modal, setModal] = useState<Modal | null>(null);
@@ -367,7 +368,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     let createdId: string | undefined;
     try {
       await sendVideo({
-        userId: account.id, prompt, style: style?.id, files, signal: controller.signal,
+        userId: account.id, prompt, style: style?.id, quality, files, signal: controller.signal,
         onCreated: (id) => {
           createdId = id;
           setUploadingId(id);
@@ -497,7 +498,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           </div>
           <div ref={composerDock} id="composer-dock" className={`fixed right-4 bottom-(--dock-offset) left-[18px] z-20 md:right-auto md:left-auto md:mx-auto md:w-full md:max-w-[800px] md:px-4 ${inChat ? "max-md:before:absolute max-md:before:-inset-x-5 max-md:before:top-6 max-md:before:-bottom-10 max-md:before:-z-10 max-md:before:bg-canvas max-md:before:content-[''] md:shadow-[0_12px_0_var(--color-canvas)] md:sticky md:bottom-0 md:mt-auto md:pt-2 md:pb-4 md:bg-canvas md:before:absolute md:before:inset-x-0 md:before:bottom-full md:before:h-6 md:before:bg-linear-to-t md:before:from-canvas md:before:to-transparent md:before:content-['']" : "md:static md:z-auto md:pt-7"}`}>
             {/* While the files are sent, the draft is already in the conversation. It comes back if the upload fails. */}
-            <Composer prompt={uploading ? "" : prompt} setPrompt={(value) => { setPrompt(value); setActivePreset(undefined); }} style={uploading ? undefined : style} files={uploading ? noFiles : files} fileError={fileError} input={input}
+            <Composer prompt={uploading ? "" : prompt} setPrompt={(value) => { setPrompt(value); setActivePreset(undefined); }} style={uploading ? undefined : style} quality={quality} onQuality={setQuality} files={uploading ? noFiles : files} fileError={fileError} input={input}
               onChooseFiles={() => picker.current?.click()} onDropFiles={addFiles}
               onRemoveStyle={() => { setStyle(undefined); focusComposer(); }}
               onRemoveFile={(file) => setFiles((items) => items.filter((entry) => fileKey(entry) !== fileKey(file)))}

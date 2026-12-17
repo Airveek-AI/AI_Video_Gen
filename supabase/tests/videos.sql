@@ -881,4 +881,38 @@ select pg_temp.expect(pg_temp.try_correct(pg_temp.a('nm_proc'), '00000000-0000-4
 reset role;
 select pg_temp.expect((select string_agg(name, ',' order by name) from public.airveek_names where user_id = pg_temp.v(5)), 'Lumora,Zoe Anne');
 
+
+-- Quality: a video is normal unless asked, high is stored and comes back in the claim, null or an unknown value is refused
+-- with nothing created, and a change copies its parent's quality. User v(7) exists only in this transaction.
+create function pg_temp.try_quality(p_user uuid, p_quality text) returns text language plpgsql as $$
+begin
+  perform public.airveek_create_video(p_user, 'Hello', null, '[{"name":"a.mp4","size":1,"mime":"video/mp4"}]'::jsonb, 9663676416, p_quality);
+  return 'OK';
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end $$;
+
+insert into auth.users (id, email, email_confirmed_at) values (pg_temp.v(7), 'quality-7@example.invalid', now());
+update public.airveek_videos set status = 'failed', finished_at = now(), error = 'Test setup.' where status in ('queued', 'processing');
+
+set local role service_role;
+select pg_temp.expect(pg_temp.try_quality(pg_temp.v(7), null), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_quality(pg_temp.v(7), 'ultra'), '22023 invalid_request');
+select pg_temp.expect((select count(*)::text from public.airveek_videos where user_id = pg_temp.v(7)), '0');
+select set_config('test.q_normal', (public.airveek_create_video(pg_temp.v(7), 'Hello', null, '[{"name":"a.mp4","size":1,"mime":"video/mp4"}]'::jsonb, 9663676416)->>'id'), true);
+select set_config('test.q_high', (public.airveek_create_video(pg_temp.v(7), 'Hello', null, '[{"name":"a.mp4","size":1,"mime":"video/mp4"}]'::jsonb, 9663676416, 'high')->>'id'), true);
+select pg_temp.expect((select quality from public.airveek_videos where id = pg_temp.a('q_normal')), 'normal');
+select pg_temp.expect((select quality from public.airveek_videos where id = pg_temp.a('q_high')), 'high');
+select pg_temp.expect(public.airveek_submit_video(pg_temp.v(7), pg_temp.a('q_high')), 'queued');
+select set_config('test.q_claim', public.airveek_claim_video()::text, true);
+select pg_temp.expect(pg_temp.j('q_claim')->>'quality', 'high');
+reset role;
+
+-- The claimed video is finished and kept; its change copies the quality.
+update public.airveek_videos set status = 'done', finished_at = now(), changeable = true, claim = null where id = pg_temp.a('q_high');
+set local role service_role;
+select set_config('test.q_change', public.airveek_change_video(pg_temp.v(7), pg_temp.a('q_high'), 'Make it shorter', 9663676416)::text, true);
+select pg_temp.expect((select quality from public.airveek_videos where id = pg_temp.a('q_change')), 'high');
+reset role;
+
 rollback;

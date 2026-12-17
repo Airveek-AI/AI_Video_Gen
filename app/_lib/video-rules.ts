@@ -3,6 +3,13 @@ export const MAX_FILE_BYTES = 524288000;
 export const MAX_PROMPT = 4000;
 export const MAX_CHANGE = 1000;
 
+export type VideoQuality = "normal" | "medium" | "high";
+export const qualities: { id: VideoQuality; label: string; hint: string }[] = [
+  { id: "normal", label: "Normal", hint: "Good for most videos" },
+  { id: "medium", label: "Medium", hint: "Smarter planning" },
+  { id: "high", label: "High quality", hint: "Best planning, slower" },
+];
+
 export type VideoStatus = "uploading" | "queued" | "processing" | "done" | "failed";
 
 export const MEDIA_TYPES = [

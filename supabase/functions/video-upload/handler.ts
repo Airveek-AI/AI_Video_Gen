@@ -1,6 +1,7 @@
 import { partSizes, PART_BYTES } from "../_shared/r2-xml.ts";
 
 export type NewFile = { name: string; size: number; mime: string };
+export type Quality = "normal" | "medium" | "high";
 export type PlannedFile = { id: string; position: number; path: string; mime: string; size: number };
 export type StoredFile = { path: string; uploadId: string | null };
 export type ListedPart = { partNumber: number; size: number; etag: string };
@@ -18,7 +19,7 @@ export type Storage = {
 
 // Database calls reject with an Error whose message is the error code (for example "not_found").
 export type Database = {
-  createVideo(userId: string, prompt: string, style: string | null, files: NewFile[]): Promise<{ id: string; files: PlannedFile[] }>;
+  createVideo(userId: string, prompt: string, style: string | null, quality: Quality, files: NewFile[]): Promise<{ id: string; files: PlannedFile[] }>;
   saveUpload(fileId: string, uploadId: string): Promise<void>;
   uploadFile(userId: string, videoId: string, position: number): Promise<{ path: string; size: number; uploadId: string | null; status: string } | null>;
   videoFiles(userId: string, videoId: string): Promise<Array<StoredFile & { size: number }>>;
@@ -70,6 +71,13 @@ function invalid(): never {
 function uuidOf(value: unknown): string {
   if (typeof value !== "string" || !uuid.test(value)) invalid();
   return value;
+}
+
+// A missing quality (older pages do not send one) is normal; any other value that is not one of the three is refused.
+function qualityOf(value: unknown): Quality {
+  if (value === undefined) return "normal";
+  if (value === "normal" || value === "medium" || value === "high") return value;
+  invalid();
 }
 
 function positionOf(value: unknown): number {
@@ -129,9 +137,9 @@ async function removeVideo(deps: Dependencies, userId: string, videoId: string, 
 }
 
 async function start(deps: Dependencies, userId: string, body: Record<string, unknown>) {
-  const { prompt, style, files } = body;
+  const { prompt, style, quality, files } = body;
   if (typeof prompt !== "string" || (style !== null && typeof style !== "string") || !Array.isArray(files)) invalid();
-  const video = await deps.db.createVideo(userId, prompt, style as string | null, files.map(fileOf));
+  const video = await deps.db.createVideo(userId, prompt, style as string | null, qualityOf(quality), files.map(fileOf));
   const created: StoredFile[] = [];
   try {
     for (const file of video.files) {

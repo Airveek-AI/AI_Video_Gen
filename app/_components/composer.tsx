@@ -1,14 +1,16 @@
-import { ArrowUp, FileVideo, Film, Plus, Sparkles, Square, X } from "lucide-react";
+import { ArrowUp, ChevronDown, FileVideo, Film, Plus, Sparkles, Square, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { mobileSuggestions, suggestions, type VideoStyle } from "../_lib/editor-data";
 import { fileKey, readDuration } from "../_lib/media";
-import { mediaType, totalLengthError } from "../_lib/video-rules";
+import { mediaType, qualities, totalLengthError, type VideoQuality } from "../_lib/video-rules";
 import { Menu } from "./menu";
 
 type ComposerProps = {
   prompt: string;
   setPrompt: (value: string) => void;
   style?: VideoStyle;
+  quality: VideoQuality;
+  onQuality: (value: VideoQuality) => void;
   files: File[];
   fileError: string;
   input: RefObject<HTMLTextAreaElement | null>;
@@ -41,7 +43,7 @@ function resizePrompt(field: HTMLTextAreaElement) {
 }
 
 export function Composer({
-  prompt, setPrompt, style, files, fileError, input, onChooseFiles,
+  prompt, setPrompt, style, quality, onQuality, files, fileError, input, onChooseFiles,
   onDropFiles, onRemoveStyle, onRemoveFile, onSend, uploadProgress, onCancelUpload,
   conversation, canChange, busy, onChooseStyle,
 }: ComposerProps) {
@@ -61,6 +63,7 @@ export function Composer({
     ? busy && files.length === 0 ? (busy === "change" ? "Making your change…" : "Making your video…") : changeMode ? "Ask for a change…" : files.length > 0 ? "Describe your new video, or just hit send" : "Attach a clip to make a new video"
     : style ? "Describe your video, or just hit send" : examples[suggestion % examples.length];
   const stopping = uploadProgress !== null && uploadProgress < 1;
+  const selectedQuality = qualities.find((item) => item.id === quality);
 
   useEffect(() => {
     const phone = window.matchMedia("(width < 48rem)");
@@ -204,12 +207,23 @@ export function Composer({
               <button id="remove-style" type="button" disabled={locked} className="relative grid size-3.5 shrink-0 place-items-center rounded-full text-muted after:absolute after:-inset-1 hover:text-ink" aria-label={`Remove the ${style.label} style`} onClick={onRemoveStyle}><X aria-hidden="true" size={12} /></button>
             </span>
           )}
+          {/* A change keeps the quality of its video, so there is no picker and the buttons are pushed right. */}
+          {!changeMode && (
+            <Menu
+              id="composer-quality" label={`Quality: ${selectedQuality?.label ?? ""}`} title="Quality" align="end" disabled={locked}
+              triggerClass="ml-auto flex h-9 shrink-0 items-center gap-1 rounded-full px-3 text-[13px] font-medium whitespace-nowrap hover:bg-surface aria-expanded:bg-surface disabled:pointer-events-none disabled:opacity-50"
+              trigger={<>{selectedQuality?.label}<ChevronDown aria-hidden="true" size={14} /></>}
+              items={qualities.map((item) => ({
+                id: `quality-${item.id}`, label: item.label, hint: item.hint, checked: item.id === quality, onSelect: () => onQuality(item.id),
+              }))}
+            />
+          )}
           {stopping ? (
-            <button id="cancel-upload" type="button" aria-label="Stop upload" className="ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-ink text-white hover:opacity-90" onClick={onCancelUpload}>
+            <button id="cancel-upload" type="button" aria-label="Stop upload" className={`${changeMode ? "ml-auto " : ""}grid size-9 shrink-0 place-items-center rounded-full bg-ink text-white hover:opacity-90`} onClick={onCancelUpload}>
               <Square aria-hidden="true" size={12} className="fill-white text-white" />
             </button>
           ) : (
-            <button id="send-prompt" type="submit" className="ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-brand text-brand-ink enabled:hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-surface disabled:text-[#a1a09b]" disabled={!hasContent || locked || (busy !== null && files.length === 0)} aria-label="Send"><ArrowUp aria-hidden="true" size={18} /></button>
+            <button id="send-prompt" type="submit" className={`${changeMode ? "ml-auto " : ""}grid size-9 shrink-0 place-items-center rounded-full bg-brand text-brand-ink enabled:hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-surface disabled:text-[#a1a09b]`} disabled={!hasContent || locked || (busy !== null && files.length === 0)} aria-label="Send"><ArrowUp aria-hidden="true" size={18} /></button>
           )}
         </div>
       </form>

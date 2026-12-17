@@ -53,9 +53,9 @@ Deno.serve(videoUploadHandler({
     return data.user?.email_confirmed_at && !data.user.is_anonymous ? data.user.id : null;
   },
   db: {
-    async createVideo(userId, prompt, style, files) {
+    async createVideo(userId, prompt, style, quality, files) {
       const { data, error } = await admin.rpc("airveek_create_video", {
-        p_user: userId, p_prompt: prompt, p_style: style, p_files: files, p_total_cap: capBytes,
+        p_user: userId, p_prompt: prompt, p_style: style, p_files: files, p_total_cap: capBytes, p_quality: quality,
       });
       rpcError(error);
       const video = rowOf(data);

@@ -1,7 +1,7 @@
 import { getEmailAuth } from "./email-auth";
 import { uploadParts } from "./part-upload";
 import type { ServerQuestion } from "./video-questions";
-import { mediaType, parseSeconds, videoErrorText, type VideoStatus } from "./video-rules";
+import { mediaType, parseSeconds, videoErrorText, type VideoQuality, type VideoStatus } from "./video-rules";
 
 export type Video = {
   id: string;
@@ -205,13 +205,14 @@ type SendInput = {
   userId: string;
   prompt: string;
   style: string | undefined;
+  quality: VideoQuality;
   files: File[];
   signal: AbortSignal;
   onCreated: (id: string) => void;
   onProgress: (progress: number) => void;
 };
 
-export async function sendVideo({ userId, prompt, style, files, signal, onCreated, onProgress }: SendInput): Promise<string> {
+export async function sendVideo({ userId, prompt, style, quality, files, signal, onCreated, onProgress }: SendInput): Promise<string> {
   const mimes = files.map((file) => {
     const mime = mediaType(file);
     if (!mime) throw new Error(videoErrorText("invalid_request"));
@@ -223,6 +224,7 @@ export async function sendVideo({ userId, prompt, style, files, signal, onCreate
     action: "start",
     prompt,
     style: style ?? null,
+    quality,
     files: files.map((file, index) => ({ name: file.name, size: file.size, mime: mimes[index] })),
   }, 30_000));
   onCreated(created.id);

@@ -28,6 +28,14 @@ Video files go to Cloudflare R2, never to Supabase. Supabase keeps login, the da
 - Worker only: claims take changes before other queued videos. `airveek_kept_projects` and `airveek_drop_projects` tell it which kept projects still exist. `airveek_correct_name` saves a name the creator corrected in a change.
 - Migration `supabase/migrations/20261217090000_airveek_video_changes.sql` (after the questions migration). It replaces `airveek_claim_video`, `airveek_begin_delete_video` and `airveek_expired_videos` with `create or replace`; the rights stay as before.
 
+## Quality
+
+- Each video has `quality`: `normal` (the default, good for most videos), `medium` (smarter planning) or `high` (best planning, slower). It says how strong the planning is.
+- `start` takes `quality`. A missing one counts as `normal` (older pages do not send it); any other value is refused with 400 `invalid_request` before anything is created.
+- A change keeps the quality of the video it starts from (`airveek_change_video` copies it). The worker gets `quality` in the claim.
+- Migration `supabase/migrations/20261217120000_airveek_video_quality.sql`: adds the column, replaces `airveek_create_video` (sixth argument `p_quality`, default `normal`), and updates `airveek_change_video` and `airveek_claim_video` with `create or replace`.
+- Deploy order: database, then the `video-upload` function, then the worker, then the site.
+
 ## Worker (outside this repo)
 
 The worker runs on a private machine and its code is not in this public repo. It talks to the database only through the service role RPCs (`airveek_claim_video`, `airveek_progress_video`, `airveek_complete_video`, `airveek_fail_video`, `airveek_expired_videos`, `airveek_expired_originals`, `airveek_mark_originals_removed`), and to R2 with its own R2 token.

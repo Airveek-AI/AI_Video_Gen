@@ -113,13 +113,14 @@ test("start plans the files, creates one multipart upload per file and saves eac
     action: "start",
     prompt: "Make it",
     style: "cinematic",
+    quality: "high",
     files: [{ name: "clip.mp4", size: 25 * MiB, mime: "video/mp4" }, { name: "logo.png", size: 1000, mime: "image/png" }],
   });
   assert.equal(response.status, 200);
   assert.deepEqual(response.body, { id: video, files: [{ position: 0 }, { position: 1 }] });
   assert.deepEqual(log, [
     `userId|${token}`,
-    `createVideo|${user}|Make it|cinematic|${JSON.stringify([{ name: "clip.mp4", size: 25 * MiB, mime: "video/mp4" }, { name: "logo.png", size: 1000, mime: "image/png" }])}`,
+    `createVideo|${user}|Make it|cinematic|high|${JSON.stringify([{ name: "clip.mp4", size: 25 * MiB, mime: "video/mp4" }, { name: "logo.png", size: 1000, mime: "image/png" }])}`,
     `createUpload|${files[0].path}|video/mp4`,
     `saveUpload|${files[0].id}|up-0`,
     `createUpload|${files[1].path}|image/png`,
@@ -128,10 +129,22 @@ test("start plans the files, creates one multipart upload per file and saves eac
   assert.ok(!JSON.stringify(response.body).includes(files[0].path));
 });
 
+test("start with no quality is normal, and the database gets the quality it was given", async () => {
+  const listed = [{ name: "clip.mp4", size: 25 * MiB, mime: "video/mp4" }];
+  const older = fake();
+  assert.equal((await call(older.handler, { action: "start", prompt: "Make it", style: "cinematic", files: listed })).status, 200);
+  assert.ok(older.log.includes(`createVideo|${user}|Make it|cinematic|normal|${JSON.stringify(listed)}`));
+  const medium = fake();
+  assert.equal((await call(medium.handler, { action: "start", prompt: "Make it", style: "cinematic", quality: "medium", files: listed })).status, 200);
+  assert.ok(medium.log.includes(`createVideo|${user}|Make it|cinematic|medium|${JSON.stringify(listed)}`));
+});
+
 test("start rejects malformed input before any database call", async () => {
   const bad = [
     { action: "start", prompt: 5, style: null, files: [] },
     { action: "start", prompt: "x", style: 7, files: [] },
+    { action: "start", prompt: "x", style: null, quality: "ultra", files: [] },
+    { action: "start", prompt: "x", style: null, quality: null, files: [] },
     { action: "start", prompt: "x", style: null, files: "clip.mp4" },
     { action: "start", prompt: "x", style: null, files: [{ size: 1, mime: "video/mp4" }] },
     { action: "start", prompt: "x", style: null, files: [{ name: "a.mp4", size: "1", mime: "video/mp4" }] },
