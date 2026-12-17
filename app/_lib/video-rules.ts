@@ -1,6 +1,7 @@
 export const MAX_FILES = 10;
 export const MAX_FILE_BYTES = 524288000;
 export const MAX_PROMPT = 4000;
+export const MAX_CHANGE = 1000;
 
 export type VideoStatus = "uploading" | "queued" | "processing" | "done" | "failed";
 
@@ -78,6 +79,7 @@ export function videoErrorText(message: string): string {
     case "invalid_request": return "We couldn’t accept these files. Check them and try again.";
     case "upload_incomplete": return "The upload didn’t finish. Try again.";
     case "file_too_large": return "This file is too large to upload. Try a smaller one.";
+    case "not_changeable": return "This video can’t be changed any more. Upload the clip again to make a new one.";
     case "video_busy": return "This video is being edited right now. Try again when it’s done.";
     case "storage_full": return "Airveek is full right now. Please try again later.";
     case "session": return "Your session has ended. Sign in and try again.";

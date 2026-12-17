@@ -68,3 +68,28 @@ export function timeLeft(percent: number): string {
   if (percent < 75) return "About 2 minutes left";
   return "Less than a minute left";
 }
+
+export const CHANGE_LABELS = ["Read your change", "Change the video", "Make the new version"] as const;
+export const CHANGE_TITLES = ["Reading your change", "Changing your video", "Making your new version"] as const;
+export const CHANGE_TIME_LEFT = "Less than a minute left";
+
+// The steps of a change (a new version made from an earlier one), in the order the worker writes them.
+const CHANGE_STEPS: ReadonlyArray<{ text: string; stage: number; percent: number }> = [
+  { text: "Getting your last version", stage: 0, percent: 15 },
+  { text: "Reading your change", stage: 0, percent: 30 },
+  { text: "AI is planning your change", stage: 0, percent: 40 },
+  { text: "Changing your video", stage: 1, percent: 55 },
+  { text: "Rendering your change", stage: 2, percent: 75 },
+  { text: "Mixing sound", stage: 2, percent: 88 },
+  { text: "Final quality check", stage: 2, percent: 92 },
+  { text: "Saving your video", stage: 2, percent: 96 },
+];
+
+// A change has no upload: it is in line at 8 percent, then follows the change steps.
+export function changeProgressOf(status: VideoStatus, step: string | null): Progress {
+  if (status === "done") return { stage: 2, percent: 100, detail: null };
+  if (status === "queued") return { stage: 0, percent: 8, detail: "In line" };
+  const known = CHANGE_STEPS.find((item) => item.text === step);
+  if (known) return { stage: known.stage, percent: known.percent, detail: known.text };
+  return { stage: 0, percent: 8, detail: step?.trim() || null };
+}

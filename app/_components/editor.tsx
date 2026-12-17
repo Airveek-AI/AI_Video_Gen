@@ -2,12 +2,13 @@
 
 import { PanelLeft, Zap } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { presets, tutorialUrl, type VideoStyle } from "../_lib/editor-data";
 import { fileKey, isMedia } from "../_lib/media";
-import { checkDraft, isActive, mediaType, videoErrorText } from "../_lib/video-rules";
+import { checkDraft, isActive, MAX_CHANGE, mediaType, videoErrorText } from "../_lib/video-rules";
+import { branchOf, changeBase, chatIdOf, chatsOf } from "../_lib/video-chats";
 import { setAnswer, settleAnswer, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
-import { answerVideo, deleteVideo, sendVideo } from "../_lib/videos";
+import { answerVideo, changeVideo, deleteVideo, sendVideo, type Video } from "../_lib/videos";
 import type { AccountMenuAction } from "./account-menu";
 import { useAccount } from "./account-provider";
 import { AuthModal } from "./auth-modal";
@@ -23,9 +24,13 @@ import { useVideos } from "./use-videos";
 import { PENDING_ID, VideoConversation, type Turn } from "./video-conversation";
 
 type Modal = "styles" | "tutorial" | "login" | "signup" | "sidebar" | "upgrade" | "credits";
-type Conversation = { owner: string; turns: Turn[]; footage: File[] };
+// The chat is open by its root's id, and local turns are the ones this session sent that the list may not have yet.
+type Conversation = { owner: string; root: string | undefined; turns: Turn[] };
 const noTurns: Turn[] = [];
 const noFiles: File[] = [];
+const withLocal = (live: Video, local?: Turn): Turn => ({ ...live, key: local?.key ?? live.id, seconds: local?.seconds, previewFile: local?.previewFile });
+const changeTurnOf = (previous: Conversation | undefined, owner: string, key: string, change: (item: Turn) => Turn): Conversation | undefined =>
+  previous?.owner === owner ? { ...previous, turns: previous.turns.map((item) => (item.key === key ? change(item) : item)) } : previous;
 const pillClass = "inline-flex h-10 items-center justify-center rounded-full px-4 text-[13px] font-medium whitespace-nowrap";
 const brandClass = "bg-brand text-brand-ink hover:bg-brand-hover";
 
@@ -45,13 +50,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const [conversation, setConversation] = useState<Conversation>();
   const current = conversation?.owner === accountId ? conversation : undefined;
   const turns = current?.turns ?? noTurns;
-  const footage = current?.footage ?? noFiles;
-  const inChat = turns.length > 0;
-  const usingPreviousFiles = inChat && files.length === 0 && footage.length > 0;
-  const submissionFiles = usingPreviousFiles ? footage : files;
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const uploadController = useRef<AbortController | null>(null);
-  const uploading = uploadProgress !== null;
   const [uploadingId, setUploadingId] = useState<string>();
   // The turn whose file is being sent, and the creator's answers per turn (saved or still on their way).
   const [uploadKey, setUploadKey] = useState<string>();
@@ -65,19 +65,35 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   if (accountId && list.status === "ready" && openedFor !== accountId && !touched) {
     setOpenedFor(accountId);
     const active = list.videos.find((video) => isActive(video.status));
-    if (active) setConversation({ owner: accountId, turns: [{ ...active, key: active.id }], footage: noFiles });
+    if (active) setConversation({ owner: accountId, root: chatIdOf(active), turns: [] });
   }
   // The composer already shows this one; its row would read as an unfinished upload.
-  const videos = list.videos.filter((video) => video.id !== uploadingId);
-  const liveById = new Map(videos.map((video) => [video.id, video]));
-  // A turn takes the live row of its video once the list has it, and keeps its own key and local data.
-  const shown: Turn[] = turns.map((turn) => {
-    const live = liveById.get(turn.id);
-    return live ? { ...turn, ...live, key: turn.key, seconds: turn.seconds, previewFile: turn.previewFile } : turn;
-  });
-  const selectedId = turns.at(-1)?.id;
+  const videos = useMemo(() => list.videos.filter((video) => video.id !== uploadingId), [list.videos, uploadingId]);
+  const chats = useMemo(() => chatsOf(videos), [videos]);
+  const openRoot = current?.root;
+  // The open chat shows every version the list has, so new versions appear by themselves. Local turns not in it are shown after.
+  const shown = useMemo<Turn[]>(() => {
+    const openChat = chats.find((chat) => chat.id === openRoot);
+    const liveById = new Map(videos.map((video) => [video.id, video]));
+    const localById = new Map(turns.map((turn) => [turn.id, turn]));
+    const chatIds = new Set(openChat?.videos.map((video) => video.id));
+    return [
+      ...(openChat?.videos ?? []).map((video) => withLocal(video, localById.get(video.id))),
+      ...turns.filter((turn) => !chatIds.has(turn.id)).map((turn) => {
+        const live = liveById.get(turn.id);
+        return live ? withLocal(live, turn) : turn;
+      }),
+    ];
+  }, [chats, videos, openRoot, turns]);
+  const inChat = shown.length > 0;
+  const uploading = uploadProgress !== null;
+  const base = changeBase(shown, uploading);
+  const changing = shown.some((turn) => turn.parent !== null && isActive(turn.status));
+  const busy = shown.some((turn) => isActive(turn.status));
+  const selectedId = inChat ? openRoot : undefined;
   const [pendingDelete, setPendingDelete] = useState<{ owner: string; id: string }>();
   const deleteTarget = pendingDelete?.owner === accountId ? pendingDelete : undefined;
+  const deleteVersions = deleteTarget ? branchOf(videos, deleteTarget.id).length - 1 : 0;
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const deleteOwner = useRef(accountId);
@@ -112,7 +128,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   }
 
   // Only a new turn or an opened chat moves the page; status polls do not reach this effect.
-  const lastId = turns.at(-1)?.id;
+  const lastId = shown.at(-1)?.id;
   useLayoutEffect(() => {
     const scroller = pageScroll.current;
     const target = lastId ? document.getElementById(`chat-turn-${lastId}`) : null;
@@ -137,7 +153,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   // Answers go to the server once their video has an id. A failed save stays on screen with a retry.
   useEffect(() => {
     if (!accountId || !list.questions) return;
-    for (const turn of turns) {
+    for (const turn of shown) {
       if (turn.id === PENDING_ID) continue;
       const entries = answers[turn.key] ?? {};
       for (const key of Object.keys(entries) as QuestionKey[]) {
@@ -153,7 +169,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           .finally(() => answering.current.delete(flight));
       }
     }
-  }, [answers, turns, accountId, list.questions]);
+  }, [answers, shown, accountId, list.questions]);
 
   useEffect(() => {
     if (modal !== "sidebar") return;
@@ -234,37 +250,80 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     focusComposer();
   }
 
-  function selectVideo(id: string) {
-    const video = liveById.get(id);
-    if (!video || !accountId || uploading) return;
+  // Opens a chat by its root id: every version of it is shown, and new ones come in by themselves.
+  function selectChat(id: string) {
+    const chat = chats.find((item) => item.id === id);
+    if (!chat || !accountId || uploading) return;
     setTouched(true);
     if (!inChat) measureDock();
-    if (!turns.some((turn) => turn.id === id)) {
+    if (current?.root !== id) {
       resetDraft();
-      setConversation({ owner: accountId, turns: [{ ...video, key: video.id }], footage: noFiles });
+      setConversation({ owner: accountId, root: id, turns: [] });
     } else {
-      document.getElementById(`chat-turn-${id}`)?.scrollIntoView({ block: "nearest" });
+      document.getElementById(`chat-turn-${chat.newest.id}`)?.scrollIntoView({ block: "nearest" });
     }
     setModal(null);
   }
 
-  function removeTurn(id: string) {
-    if (turns.length === 1 && turns[0]?.id === id) measureDock();
+  // Videos that were deleted leave the open chat and the list at once.
+  function forgetVideos(ids: string[]) {
+    if (shown.every((turn) => ids.includes(turn.id))) measureDock();
+    list.forget(ids);
     setConversation((previous) => {
-      if (!previous || previous.owner !== accountId || !previous.turns.some((turn) => turn.id === id)) return previous;
-      const remaining = previous.turns.filter((turn) => turn.id !== id);
-      return remaining.length ? { ...previous, turns: remaining } : undefined;
+      if (!previous || previous.owner !== accountId) return previous;
+      const root = previous.root && ids.includes(previous.root) ? undefined : previous.root;
+      const remaining = previous.turns.filter((turn) => !ids.includes(turn.id));
+      return root === undefined && remaining.length === 0 ? undefined : { ...previous, root, turns: remaining };
     });
-    list.refresh();
   }
 
   function answerQuestion(turn: Turn, key: QuestionKey, value: string) {
     setAnswers((previous) => setAnswer(previous, turn.key, key, { value, state: "sending" }));
   }
 
+  // A change makes a new version of the newest finished one. The turn shows at once and goes if the server refuses it.
+  async function sendChange(parent: Turn, text: string) {
+    if (!account || !text) return;
+    if (Array.from(text).length > MAX_CHANGE) {
+      setFileError("Keep your change to 1,000 characters or less.");
+      return;
+    }
+    const owner = account.id;
+    const root = chatIdOf(parent);
+    turnCount.current += 1;
+    const key = `turn-${turnCount.current}`;
+    const turn: Turn = {
+      id: PENDING_ID, key, prompt: text, style: null, files: [], title: parent.title, status: "queued", step: null, error: null,
+      createdAt: new Date().toISOString(), notes: null, resultSeconds: null, originalsRemoved: false, answers: {}, questions: null, previewAt: null,
+      parent: parent.id, root, changeable: false,
+    };
+    setTouched(true);
+    setPrompt("");
+    setActivePreset(undefined);
+    setFileError("");
+    setConversation((previous) => ({
+      owner,
+      root: previous?.owner === owner ? (previous.root ?? root) : root,
+      turns: [...(previous?.owner === owner ? previous.turns : noTurns), turn],
+    }));
+    try {
+      const id = await changeVideo(owner, parent.id, text);
+      setConversation((previous) => changeTurnOf(previous, owner, key, (item) => ({ ...item, id })));
+      list.refresh();
+    } catch (failure) {
+      setConversation((previous) => previous?.owner === owner ? { ...previous, turns: previous.turns.filter((item) => item.key !== key) } : previous);
+      setPrompt(text);
+      setFileError(failure instanceof Error ? failure.message : videoErrorText(""));
+    }
+  }
+
   async function send(seconds?: number) {
     if (uploadController.current) return;
-    const problem = checkDraft({ prompt, files: submissionFiles });
+    if (base && files.length === 0) {
+      await sendChange(base, prompt.trim());
+      return;
+    }
+    const problem = checkDraft({ prompt, files });
     if (problem) {
       setFileError(problem);
       return;
@@ -283,15 +342,16 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     const message = {
       prompt: prompt.trim(),
       style: style?.id ?? null,
-      files: submissionFiles.map(({ name, size }) => ({ name, size })),
+      files: files.map(({ name, size }) => ({ name, size })),
     };
     // The turn is in the conversation from the start, as pending until the server gives it an id.
     const turn: Turn = {
       ...message, id: PENDING_ID, key, seconds,
-      previewFile: submissionFiles.find((file) => mediaType(file)?.startsWith("video/")),
+      previewFile: files.find((file) => mediaType(file)?.startsWith("video/")),
       title: message.prompt.split("\n")[0]?.slice(0, 80) || message.files[0]?.name || "Untitled video",
       status: "uploading", step: null, error: null, createdAt: new Date().toISOString(),
       notes: null, resultSeconds: null, originalsRemoved: false, answers: {}, questions: null, previewAt: null,
+      parent: null, root: null, changeable: false,
     };
     if (!inChat) measureDock();
     setFileError("");
@@ -299,23 +359,24 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     setUploadKey(key);
     setConversation((previous) => ({
       owner: account.id,
+      root: previous?.owner === account.id ? previous.root : undefined,
       turns: [...(previous?.owner === account.id ? previous.turns : noTurns), turn],
-      footage: previous?.owner === account.id ? previous.footage : noFiles,
     }));
-    const changeTurn = (change: (item: Turn) => Turn) => setConversation((previous) => previous?.owner === account.id
-      ? { ...previous, turns: previous.turns.map((item) => (item.key === key ? change(item) : item)) }
-      : previous);
+    const changeTurn = (change: (item: Turn) => Turn) => setConversation((previous) => changeTurnOf(previous, account.id, key, change));
+    // The id of the new video, once the server has one. Its chat starts with it when no chat is open.
+    let createdId: string | undefined;
     try {
       await sendVideo({
-        userId: account.id, prompt, style: style?.id, files: submissionFiles, signal: controller.signal,
+        userId: account.id, prompt, style: style?.id, files, signal: controller.signal,
         onCreated: (id) => {
+          createdId = id;
           setUploadingId(id);
           changeTurn((item) => ({ ...item, id }));
+          setConversation((previous) => previous?.owner === account.id && previous.root === undefined ? { ...previous, root: id } : previous);
         },
         onProgress: setUploadProgress,
       });
       changeTurn((item) => ({ ...item, status: "queued" }));
-      setConversation((previous) => previous?.owner === account.id ? { ...previous, footage: submissionFiles } : previous);
       resetDraft();
       list.refresh();
       focusComposer();
@@ -324,7 +385,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       setConversation((previous) => {
         if (!previous || previous.owner !== account.id) return previous;
         const remaining = previous.turns.filter((item) => item.key !== key);
-        return remaining.length ? { ...previous, turns: remaining } : undefined;
+        const root = previous.root === createdId ? undefined : previous.root;
+        return root === undefined && remaining.length === 0 ? undefined : { ...previous, root, turns: remaining };
       });
       if (!controller.signal.aborted) setFileError(error instanceof Error ? error.message : "Something went wrong. Try again.");
     } finally {
@@ -351,7 +413,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     try {
       await deleteVideo(owner, id);
       setPendingDelete(undefined);
-      if (deleteOwner.current === owner) removeTurn(id);
+      if (deleteOwner.current === owner) forgetVideos(branchOf(videos, id));
     } catch (error) {
       if (deleteOwner.current === owner) setDeleteError(error instanceof Error ? error.message : videoErrorText(""));
     } finally {
@@ -383,7 +445,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     <div id="video-editor" ref={shell} className="relative flex h-dvh min-h-0 overflow-hidden [--dock-offset:calc(max(1rem,env(safe-area-inset-bottom))+var(--keyboard-inset,0px))]">
       {account && (
         <aside id="sidebar" aria-label="Sidebar" className={`hidden shrink-0 border-r border-white/65 motion-safe:transition-[width] motion-safe:duration-300 md:block ${sidebarCollapsed ? "w-[53px]" : "w-[289px]"}`}>
-          <EditorSidebar scope="sidebar" brand={brand} email={account.email} name={profile.name} avatar={profile.avatar} onNewVideo={startNewVideo} loggingOut={loggingOut} onAccountAction={(action) => void accountAction(action)} collapsed={sidebarCollapsed} newVideoDisabled={uploading} videos={videos} videosStatus={list.status} selectedVideoId={selectedId} onSelectVideo={selectVideo} onDeleteVideo={askDelete} onRetryVideos={list.refresh} onToggle={() => setSidebarCollapsed((collapsed) => !collapsed)} />
+          <EditorSidebar scope="sidebar" brand={brand} email={account.email} name={profile.name} avatar={profile.avatar} onNewVideo={startNewVideo} loggingOut={loggingOut} onAccountAction={(action) => void accountAction(action)} collapsed={sidebarCollapsed} newVideoDisabled={uploading} chats={chats} videosStatus={list.status} selectedVideoId={selectedId} onSelectVideo={selectChat} onDeleteVideo={askDelete} onRetryVideos={list.refresh} onToggle={() => setSidebarCollapsed((collapsed) => !collapsed)} />
         </aside>
       )}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -395,7 +457,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
               </button>
               <span className="[&_svg]:h-[17px] [&_svg]:w-[104px]">{brand}</span>
             </div>
-            {inChat && turns[0] && <p id="chat-title" className="hidden min-w-0 max-w-[50%] truncate text-sm md:block">{turns[0].title}</p>}
+            {inChat && shown[0] && <p id="chat-title" className="hidden min-w-0 max-w-[50%] truncate text-sm md:block">{shown[0].title}</p>}
             <button id="open-upgrade" type="button" onClick={() => setModal("upgrade")} className="ml-auto inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-[13px]/4 font-normal whitespace-nowrap text-[oklch(0.681_0.162_75.834)] transition-colors hover:bg-amber-100/60">
               <Zap aria-hidden="true" size={16} className="fill-amber-400 stroke-amber-400" /> Upgrade
             </button>
@@ -440,7 +502,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
               onRemoveStyle={() => { setStyle(undefined); focusComposer(); }}
               onRemoveFile={(file) => setFiles((items) => items.filter((entry) => fileKey(entry) !== fileKey(file)))}
               uploadProgress={uploadProgress} onCancelUpload={() => uploadController.current?.abort()} onSend={(seconds) => void send(seconds)}
-              conversation={inChat} reuseFootage={usingPreviousFiles} submissionFiles={submissionFiles} onChooseStyle={() => setModal("styles")}
+              conversation={inChat} canChange={base !== undefined} busy={busy ? (changing ? "change" : "video") : null} onChooseStyle={() => setModal("styles")}
             />
           </div>
           {!inChat && (
@@ -455,7 +517,9 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       {modal === "styles" && <Dialog id="styles-dialog" title="All styles" wide onClose={close}><AllStyles selected={style} onSelect={chooseStyle} /></Dialog>}
       {modal === "tutorial" && <Dialog id="tutorial-dialog" title="Watch the editing tutorial" wide onClose={close}><video id="editor-tutorial-video" aria-label="Video editing tutorial" className="w-full rounded-xl bg-black" controls playsInline autoPlay poster="/tutorial.webp" src={tutorialUrl} /><p className="mt-3 text-sm text-muted">2 min tutorial · <a id="editor-tutorial-direct-link" className="underline" href={tutorialUrl}>Open video directly</a></p></Dialog>}
       {deleteTarget && <Dialog id="delete-video-dialog" title="Delete video?" onClose={() => { if (!deleting) setPendingDelete(undefined); }}>
-        <p className="text-sm leading-6">This deletes the video and its files. You can’t undo this.</p>
+        <p className="text-sm leading-6">{deleteVersions > 0
+          ? `This deletes the video, its files and the ${deleteVersions} ${deleteVersions === 1 ? "version" : "versions"} made from it. You can’t undo this.`
+          : "This deletes the video and its files. You can’t undo this."}</p>
         {deleteError && <p role="alert" className="mt-3 text-sm text-red-700">{deleteError}</p>}
         <div className="mt-6 flex justify-end gap-2">
           <button id="delete-video-cancel" type="button" disabled={deleting} className="rounded-full bg-surface px-4 py-2 text-[13px] font-medium hover:bg-line disabled:opacity-60" onClick={() => setPendingDelete(undefined)}>Cancel</button>
@@ -467,7 +531,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           onMotionEnd={(event) => { if (drawerClosing && event.currentTarget === event.target) close(); }}
           className={`fixed inset-y-0 right-auto left-0 m-0! h-dvh max-h-none w-3/4 overflow-hidden rounded-none! p-0 shadow-xl md:hidden ${drawerClosing ? "animate-[sidebar-exit_240ms_ease-in-out_both]" : "motion-safe:animate-[sidebar-enter_300ms_ease-in-out_both]"}`}>
           <h2 id={sidebarTitle} className="sr-only">Sidebar</h2>
-          <EditorSidebar scope="mobile-sidebar" brand={brand} email={account.email} name={profile.name} avatar={profile.avatar} onNewVideo={startNewVideo} loggingOut={loggingOut} onAccountAction={(action) => void accountAction(action)} drawer onToggle={dismissDrawer} onProfileOpen={close} newVideoDisabled={uploading} videos={videos} videosStatus={list.status} selectedVideoId={selectedId} onSelectVideo={selectVideo} onDeleteVideo={(id) => { close(); askDelete(id); }} onRetryVideos={list.refresh} />
+          <EditorSidebar scope="mobile-sidebar" brand={brand} email={account.email} name={profile.name} avatar={profile.avatar} onNewVideo={startNewVideo} loggingOut={loggingOut} onAccountAction={(action) => void accountAction(action)} drawer onToggle={dismissDrawer} onProfileOpen={close} newVideoDisabled={uploading} chats={chats} videosStatus={list.status} selectedVideoId={selectedId} onSelectVideo={selectChat} onDeleteVideo={(id) => { close(); askDelete(id); }} onRetryVideos={list.refresh} />
         </ModalSurface>
       )}
       {signedIn && modal === "upgrade" && <UpgradeModal onClose={close} />}

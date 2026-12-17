@@ -8,12 +8,17 @@ const EDITING_POLL_MS = 2000;
 const none: Video[] = [];
 
 type Listing = { owner: string; videos: Video[]; questions: boolean; failed: boolean };
-type VideoList = { videos: Video[]; status: "loading" | "ready" | "error"; questions: boolean; refresh: () => void };
+type VideoList = { videos: Video[]; status: "loading" | "ready" | "error"; questions: boolean; refresh: () => void; forget: (ids: string[]) => void };
 
 export function useVideos(userId: string | undefined): VideoList {
   const [listing, setListing] = useState<Listing | null>(null);
   const [version, setVersion] = useState(0);
   const refresh = useCallback(() => setVersion((value) => value + 1), []);
+  // Drops deleted videos at once, then reads the list again.
+  const forget = useCallback((ids: string[]) => {
+    setListing((previous) => previous ? { ...previous, videos: previous.videos.filter((video) => !ids.includes(video.id)) } : previous);
+    setVersion((value) => value + 1);
+  }, []);
   const current = listing && listing.owner === userId ? listing : null;
   const videos = current?.videos ?? none;
   const active = videos.some((video) => isActive(video.status));
@@ -50,7 +55,7 @@ export function useVideos(userId: string | undefined): VideoList {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [userId, refresh]);
 
-  if (!userId) return { videos: none, status: "ready", questions: true, refresh };
-  if (!current) return { videos: none, status: "loading", questions: true, refresh };
-  return { videos: current.videos, status: current.failed ? "error" : "ready", questions: current.questions, refresh };
+  if (!userId) return { videos: none, status: "ready", questions: true, refresh, forget };
+  if (!current) return { videos: none, status: "loading", questions: true, refresh, forget };
+  return { videos: current.videos, status: current.failed ? "error" : "ready", questions: current.questions, refresh, forget };
 }

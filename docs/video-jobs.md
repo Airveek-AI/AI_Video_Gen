@@ -20,6 +20,14 @@ Video files go to Cloudflare R2, never to Supabase. Supabase keeps login, the da
 - The browser reads these columns directly (`answers`, `questions`, `preview`, `preview_at`, granted to `authenticated`). `airveek_video_context` gives the worker the creator's answers and recent names.
 - Columns and RPCs come from `supabase/migrations/20261216120000_airveek_video_questions.sql`. If the browser finds no `answers` or `questions` column, it still lists videos (without questions).
 
+## Quick changes
+
+- A change is a new `airveek_videos` row with `parent` (the finished version it starts from) and `root` (the first version of the chat). It has no files of its own: its `prompt` is the change text, and its title and style come from the parent.
+- `change` (action `change`, `{ video, text }`, text 1 to 1000 characters once trimmed) calls `airveek_change_video`. It is refused with 409 `not_changeable` unless the video is `done` and the worker marked it `changeable` (`airveek_mark_changeable`, while its claim is valid). A chat with a version queued or processing gives 409 `video_busy`. The limits (3 active videos, 2 GiB per user, `R2_CAP_BYTES` in total) are the same as for a new video.
+- Deleting a version deletes every version made from it, at any depth. The delete lists the originals and results of all of them; the rows go when the delete finishes.
+- Worker only: claims take changes before other queued videos. `airveek_kept_projects` and `airveek_drop_projects` tell it which kept projects still exist. `airveek_correct_name` saves a name the creator corrected in a change.
+- Migration `supabase/migrations/20261217090000_airveek_video_changes.sql` (after the questions migration). It replaces `airveek_claim_video`, `airveek_begin_delete_video` and `airveek_expired_videos` with `create or replace`; the rights stay as before.
+
 ## Worker (outside this repo)
 
 The worker runs on a private machine and its code is not in this public repo. It talks to the database only through the service role RPCs (`airveek_claim_video`, `airveek_progress_video`, `airveek_complete_video`, `airveek_fail_video`, `airveek_expired_videos`, `airveek_expired_originals`, `airveek_mark_originals_removed`), and to R2 with its own R2 token.
@@ -57,7 +65,7 @@ Set in Supabase for `video-upload` and `delete-account`: `R2_ENDPOINT`, `R2_BUCK
 
 1. Set up the R2 bucket, token, CORS and lifecycle rule (above).
 2. Set the secrets.
-3. Apply `supabase/migrations/20261213060000_airveek_videos.sql`, then `supabase/migrations/20261216120000_airveek_video_questions.sql`.
+3. Apply `supabase/migrations/20261213060000_airveek_videos.sql`, then `supabase/migrations/20261216120000_airveek_video_questions.sql`, then `supabase/migrations/20261217090000_airveek_video_changes.sql`.
 4. Deploy the `video-upload` and `delete-account` functions.
 5. Start the worker, then publish the frontend.
 

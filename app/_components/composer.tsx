@@ -18,12 +18,22 @@ type ComposerProps = {
   onRemoveFile: (file: File) => void;
   onSend: (seconds?: number) => void;
   conversation: boolean;
-  reuseFootage: boolean;
-  submissionFiles: File[];
+  // The open chat has a version that text alone can change; what is being made in it now.
+  canChange: boolean;
+  busy: "change" | "video" | null;
   onChooseStyle: () => void;
   uploadProgress: number | null;
   onCancelUpload: () => void;
 };
+
+// The sentence starts. The "…" is selected so the creator types over it.
+const changeStarters = [
+  { label: "Fix a name", text: "Fix the name: it should be " },
+  { label: "Change some text", text: "Change the text “…” to " },
+  { label: "Change the colours", text: "Make the colours " },
+  { label: "Remove a scene", text: "Remove the part where " },
+  { label: "Make it shorter", text: "Make it about 20 seconds long" },
+];
 
 function resizePrompt(field: HTMLTextAreaElement) {
   field.style.height = "0";
@@ -33,7 +43,7 @@ function resizePrompt(field: HTMLTextAreaElement) {
 export function Composer({
   prompt, setPrompt, style, files, fileError, input, onChooseFiles,
   onDropFiles, onRemoveStyle, onRemoveFile, onSend, uploadProgress, onCancelUpload,
-  conversation, reuseFootage, submissionFiles, onChooseStyle,
+  conversation, canChange, busy, onChooseStyle,
 }: ComposerProps) {
   const [suggestion, setSuggestion] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -45,9 +55,10 @@ export function Composer({
   const locked = uploadProgress !== null || checking;
   const [lengthError, setLengthError] = useState<{ files: File[]; text: string } | null>(null);
   const sending = useRef(false);
-  const hasFootage = reuseFootage || files.length > 0;
+  // Text alone asks for a change; attaching a clip makes a new video.
+  const changeMode = canChange && files.length === 0;
   const placeholder = uploadProgress !== null ? "Uploading your video…" : conversation
-    ? hasFootage ? "Ask for another edit…" : "Attach your clip to ask for another edit…"
+    ? busy && files.length === 0 ? (busy === "change" ? "Making your change…" : "Making your video…") : changeMode ? "Ask for a change…" : files.length > 0 ? "Describe your new video, or just hit send" : "Attach a clip to make a new video"
     : style ? "Describe your video, or just hit send" : examples[suggestion % examples.length];
   const stopping = uploadProgress !== null && uploadProgress < 1;
 
@@ -87,7 +98,7 @@ export function Composer({
     setChecking(true);
     setLengthError(null);
     try {
-      const videos = submissionFiles.filter((file) => mediaType(file)?.startsWith("video/"));
+      const videos = files.filter((file) => mediaType(file)?.startsWith("video/"));
       const durations = await Promise.all(videos.map((file) => readDuration(file)));
       const problem = totalLengthError(durations);
       // The length of all the footage, when every file's length is known.
@@ -107,8 +118,27 @@ export function Composer({
     void sendDraft();
   }
 
+  function startWith(text: string) {
+    setPrompt(text);
+    requestAnimationFrame(() => {
+      const field = input.current;
+      if (!field) return;
+      field.focus();
+      const at = text.indexOf("…");
+      if (at >= 0) field.setSelectionRange(at, at + 1);
+      else field.setSelectionRange(text.length, text.length);
+    });
+  }
+
   return (
     <div id="composer" className="relative mx-auto w-full max-w-[768px]">
+      {changeMode && !prompt.trim() && (
+        <div id="change-starters" role="group" aria-label="Change ideas" className="mb-3 flex min-w-0 gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
+          {changeStarters.map((starter) => (
+            <button key={starter.label} type="button" className="h-9 shrink-0 rounded-full border border-line bg-white px-4 text-[13px] whitespace-nowrap hover:bg-surface" onClick={() => startWith(starter.text)}>{starter.label}</button>
+          ))}
+        </div>
+      )}
       <form
         id="prompt-form"
         aria-label="Video prompt"
@@ -154,9 +184,6 @@ export function Composer({
           }}
           className="field-sizing-content block max-h-48 min-h-14 w-full resize-none overflow-y-auto overscroll-contain border-none bg-transparent px-5 pt-4 pb-2 text-base leading-6 break-words whitespace-pre-wrap caret-brand-ink outline-none [scrollbar-color:#c7c5bf_transparent] [scrollbar-width:thin] placeholder:truncate placeholder:text-muted max-md:placeholder:text-clip"
         />
-        {reuseFootage && uploadProgress === null && (
-          <p className="px-5 pb-2 text-xs text-muted">Uses the previous footage unless you attach new media.</p>
-        )}
         {fileError && <p className="px-5 pb-1 text-xs text-red-700" role="alert">{fileError}</p>}
         {lengthError?.files === files && <p className="px-5 pb-1 text-xs text-red-700" role="alert">{lengthError.text}</p>}
         <div role="group" aria-label="Prompt actions" className="flex min-w-0 items-center gap-2 px-3 pb-3">
@@ -182,7 +209,7 @@ export function Composer({
               <Square aria-hidden="true" size={12} className="fill-white text-white" />
             </button>
           ) : (
-            <button id="send-prompt" type="submit" className="ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-brand text-brand-ink enabled:hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-surface disabled:text-[#a1a09b]" disabled={!hasContent || locked} aria-label="Send"><ArrowUp aria-hidden="true" size={18} /></button>
+            <button id="send-prompt" type="submit" className="ml-auto grid size-9 shrink-0 place-items-center rounded-full bg-brand text-brand-ink enabled:hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-surface disabled:text-[#a1a09b]" disabled={!hasContent || locked || (busy !== null && files.length === 0)} aria-label="Send"><ArrowUp aria-hidden="true" size={18} /></button>
           )}
         </div>
       </form>

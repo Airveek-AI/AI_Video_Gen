@@ -124,6 +124,11 @@ Deno.serve(videoUploadHandler({
       const merged = rowOf(data);
       return Object.fromEntries(Object.entries(merged).map(([key, text]) => [key, textOf(text)]));
     },
+    async changeVideo(userId, videoId, text) {
+      const { data, error } = await admin.rpc("airveek_change_video", { p_user: userId, p_parent: videoId, p_text: text, p_total_cap: capBytes });
+      rpcError(error);
+      return textOf(data);
+    },
     async resultFile(userId, videoId) {
       const { data, error } = await admin.from("airveek_videos").select("title, status, result_path")
         .eq("id", videoId).eq("user_id", userId).maybeSingle();

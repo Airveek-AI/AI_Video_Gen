@@ -20,6 +20,10 @@ export type Video = {
   questions: ServerQuestion[] | null;
   // Changes whenever the draft picture changes; the picture itself is read separately.
   previewAt: string | null;
+  // The version this one was made from, the first version of its chat, and whether it can be changed in the chat.
+  parent: string | null;
+  root: string | null;
+  changeable: boolean;
 };
 
 export type VideoResult = { watch: string; download: string };
@@ -84,11 +88,15 @@ function parseVideo(value: unknown): Video {
     answers: parseAnswers(value.answers),
     questions: parseQuestions(value.questions),
     previewAt: typeof value.preview_at === "string" ? value.preview_at : null,
+    parent: typeof value.parent === "string" ? value.parent : null,
+    root: typeof value.root === "string" ? value.root : null,
+    changeable: value.changeable === true,
   };
 }
 
 const videoColumns = "id,title,prompt,style,status,step,error,created_at,notes,result_seconds";
 const questionColumns = `${videoColumns},answers,questions,preview_at`;
+const changeColumns = `${questionColumns},parent,root,changeable`;
 
 function videoQuery(userId: string, signal: AbortSignal, columns: string) {
   return client()
@@ -101,18 +109,19 @@ function videoQuery(userId: string, signal: AbortSignal, columns: string) {
     .abortSignal(signal);
 }
 
-// Returns whether the question columns exist. A database without them gets the old list once, and no questions.
+// Falls back one set of columns at a time when the database does not have them yet. Without the change columns no change is offered.
 export async function listVideos(userId: string, signal: AbortSignal): Promise<{ videos: Video[]; questions: boolean }> {
-  let result = await videoQuery(userId, signal, questionColumns);
-  let questions = true;
-  if (result.error?.code === "42703") {
-    result = await videoQuery(userId, signal, videoColumns);
-    questions = false;
+  const columnSets = [changeColumns, questionColumns, videoColumns];
+  let level = 0;
+  let result = await videoQuery(userId, signal, columnSets[level]!);
+  while (result.error?.code === "42703" && level < columnSets.length - 1) {
+    level += 1;
+    result = await videoQuery(userId, signal, columnSets[level]!);
   }
   const { data, error } = result;
   if (error || !Array.isArray(data)) throw listError();
   // Rows with a status this UI does not know (such as 'deleting') are skipped, not fatal.
-  return { videos: data.filter((row) => isRecord(row) && isStatus(row.status)).map(parseVideo), questions };
+  return { videos: data.filter((row) => isRecord(row) && isStatus(row.status)).map(parseVideo), questions: level < columnSets.length - 1 };
 }
 
 // The draft picture of one video. Read on its own, only when it changed; null when there is none.
@@ -126,6 +135,13 @@ export async function loadPreview(userId: string, id: string, signal: AbortSigna
     .maybeSingle();
   if (error || !isRecord(data) || typeof data.preview !== "string") return null;
   return data.preview.startsWith("data:image/jpeg;base64,") ? data.preview : null;
+}
+
+// Makes a new version of a finished video in its chat. Returns the id of the new version.
+export async function changeVideo(userId: string, parentId: string, text: string): Promise<string> {
+  const data = await callVideoFunction(userId, { action: "change", video: parentId, text }, 30_000);
+  if (!isRecord(data) || typeof data.id !== "string") throw new Error(videoErrorText(""));
+  return data.id;
 }
 
 // Saves answers to the first questions or to the video's own questions. The server merges them.

@@ -1,5 +1,6 @@
 import { FileVideo } from "lucide-react";
 import { styles } from "../_lib/editor-data";
+import { chatIdOf, chatsOf, versionNumber } from "../_lib/video-chats";
 import { firstQuestions, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
 import type { Video } from "../_lib/videos";
 import { VideoProgress } from "./video-progress";
@@ -45,6 +46,7 @@ type VideoConversationProps = {
 };
 
 export function VideoConversation({ turns, userId, uploadKey, uploadProgress, questions, answers, onAnswer, onDelete }: VideoConversationProps) {
+    const chats = chatsOf(turns);
     return (
         <section id="video-conversation" aria-labelledby="chat-heading" className="motion-safe:animate-[chat-enter_260ms_ease-out_both]">
             <h1 id="chat-heading" className="sr-only">Video conversation</h1>
@@ -52,8 +54,10 @@ export function VideoConversation({ turns, userId, uploadKey, uploadProgress, qu
                 {turns.map((turn) => {
                     const uploadingNow = turn.key === uploadKey;
                     const showProgress = uploadingNow || turn.status === "queued" || turn.status === "processing";
-                    // A stale upload from an earlier visit has no progress here; its own message says what to do.
-                    const showQuestions = questions && (uploadingNow || turn.status !== "uploading");
+                    // A stale upload from an earlier visit has no progress here; its own message says what to do. A change asks no questions.
+                    const showQuestions = questions && turn.parent === null && (uploadingNow || turn.status !== "uploading");
+                    const chat = chats.find((item) => item.id === chatIdOf(turn));
+                    const version = chat && chat.videos.filter((item) => item.status === "done").length > 1 ? versionNumber(turn, chat) : undefined;
                     return (
                         <li id={`chat-turn-${turn.id}`} key={turn.key} className="flex min-w-0 flex-col gap-4">
                             <SentMessage message={turn} />
@@ -66,7 +70,7 @@ export function VideoConversation({ turns, userId, uploadKey, uploadProgress, qu
                                     onAnswer={(key, value) => onAnswer(turn, key, value)}
                                 />
                             )}
-                            {!uploadingNow && <VideoView video={turn} userId={userId} onDelete={onDelete} />}
+                            {!uploadingNow && <VideoView video={turn} userId={userId} onDelete={onDelete} version={version} />}
                         </li>
                     );
                 })}

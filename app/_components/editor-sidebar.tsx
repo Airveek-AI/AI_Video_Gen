@@ -2,7 +2,7 @@ import { Ellipsis, PanelLeft, Search, SquarePen, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { groupVideos } from "../_lib/video-groups";
 import { isActive, statusText, type VideoStatus } from "../_lib/video-rules";
-import { type Video } from "../_lib/videos";
+import { type Chat } from "../_lib/video-chats";
 import { AccountMenu, type AccountMenuAction } from "./account-menu";
 import { Menu } from "./menu";
 
@@ -20,7 +20,7 @@ type EditorSidebarProps = {
   loggingOut: boolean;
   onAccountAction: (action: AccountMenuAction) => void;
   newVideoDisabled: boolean;
-  videos: Video[];
+  chats: Chat[];
   videosStatus: "loading" | "ready" | "error";
   selectedVideoId?: string;
   onSelectVideo: (id: string) => void;
@@ -39,15 +39,16 @@ function VideoStatusMark({ status }: { status: VideoStatus }) {
   </>;
 }
 
-export function EditorSidebar({ scope, brand, email, name, avatar, collapsed = false, drawer = false, onToggle, onNewVideo, onProfileOpen, loggingOut, onAccountAction, newVideoDisabled, videos, videosStatus, selectedVideoId, onSelectVideo, onDeleteVideo, onRetryVideos }: EditorSidebarProps) {
+export function EditorSidebar({ scope, brand, email, name, avatar, collapsed = false, drawer = false, onToggle, onNewVideo, onProfileOpen, loggingOut, onAccountAction, newVideoDisabled, chats, videosStatus, selectedVideoId, onSelectVideo, onDeleteVideo, onRetryVideos }: EditorSidebarProps) {
   const toggleLabel = collapsed ? "Show sidebar" : drawer ? "Close sidebar" : "Hide sidebar";
   const labelTransition = "min-w-0 overflow-hidden whitespace-nowrap motion-safe:transition-[max-width,opacity,margin] motion-safe:duration-300";
   const [query, setQuery] = useState("");
-  const needle = videos.length > 5 ? query.trim().toLocaleLowerCase() : "";
+  const needle = chats.length > 5 ? query.trim().toLocaleLowerCase() : "";
   const shown = needle
-    ? videos.filter((video) => video.title.toLocaleLowerCase().includes(needle) || video.prompt.toLocaleLowerCase().includes(needle))
-    : videos;
-  const groups = groupVideos(shown, new Date());
+    ? chats.filter((chat) => chat.title.toLocaleLowerCase().includes(needle) || chat.videos.some((video) => video.prompt.toLocaleLowerCase().includes(needle)))
+    : chats;
+  // A chat is placed by its newest version.
+  const groups = groupVideos(shown.map((chat) => ({ ...chat, createdAt: chat.newest.createdAt })), new Date());
 
   return (
     <div className={`flex h-full min-h-0 flex-col gap-2 overflow-hidden px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] md:py-2 ${drawer ? "bg-canvas" : "bg-surface"}`}>
@@ -69,7 +70,7 @@ export function EditorSidebar({ scope, brand, email, name, avatar, collapsed = f
             Couldn’t load your videos. <button id={`${scope}-videos-retry`} type="button" onClick={onRetryVideos} className="underline hover:text-ink">Retry</button>
           </p>
         )}
-        {!collapsed && videosStatus === "ready" && videos.length > 5 && (
+        {!collapsed && videosStatus === "ready" && chats.length > 5 && (
           <div className="relative pt-2">
             <Search aria-hidden="true" size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
             <input id={`${scope}-video-search`} type="search" aria-label="Search videos" placeholder="Search videos" value={query} onChange={(event) => setQuery(event.target.value)}
@@ -83,17 +84,17 @@ export function EditorSidebar({ scope, brand, email, name, avatar, collapsed = f
           <section key={group.key} aria-labelledby={`${scope}-videos-${group.key}`} className="pt-4">
             <h2 id={`${scope}-videos-${group.key}`} className="px-3 pb-1 text-xs font-medium text-muted">{group.label}</h2>
             <ul className="flex flex-col gap-0.5">
-              {group.videos.map((video) => (
-                <li key={video.id} className={`group/video flex min-w-0 items-center rounded-lg hover:bg-stone-200 ${video.id === selectedVideoId ? "bg-stone-200" : ""}`}>
-                  <button id={`${scope}-video-${video.id}`} type="button" aria-current={video.id === selectedVideoId ? "page" : undefined} onClick={() => onSelectVideo(video.id)}
+              {group.videos.map((chat) => (
+                <li key={chat.id} className={`group/video flex min-w-0 items-center rounded-lg hover:bg-stone-200 ${chat.id === selectedVideoId ? "bg-stone-200" : ""}`}>
+                  <button id={`${scope}-video-${chat.id}`} type="button" aria-current={chat.id === selectedVideoId ? "page" : undefined} onClick={() => onSelectVideo(chat.id)}
                     className={`${row} h-9 min-w-0 flex-1 pl-3`}>
-                    <span className="min-w-0 flex-1 truncate">{video.title}</span>
-                    <VideoStatusMark status={video.status} />
+                    <span className="min-w-0 flex-1 truncate">{chat.title}</span>
+                    <VideoStatusMark status={chat.newest.status} />
                   </button>
-                  <Menu id={`${scope}-video-menu-${video.id}`} label="Video options"
+                  <Menu id={`${scope}-video-menu-${chat.id}`} label="Video options"
                     triggerClass="mr-1 grid size-7 shrink-0 place-items-center rounded-full text-muted opacity-0 transition-opacity hover:bg-stone-300 hover:text-ink focus-visible:opacity-100 group-hover/video:opacity-100 group-focus-within/video:opacity-100 aria-expanded:bg-stone-300 aria-expanded:text-ink aria-expanded:opacity-100 pointer-coarse:opacity-100"
                     trigger={<Ellipsis aria-hidden="true" size={16} />}
-                    items={[{ id: `${scope}-video-delete-${video.id}`, label: "Delete", icon: Trash2, danger: true, disabled: video.status === "processing", onSelect: () => onDeleteVideo(video.id) }]}
+                    items={[{ id: `${scope}-video-delete-${chat.id}`, label: "Delete", icon: Trash2, danger: true, disabled: chat.videos.some((video) => video.status === "processing"), onSelect: () => onDeleteVideo(chat.id) }]}
                   />
                 </li>
               ))}

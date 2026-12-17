@@ -29,6 +29,8 @@ export type Database = {
   resultFile(userId: string, videoId: string): Promise<{ path: string; title: string } | null>;
   // Merged answers of the user's open video.
   answer(userId: string, videoId: string, answers: Record<string, string>): Promise<Record<string, string>>;
+  // Starts a change from a finished video the user can still change. Returns the new video's id.
+  changeVideo(userId: string, videoId: string, text: string): Promise<string>;
 };
 
 export type Dependencies = {
@@ -50,6 +52,7 @@ const statuses = new Map<string, number>([
   ["storage_full", 409],
   ["upload_incomplete", 409],
   ["video_busy", 409],
+  ["not_changeable", 409],
 ]);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const maxBodyBytes = 64 * 1024;
@@ -75,6 +78,14 @@ function positionOf(value: unknown): number {
 }
 
 const answerKeys = new Set(["goal", "look", "length", "q1", "q2", "q3"]);
+
+// The change text: 1 to 1000 characters once trimmed (characters, not bytes), stored trimmed.
+function changeTextOf(value: unknown): string {
+  if (typeof value !== "string") invalid();
+  const text = value.trim();
+  if ([...text].length < 1 || [...text].length > 1000) invalid();
+  return text;
+}
 
 // The answers of one request: an object with 1 to 6 known keys and text of at most 200 characters.
 function answersOf(value: unknown): Record<string, string> {
@@ -205,6 +216,15 @@ async function remove(deps: Dependencies, userId: string, body: Record<string, u
   await removeVideo(deps, userId, uuidOf(body.video));
 }
 
+// A quick change to a finished video: the id of the new version. The editing server is woken for it.
+async function change(deps: Dependencies, userId: string, body: Record<string, unknown>) {
+  const videoId = uuidOf(body.video);
+  const text = changeTextOf(body.text);
+  const id = await deps.db.changeVideo(userId, videoId, text);
+  deps.wake?.();
+  return { id };
+}
+
 // The creator's answers to the first questions and to the questions from the video itself.
 async function answer(deps: Dependencies, userId: string, body: Record<string, unknown>) {
   const videoId = uuidOf(body.video);
@@ -263,6 +283,7 @@ export function videoUploadHandler(deps: Dependencies) {
       if (body.action === "finish") return send(200, await finish(deps, userId, body));
       if (body.action === "result") return send(200, await result(deps, userId, body));
       if (body.action === "answer") return send(200, await answer(deps, userId, body));
+      if (body.action === "change") return send(200, await change(deps, userId, body));
       if (body.action === "delete") {
         await remove(deps, userId, body);
         return send(204);

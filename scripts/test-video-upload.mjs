@@ -20,6 +20,7 @@ const partsOf = {
 const listedFor = (path) => partsOf[path].map((size, index) => ({ partNumber: index + 1, size, etag: `&quot;e${index + 1}&quot;` }));
 const indexOfPath = (path) => files.findIndex((file) => file.path === path);
 const resultPath = `${user}/${video}/result-9d4b6e2a-1f3c-4b7e-8a52-3c1d0e9f7a11.mp4`;
+const changedId = "0b8d1c2e-5a4f-4e7b-9c1d-2f3e4a5b6c7d";
 
 // Every dependency records its call so the tests can check order and arguments.
 function fake(overrides = {}) {
@@ -41,6 +42,7 @@ function fake(overrides = {}) {
     finishDelete: async () => {},
     resultFile: async () => ({ path: resultPath, title: "My clip" }),
     answer: async (_userId, _videoId, answers) => answers,
+    changeVideo: async () => changedId,
     ...overrides.db,
   };
   const storage = {
@@ -485,6 +487,78 @@ test("answer passes the database error codes on, and any other failure is 503", 
   }
   const { handler } = fake({ db: { answer: async () => { throw new Error("database down"); } } });
   const response = await call(handler, { action: "answer", video, answers: { goal: "Get customers" } });
+  assert.equal(response.status, 503);
+  assert.deepEqual(response.body, { error: "unavailable" });
+});
+
+test("change starts a version from the database with the trimmed text, wakes the editing server and answers the new id", async () => {
+  let woken = 0;
+  const log = [];
+  const handler = videoUploadHandler({
+    origins: new Set([origin]),
+    userId: async () => user,
+    db: { changeVideo: async (userId, videoId, text) => { log.push([userId, videoId, text]); return changedId; } },
+    storage: {},
+    wake: () => { woken += 1; },
+  });
+  const response = await call(handler, { action: "change", video, text: "  Make it red  " });
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, { id: changedId });
+  assert.deepEqual(log, [[user, video, "Make it red"]]);
+  assert.equal(woken, 1);
+});
+
+test("change checks the video id and the text before the database, and wakes nothing", async () => {
+  const bad = [
+    { action: "change", video, text: "" },
+    { action: "change", video, text: "   " },
+    { action: "change", video, text: 5 },
+    { action: "change", video, text: null },
+    { action: "change", video, text: "x".repeat(1001) },
+    { action: "change", video, text: "😀".repeat(1001) },
+    { action: "change", video },
+    { action: "change", video: "nope", text: "Make it red" },
+    { action: "change", text: "Make it red" },
+  ];
+  for (const body of bad) {
+    let woken = 0;
+    const log = [];
+    const handler = videoUploadHandler({
+      origins: new Set([origin]),
+      userId: async () => user,
+      db: { changeVideo: async () => { log.push("changeVideo"); return changedId; } },
+      storage: {},
+      wake: () => { woken += 1; },
+    });
+    assert.deepEqual((await call(handler, body)).body, { error: "invalid_request" }, JSON.stringify(body));
+    assert.deepEqual(log, [], JSON.stringify(body));
+    assert.equal(woken, 0, JSON.stringify(body));
+  }
+  const { handler } = fake();
+  assert.equal((await call(handler, { action: "change", video, text: "😀".repeat(1000) })).status, 200, "1000 characters are fine");
+});
+
+test("change passes the database codes on with their statuses, and wakes nothing on failure", async () => {
+  const cases = [
+    ["not_changeable", 409], ["not_found", 404], ["video_busy", 409], ["video_limit", 409],
+    ["storage_limit", 409], ["invalid_request", 400],
+  ];
+  for (const [code, status] of cases) {
+    let woken = 0;
+    const handler = videoUploadHandler({
+      origins: new Set([origin]),
+      userId: async () => user,
+      db: { changeVideo: async () => { throw new Error(code); } },
+      storage: {},
+      wake: () => { woken += 1; },
+    });
+    const response = await call(handler, { action: "change", video, text: "Make it red" });
+    assert.equal(response.status, status, code);
+    assert.deepEqual(response.body, { error: code }, code);
+    assert.equal(woken, 0, code);
+  }
+  const { handler } = fake({ db: { changeVideo: async () => { throw new Error("database down"); } } });
+  const response = await call(handler, { action: "change", video, text: "Make it red" });
   assert.equal(response.status, 503);
   assert.deepEqual(response.body, { error: "unavailable" });
 });

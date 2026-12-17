@@ -677,4 +677,208 @@ reset role;
 -- Legacy rows and the old worker: a row written without the new columns gets the defaults, and the answers stay a plain object.
 select pg_temp.expect((select answers::text || '|' || (questions is null)::text || '|' || (preview is null)::text from public.airveek_videos where id = pg_temp.a('n_done')), '{}|true|true');
 
+-- Quick changes. Users v(3) to v(6) exist only in this transaction. The queue is emptied first, as in the worker section.
+create function pg_temp.try_change(p_user uuid, p_parent uuid, p_text text) returns text language plpgsql as $$
+begin
+  perform public.airveek_change_video(p_user, p_parent, p_text, 1000000000000000);
+  return 'OK';
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end $$;
+
+create function pg_temp.try_correct(p_video uuid, p_claim uuid, p_wrong text, p_right text) returns text language plpgsql as $$
+begin
+  return public.airveek_correct_name(p_video, p_claim, p_wrong, p_right)::text;
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end $$;
+
+insert into auth.users (id, email, email_confirmed_at) values
+  (pg_temp.v(3), 'changes-3@example.invalid', now()),
+  (pg_temp.v(4), 'changes-4@example.invalid', now()),
+  (pg_temp.v(5), 'changes-5@example.invalid', now()),
+  (pg_temp.v(6), 'changes-6@example.invalid', now());
+
+update public.airveek_videos set status = 'failed', finished_at = now(), error = 'Test setup.' where status in ('queued', 'processing');
+
+-- Grants: the new functions are service-only, and signed-in users can read the three new columns.
+set local role anon;
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_change_video(gen_random_uuid(), gen_random_uuid(), 'x', 1)$q$), '42501 permission denied for function airveek_change_video');
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_mark_changeable(gen_random_uuid(), gen_random_uuid())$q$), '42501 permission denied for function airveek_mark_changeable');
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_kept_projects(array[gen_random_uuid()])$q$), '42501 permission denied for function airveek_kept_projects');
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_drop_projects(array[gen_random_uuid()])$q$), '42501 permission denied for function airveek_drop_projects');
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_correct_name(gen_random_uuid(), gen_random_uuid(), null, 'Ann')$q$), '42501 permission denied for function airveek_correct_name');
+reset role;
+
+set local role authenticated;
+select pg_temp.as_user(pg_temp.v(3));
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_change_video(auth.uid(), gen_random_uuid(), 'x', 1)$q$), '42501 permission denied for function airveek_change_video');
+select pg_temp.expect(pg_temp.try_sql('select parent, root, changeable from public.airveek_videos'), 'OK');
+select pg_temp.expect(pg_temp.try_sql('select public.airveek_kept_projects(array[gen_random_uuid()])'), '42501 permission denied for function airveek_kept_projects');
+reset role;
+
+-- The columns must agree: a parent without a root (or the reverse) is refused.
+select pg_temp.add_video('k_check', pg_temp.v(3), 'done', now() - interval '1 hour', p_finished => now() - interval '1 hour');
+select pg_temp.expect(left(pg_temp.try_sql($q$update public.airveek_videos set parent = id where id = pg_temp.a('k_check')$q$), 5), '23514');
+
+-- A change on a video that is not changeable, a missing video, and another user's video.
+select pg_temp.add_video('c_root', pg_temp.v(3), 'done', now() - interval '3 hours', p_finished => now() - interval '3 hours');
+set local role service_role;
+select pg_temp.expect(pg_temp.try_change(pg_temp.v(3), pg_temp.a('c_root'), 'Make it red'), 'P0001 not_changeable');
+select pg_temp.expect(pg_temp.try_change(pg_temp.v(3), gen_random_uuid(), 'Make it red'), 'P0002 not_found');
+reset role;
+
+update public.airveek_videos set changeable = true, result_path = pg_temp.v(3)::text || '/' || pg_temp.a('c_root')::text || '/result-1111.mp4', result_size = 100
+where id = pg_temp.a('c_root');
+
+set local role service_role;
+select pg_temp.expect(pg_temp.try_change(pg_temp.v(4), pg_temp.a('c_root'), 'Make it red'), 'P0002 not_found');
+select pg_temp.expect(pg_temp.try_change(pg_temp.v(3), pg_temp.a('c_root'), '   '), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_change(pg_temp.v(3), pg_temp.a('c_root'), repeat('x', 1001)), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_change(pg_temp.v(3), pg_temp.a('c_root'), null), '22023 invalid_request');
+reset role;
+
+-- The fourth active video: three active videos of the user (in another chat) refuse a change.
+select pg_temp.add_video('act1', pg_temp.v(3), 'queued', now() - interval '2 hours');
+select pg_temp.add_video('act2', pg_temp.v(3), 'processing', now() - interval '2 hours', p_claim => '00000000-0000-4000-8000-0000000d0001', p_attempts => 1::smallint, p_heartbeat => now());
+select pg_temp.add_video('act3', pg_temp.v(3), 'uploading', null);
+set local role service_role;
+select pg_temp.expect(pg_temp.try_change(pg_temp.v(3), pg_temp.a('c_root'), 'Make it red'), 'P0001 video_limit');
+reset role;
+update public.airveek_videos set status = 'failed', finished_at = now(), error = 'Test setup.' where id in (pg_temp.a('act1'), pg_temp.a('act2'), pg_temp.a('act3'));
+
+-- Storage: a user whose results already pass 2 GiB cannot start a change.
+select pg_temp.add_video('st_root', pg_temp.v(4), 'done', now() - interval '2 hours', p_finished => now() - interval '2 hours');
+update public.airveek_videos set changeable = true, result_size = 2147483649 where id = pg_temp.a('st_root');
+set local role service_role;
+select pg_temp.expect(pg_temp.try_change(pg_temp.v(4), pg_temp.a('st_root'), 'Make it red'), 'P0001 storage_limit');
+reset role;
+
+-- A change: its fields, then a second change refused while the chat has one in the queue.
+set local role service_role;
+-- All of Airveek is full: no new version.
+select pg_temp.expect(pg_temp.try_sql(format('select public.airveek_change_video(%L, %L, %L, 1)', pg_temp.v(3), pg_temp.a('c_root'), 'x')), 'P0001 storage_full');
+select set_config('test.k1', public.airveek_change_video(pg_temp.v(3), pg_temp.a('c_root'), '  Make it red  ', 1000000000000000)::text, true);
+reset role;
+select pg_temp.expect((select status || '|' || prompt || '|' || (parent = pg_temp.a('c_root'))::text || '|' || (root = pg_temp.a('c_root'))::text
+  || '|' || (title = 'Title c_root')::text || '|' || changeable::text || '|' || (submitted_at is not null)::text
+  from public.airveek_videos where id = pg_temp.a('k1')), 'queued|Make it red|true|true|true|false|true');
+set local role service_role;
+select pg_temp.expect(pg_temp.try_change(pg_temp.v(3), pg_temp.a('c_root'), 'Again'), 'P0001 video_busy');
+reset role;
+
+-- A chain: k1 from the root, k2 from k1. Then the first version goes with both versions after it.
+update public.airveek_videos set status = 'done', finished_at = now(), changeable = true, result_path = pg_temp.v(3)::text || '/' || pg_temp.a('k1')::text || '/result-2222.mp4', result_size = 50
+where id = pg_temp.a('k1');
+set local role service_role;
+select set_config('test.k2', public.airveek_change_video(pg_temp.v(3), pg_temp.a('k1'), 'Second change', 1000000000000000)::text, true);
+reset role;
+update public.airveek_videos set status = 'done', finished_at = now(), changeable = true, result_path = pg_temp.v(3)::text || '/' || pg_temp.a('k2')::text || '/result-3333.mp4', result_size = 60
+where id = pg_temp.a('k2');
+select pg_temp.expect((select (parent = pg_temp.a('k1'))::text || '|' || (root = pg_temp.a('c_root'))::text from public.airveek_videos where id = pg_temp.a('k2')), 'true|true');
+
+-- Deleting the root: the file, and the results of the root, k1 and k2 come back; all four rows are gone after finish.
+update public.airveek_videos set result_path = pg_temp.v(3)::text || '/' || pg_temp.a('c_root')::text || '/result-1111.mp4' where id = pg_temp.a('c_root');
+set local role service_role;
+select set_config('test.del', public.airveek_begin_delete_video(pg_temp.v(3), pg_temp.a('c_root'))::text, true);
+reset role;
+select pg_temp.expect((select jsonb_array_length(pg_temp.j('del'))::text), '4');
+select pg_temp.expect((select count(*) from jsonb_array_elements(pg_temp.j('del')) e
+  where e->>'path' in (select path from public.airveek_video_files where video_id = pg_temp.a('c_root'))
+     or e->>'path' in (select result_path from public.airveek_videos where id in (pg_temp.a('c_root'), pg_temp.a('k1'), pg_temp.a('k2'))))::text, '4');
+select pg_temp.expect((select string_agg(status, ',' order by id) from public.airveek_videos where id in (pg_temp.a('c_root'), pg_temp.a('k1'), pg_temp.a('k2'))), 'deleting,deleting,deleting');
+set local role service_role;
+select pg_temp.expect(pg_temp.try_finish(pg_temp.v(3), pg_temp.a('c_root')), 'OK');
+reset role;
+select pg_temp.expect((select count(*) from public.airveek_videos where id in (pg_temp.a('c_root'), pg_temp.a('k1'), pg_temp.a('k2')))::text, '0');
+select pg_temp.expect((select count(*) from public.airveek_video_files where video_id = pg_temp.a('c_root'))::text, '0');
+
+-- A middle version: deleting k1 of a chain takes k2 with it, not the root. A version being made in the chain refuses it.
+select pg_temp.add_video('m_root', pg_temp.v(5), 'done', now() - interval '4 hours', p_finished => now() - interval '4 hours');
+update public.airveek_videos set changeable = true, result_path = pg_temp.v(5)::text || '/' || pg_temp.a('m_root')::text || '/result-4444.mp4' where id = pg_temp.a('m_root');
+set local role service_role;
+select set_config('test.m1', public.airveek_change_video(pg_temp.v(5), pg_temp.a('m_root'), 'M one', 1000000000000000)::text, true);
+reset role;
+update public.airveek_videos set status = 'done', finished_at = now(), changeable = true, result_path = pg_temp.v(5)::text || '/' || pg_temp.a('m1')::text || '/result-5555.mp4', result_size = 10 where id = pg_temp.a('m1');
+set local role service_role;
+select set_config('test.m2', public.airveek_change_video(pg_temp.v(5), pg_temp.a('m1'), 'M two', 1000000000000000)::text, true);
+reset role;
+update public.airveek_videos set status = 'done', finished_at = now(), changeable = true, result_path = pg_temp.v(5)::text || '/' || pg_temp.a('m2')::text || '/result-6666.mp4', result_size = 10 where id = pg_temp.a('m2');
+update public.airveek_videos set status = 'processing', claim = '00000000-0000-4000-8000-0000000d0002', heartbeat_at = now() where id = pg_temp.a('m2');
+set local role service_role;
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_begin_delete_video(pg_temp.v(5), pg_temp.a('m1'))$q$), 'P0001 video_busy');
+reset role;
+select pg_temp.expect((select status from public.airveek_videos where id = pg_temp.a('m2')), 'processing');
+update public.airveek_videos set status = 'done', claim = null, finished_at = now() where id = pg_temp.a('m2');
+set local role service_role;
+select set_config('test.del2', public.airveek_begin_delete_video(pg_temp.v(5), pg_temp.a('m1'))::text, true);
+reset role;
+select pg_temp.expect((select jsonb_array_length(pg_temp.j('del2'))::text), '2');
+select pg_temp.expect((select count(*) from public.airveek_videos where status = 'deleting' and id in (pg_temp.a('m1'), pg_temp.a('m2')))::text || '|' || (select status from public.airveek_videos where id = pg_temp.a('m_root')), '2|done');
+set local role service_role;
+select pg_temp.expect(pg_temp.try_finish(pg_temp.v(5), pg_temp.a('m1')), 'OK');
+reset role;
+select pg_temp.expect((select string_agg(status, ',' order by id) from public.airveek_videos where id = pg_temp.a('m_root')), 'done');
+select pg_temp.expect((select count(*) from public.airveek_videos where id in (pg_temp.a('m1'), pg_temp.a('m2')))::text, '0');
+
+-- Expiry: a version comes before the video it was made from in the returned list.
+select pg_temp.add_video('ex_root', pg_temp.v(5), 'deleting', null, p_created => now() - interval '3 hours', p_updated => now() - interval '2 hours');
+select pg_temp.add_video('ex_child', pg_temp.v(5), 'deleting', null, p_created => now() - interval '2 hours', p_updated => now() - interval '2 hours');
+update public.airveek_videos set parent = pg_temp.a('ex_root'), root = pg_temp.a('ex_root') where id = pg_temp.a('ex_child');
+select set_config('test.ex', public.airveek_expired_videos()::text, true);
+select pg_temp.expect(((select n from jsonb_array_elements(pg_temp.j('ex')) with ordinality as x(e, n) where e->>'id' = pg_temp.a('ex_child')::text)
+  < (select n from jsonb_array_elements(pg_temp.j('ex')) with ordinality as x(e, n) where e->>'id' = pg_temp.a('ex_root')::text))::text, 'true');
+
+-- Claims: a change is claimed before an older normal video, and says which video it starts from.
+update public.airveek_videos set status = 'failed', finished_at = now(), error = 'Test setup.' where status in ('queued', 'processing');
+select pg_temp.add_video('cl_normal', pg_temp.v(5), 'queued', now() - interval '3 hours');
+select pg_temp.add_video('cl_root', pg_temp.v(6), 'done', now() - interval '4 hours', p_finished => now() - interval '4 hours');
+update public.airveek_videos set changeable = true where id = pg_temp.a('cl_root');
+set local role service_role;
+select set_config('test.cl_change', public.airveek_change_video(pg_temp.v(6), pg_temp.a('cl_root'), 'Make it shorter', 1000000000000000)::text, true);
+reset role;
+set local role service_role;
+select set_config('test.cc1', public.airveek_claim_video()::text, true);
+reset role;
+select pg_temp.expect(pg_temp.j('cc1')->>'id', pg_temp.a('cl_change')::text);
+select pg_temp.expect(pg_temp.j('cc1')->>'parent', pg_temp.a('cl_root')::text);
+set local role service_role;
+select set_config('test.cc2', public.airveek_claim_video()::text, true);
+reset role;
+select pg_temp.expect(pg_temp.j('cc2')->>'id', pg_temp.a('cl_normal')::text);
+select pg_temp.expect(((pg_temp.j('cc2')->>'parent') is null)::text, 'true');
+
+-- Worker writes: mark changeable only with the claim, kept projects are the done ones, dropping ends the change.
+set local role service_role;
+select pg_temp.expect(public.airveek_mark_changeable(pg_temp.a('cl_change'), '00000000-0000-4000-8000-0000000d0099')::text, 'false');
+select pg_temp.expect(public.airveek_mark_changeable(pg_temp.a('cl_change'), (pg_temp.j('cc1')->>'claim')::uuid)::text, 'true');
+select pg_temp.expect((select changeable::text from public.airveek_videos where id = pg_temp.a('cl_change')), 'true');
+select pg_temp.expect((select public.airveek_kept_projects(array[pg_temp.a('cl_root'), pg_temp.a('cl_change'), gen_random_uuid()]) = array[pg_temp.a('cl_root')])::text, 'true');
+select pg_temp.expect((select public.airveek_kept_projects(array[pg_temp.a('cl_change')]) = '{}'::uuid[])::text, 'true');
+select pg_temp.expect(pg_temp.try_sql($q$select public.airveek_drop_projects(array[pg_temp.a('cl_root')])$q$), 'OK');
+reset role;
+select pg_temp.expect((select changeable::text from public.airveek_videos where id = pg_temp.a('cl_root')), 'false');
+set local role service_role;
+select pg_temp.expect(pg_temp.try_change(pg_temp.v(6), pg_temp.a('cl_root'), 'Again'), 'P0001 not_changeable');
+reset role;
+
+-- Names corrected in a change. v(5) has the names "Lumorra" and "lumora"; the video is being made with claim d0003.
+insert into public.airveek_names (user_id, name, created_at) values
+  (pg_temp.v(5), 'Lumorra', clock_timestamp() - interval '2 hours'),
+  (pg_temp.v(5), 'lumora', clock_timestamp() - interval '1 hour');
+select pg_temp.add_video('nm_proc', pg_temp.v(5), 'processing', now() - interval '1 hour', p_claim => '00000000-0000-4000-8000-0000000d0003', p_attempts => 1::smallint, p_heartbeat => now());
+set local role service_role;
+select pg_temp.expect(pg_temp.try_correct(pg_temp.a('nm_proc'), '00000000-0000-4000-8000-0000000d0099', 'Lumorra', 'Lumora'), 'false');
+select pg_temp.expect(pg_temp.try_correct(pg_temp.a('nm_proc'), '00000000-0000-4000-8000-0000000d0003', 'Lumorra', 'A'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_correct(pg_temp.a('nm_proc'), '00000000-0000-4000-8000-0000000d0003', 'Lumorra', repeat('n', 31)), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_correct(pg_temp.a('nm_proc'), '00000000-0000-4000-8000-0000000d0003', 'Lumorra', E'Ann\nBee'), '22023 invalid_request');
+select pg_temp.expect(pg_temp.try_correct(pg_temp.a('nm_proc'), '00000000-0000-4000-8000-0000000d0003', 'Lumorra', 'Lumora'), 'true');
+reset role;
+select pg_temp.expect((select string_agg(name, ',' order by name) from public.airveek_names where user_id = pg_temp.v(5)), 'Lumora');
+set local role service_role;
+select pg_temp.expect(pg_temp.try_correct(pg_temp.a('nm_proc'), '00000000-0000-4000-8000-0000000d0003', null, 'Zoe Ann'), 'true');
+select pg_temp.expect(pg_temp.try_correct(pg_temp.a('nm_proc'), '00000000-0000-4000-8000-0000000d0003', 'ZOE ANN', 'Zoe Anne'), 'true');
+reset role;
+select pg_temp.expect((select string_agg(name, ',' order by name) from public.airveek_names where user_id = pg_temp.v(5)), 'Lumora,Zoe Anne');
+
 rollback;

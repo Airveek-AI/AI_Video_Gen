@@ -37,7 +37,7 @@ function VideoActions({ video, onDelete, download }: { video: Video; onDelete: (
           <Trash2 aria-hidden="true" size={18} />
         </button>
       </div>
-      {finished && (
+      {finished && !video.parent && (
         <p className="text-xs text-muted">{video.originalsRemoved ? "Original files were removed." : "Your original files are removed one day after editing."}</p>
       )}
     </div>
@@ -135,16 +135,16 @@ function ResultPlayer({ video, userId, onDelete }: { video: Video; userId: strin
   );
 }
 
-type VideoViewProps = { video: Video; userId: string; onDelete: (id: string) => void };
+type VideoViewProps = { video: Video; userId: string; onDelete: (id: string) => void; version?: number };
 
-export function VideoView({ video, userId, onDelete }: VideoViewProps) {
+export function VideoView({ video, userId, onDelete, version }: VideoViewProps) {
   const titleId = useId();
 
   return (
     <article aria-labelledby={titleId} className="flex w-full min-w-0 flex-col">
       <h2 id={titleId} className="sr-only">{video.title}</h2>
       {video.status === "done" && (
-        <p role="status" className="text-[15px] leading-7">Your video is ready.{video.resultSeconds !== null && ` It’s ${timeText(video.resultSeconds)} long.`}</p>
+        <p role="status" className="text-[15px] leading-7">{video.parent ? "Here is the new version." : <>Your video is ready.{video.resultSeconds !== null && ` It’s ${timeText(video.resultSeconds)} long.`}</>}</p>
       )}
       {video.status === "failed" && (
         <>
@@ -152,13 +152,14 @@ export function VideoView({ video, userId, onDelete }: VideoViewProps) {
             <CircleAlert aria-hidden="true" size={16} className="mt-1.5 shrink-0 text-red-600" />
             {video.error ?? "Something went wrong. Try again."}
           </p>
-          <p className="text-[13px] text-muted">Attach a clip below to try again.</p>
+          <p className="text-[13px] text-muted">{video.parent ? "Your last version is still here. Try saying it in another way." : "Attach a clip below to try again."}</p>
         </>
       )}
       {video.status === "uploading" && (
         <p role="status" className="text-[15px] leading-7">This upload didn’t finish. Delete it and send your video again.</p>
       )}
 
+      {video.status === "done" && version !== undefined && <p className="mt-4 text-[13px] text-muted">Version {version}</p>}
       {video.status === "done" ? <ResultPlayer video={video} userId={userId} onDelete={onDelete} /> : <VideoActions video={video} onDelete={onDelete} />}
     </article>
   );

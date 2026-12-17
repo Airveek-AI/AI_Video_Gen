@@ -1,6 +1,6 @@
 import { Check, LoaderCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { isWaitingForAnswers, progressOf, STAGE_LABELS, STAGE_TITLES, timeLeft } from "../_lib/video-progress";
+import { CHANGE_LABELS, CHANGE_TIME_LEFT, CHANGE_TITLES, changeProgressOf, isWaitingForAnswers, progressOf, STAGE_LABELS, STAGE_TITLES, timeLeft } from "../_lib/video-progress";
 import { loadPreview, type Video } from "../_lib/videos";
 
 // The server's draft picture. It is read only when its time changed; the last one stays until a new one arrives.
@@ -34,7 +34,7 @@ function useReducedMotion() {
 }
 
 type VideoProgressProps = {
-  video: Pick<Video, "id" | "status" | "step" | "previewAt">;
+  video: Pick<Video, "id" | "status" | "step" | "previewAt" | "parent">;
   userId: string;
   file?: File;
   uploadProgress: number | null;
@@ -42,7 +42,11 @@ type VideoProgressProps = {
 
 // One card per video while it uploads and is edited. It keeps the highest percent it showed, so the bar never goes back.
 export function VideoProgress({ video, userId, file, uploadProgress }: VideoProgressProps) {
-  const { stage, percent: current, detail } = progressOf(video.status, video.step, uploadProgress);
+  // A change has no upload and its own steps.
+  const change = video.parent !== null;
+  const { stage, percent: current, detail } = change ? changeProgressOf(video.status, video.step) : progressOf(video.status, video.step, uploadProgress);
+  const labels = change ? CHANGE_LABELS : STAGE_LABELS;
+  const titles = change ? CHANGE_TITLES : STAGE_TITLES;
   const [highest, setHighest] = useState(0);
   const percent = Math.max(highest, current);
   if (percent !== highest) setHighest(percent);
@@ -59,23 +63,26 @@ export function VideoProgress({ video, userId, file, uploadProgress }: VideoProg
   const reduced = useReducedMotion();
   const uploading = video.status === "uploading";
   const picture = useDraftPicture(userId, video.id, video.previewAt, video.status === "processing");
-  const estimate = uploading || isWaitingForAnswers(video.step) ? null : timeLeft(percent);
+  const estimate = uploading || isWaitingForAnswers(video.step) ? null : change ? CHANGE_TIME_LEFT : timeLeft(percent);
 
   return (
     <section id={`video-progress-${video.id}`} aria-label="Your video progress" className="flex flex-col gap-4 rounded-3xl border border-line bg-white p-4 md:p-5">
       <div className="flex gap-4">
-        <div className="aspect-[9/16] w-28 shrink-0 overflow-hidden rounded-2xl bg-surface md:w-36">
-          {file ? (
-            <video ref={clip} muted loop playsInline autoPlay={!reduced} aria-hidden="true" className="size-full object-cover" />
-          ) : picture && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={picture.src} alt="" className="size-full object-cover object-left" />
-          )}
-        </div>
+        {/* A change has no clip of its own, and its last version is just above. */}
+        {(!change || picture) && (
+          <div className="aspect-[9/16] w-28 shrink-0 overflow-hidden rounded-2xl bg-surface md:w-36">
+            {file ? (
+              <video ref={clip} muted loop playsInline autoPlay={!reduced} aria-hidden="true" className="size-full object-cover" />
+            ) : picture && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={picture.src} alt="" className="size-full object-cover object-left" />
+            )}
+          </div>
+        )}
         <div className="flex min-w-0 flex-1 flex-col gap-3">
-          <p role="status" className="text-[15px] font-medium">{video.status === "queued" ? "Your video is in line" : STAGE_TITLES[stage]}</p>
+          <p role="status" className="text-[15px] font-medium">{video.status === "queued" ? "Your video is in line" : titles[stage]}</p>
           <ol aria-label="Steps" className="flex flex-col gap-2.5">
-            {STAGE_LABELS.map((label, index) => (
+            {labels.map((label, index) => (
               <li key={label} className={`flex items-start gap-2 text-[14px] leading-5 ${index > stage ? "text-muted" : ""}`}>
                 <span className="grid h-5 w-4 shrink-0 place-items-center">
                   {index < stage && <Check aria-hidden="true" size={16} className="text-brand-ink" />}

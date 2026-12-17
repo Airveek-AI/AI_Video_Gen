@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isAskingQuestions, isPlanned, isWaitingForAnswers, progressOf, timeLeft } from "../app/_lib/video-progress.ts";
+import { changeProgressOf, isAskingQuestions, isPlanned, isWaitingForAnswers, progressOf, timeLeft } from "../app/_lib/video-progress.ts";
 
 // Every step text of SPEC section 2, with the stage it belongs to.
 const steps = [
@@ -71,4 +71,14 @@ test("planning, waiting and asking helpers read the step text", () => {
   assert.equal(isAskingQuestions("Reading your brand"), true);
   assert.equal(isAskingQuestions("AI is planning your edit"), false);
   assert.equal(isAskingQuestions(null), false);
+});
+
+test("a change shows its own steps, and normal videos keep theirs", () => {
+  assert.deepEqual(changeProgressOf("queued", null), { stage: 0, percent: 8, detail: "In line" });
+  assert.deepEqual(changeProgressOf("processing", "Getting your last version", null), { stage: 0, percent: 15, detail: "Getting your last version" });
+  assert.deepEqual(changeProgressOf("processing", "Changing your video", null), { stage: 1, percent: 55, detail: "Changing your video" });
+  assert.deepEqual(changeProgressOf("processing", "Saving your video", null), { stage: 2, percent: 96, detail: "Saving your video" });
+  assert.deepEqual(changeProgressOf("done", null, null), { stage: 2, percent: 100, detail: null });
+  assert.deepEqual(changeProgressOf("processing", "Something new", null), { stage: 0, percent: 8, detail: "Something new" });
+  assert.deepEqual(progressOf("processing", "Reading your brand", null), { stage: 1, percent: 32, detail: "Reading your brand" });
 });
