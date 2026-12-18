@@ -71,15 +71,17 @@ type VideoConversationProps = {
     // Version history: the version the next change starts from when picked, and picking one.
     changeTargetId?: string;
     onContinue: (id: string) => void;
+    // Opens the chat editor on a finished version.
+    onEdit?: (id: string) => void;
 };
 
-export function VideoConversation({ turns, userId, uploadKey, uploadProgress, questions, answers, onAnswer, askSettings, onDelete, exploreFor, changeTargetId, onContinue }: VideoConversationProps) {
+export function VideoConversation({ turns, userId, uploadKey, uploadProgress, questions, answers, onAnswer, askSettings, onDelete, exploreFor, changeTargetId, onContinue, onEdit }: VideoConversationProps) {
     const chats = chatsOf(turns);
     const openChat = chats.find((item) => item.id === chatIdOf(turns[turns.length - 1]!));
     return (
         <section id="video-conversation" aria-labelledby="chat-heading" className="motion-safe:animate-[chat-enter_260ms_ease-out_both]">
             <h1 id="chat-heading" className="sr-only">Video conversation</h1>
-            {openChat && <VersionHistory chatVideos={openChat.videos} userId={userId} uploading={uploadProgress !== null} targetId={changeTargetId} onContinue={onContinue} />}
+            {openChat && <VersionHistory chatVideos={openChat.videos} userId={userId} uploading={uploadProgress !== null} targetId={changeTargetId} onContinue={onContinue} onEdit={onEdit} />}
             <ol aria-label="Messages" className="flex flex-col gap-10">
                 {turns.map((turn) => {
                     const uploadingNow = turn.key === uploadKey;
@@ -102,7 +104,7 @@ export function VideoConversation({ turns, userId, uploadKey, uploadProgress, qu
                                     onAnswer={(key, value) => onAnswer(turn, key, value)}
                                 />
                             )}
-                            {!uploadingNow && <VideoView video={turn} userId={userId} onDelete={onDelete} version={version} explore={explore} />}
+                            {!uploadingNow && <VideoView video={turn} userId={userId} onDelete={onDelete} version={version} explore={explore} onEdit={onEdit} />}
                             {explore && firstDone && !explore.familyShared && <ShareNudge videoId={turn.id} family={chatIdOf(turn)} onShare={explore.onShare} />}
                         </li>
                     );

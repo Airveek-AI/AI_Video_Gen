@@ -1,4 +1,4 @@
-import { ChevronDown, Download, History, Play, Undo2 } from "lucide-react";
+import { ChevronDown, Download, History, Pencil, Play, Undo2 } from "lucide-react";
 import { useState } from "react";
 import { canChangeFrom, versionRows } from "../_lib/video-chats";
 import { getResult, type Video } from "../_lib/videos";
@@ -14,10 +14,12 @@ type Props = {
   // The version the next change starts from, when the creator picked one.
   targetId?: string;
   onContinue: (id: string) => void;
+  // Opens the chat editor on this version.
+  onEdit?: (id: string) => void;
 };
 
 // Every version of the open chat, newest first, in one quiet list.
-export function VersionHistory({ chatVideos, userId, uploading, targetId, onContinue }: Props) {
+export function VersionHistory({ chatVideos, userId, uploading, targetId, onContinue, onEdit }: Props) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const rows = versionRows(chatVideos);
@@ -66,6 +68,9 @@ export function VersionHistory({ chatVideos, userId, uploading, targetId, onCont
                 <div className="flex flex-wrap gap-2">
                   <button id={`version-play-${number}`} type="button" className={action} onClick={() => play(video.id)}><Play aria-hidden="true" size={13} />Play</button>
                   <button id={`version-download-${number}`} type="button" className={action} onClick={() => void download(video.id)}><Download aria-hidden="true" size={13} />Download</button>
+                  {onEdit && video.changeable && (
+                    <button id={`version-edit-${number}`} type="button" className={action} onClick={() => onEdit(video.id)}><Pencil aria-hidden="true" size={13} />Edit</button>
+                  )}
                   {canChangeFrom(chatVideos, video.id, uploading) && (
                     <button id={`version-continue-${number}`} type="button" aria-pressed={targetId === video.id} className={action} onClick={() => onContinue(video.id)}>
                       <Undo2 aria-hidden="true" size={13} />Continue from this version

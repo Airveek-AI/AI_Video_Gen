@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const app = new URL("../app/", import.meta.url);
 // A small set of useful DevTools entry points, not an ID requirement on every tag.
-const keyIds = ["video-editor", "sidebar", "composer", "send-prompt", "profile-settings", "upgrade-dialog"];
+const keyIds = ["video-editor", "sidebar", "composer", "send-prompt", "profile-settings", "upgrade-dialog", "chat-editor", "editor-timeline"];
 const kebabCase = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 test("key UI elements have IDs and literal IDs are unique kebab-case", () => {

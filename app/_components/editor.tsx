@@ -20,9 +20,11 @@ import { CreditsBalance } from "./credits-balance";
 import { Dialog, ModalSurface } from "./dialog";
 import { EditSettingsPanel } from "./edit-settings";
 import { EditorSidebar } from "./editor-sidebar";
+import { ChatEditor } from "./chat-editor";
 import { ExploreView } from "./explore-view";
 import { ShareDialog, UnshareDialog } from "./share-dialog";
 import { AllStyles, Gallery } from "./style-gallery";
+import { useChatEditor } from "./use-chat-editor";
 import { useEditSettings } from "./use-edit-settings";
 import { useTeamRole } from "./use-team-role";
 import { useTemplates } from "./use-templates";
@@ -62,6 +64,15 @@ function StyleSourceReader({ onFound }: { onFound: (source: string, styleId: str
   useEffect(() => {
     if (source) onFound(source, styleId);
   }, [source, styleId, onFound]);
+  return null;
+}
+
+// "Edit" on a version opens the editor with `?edit=<versionId>`; reloading or going Back follows the address.
+function EditParamReader({ onFound }: { onFound: (id: string | null) => void }) {
+  const edit = useSearchParams().get("edit");
+  useEffect(() => {
+    onFound(edit);
+  }, [edit, onFound]);
   return null;
 }
 
@@ -152,6 +163,60 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const changing = shown.some((turn) => turn.parent !== null && isActive(turn.status));
   const busy = shown.some((turn) => isActive(turn.status));
   const selectedId = inChat && !offHome ? openRoot : undefined;
+  // The chat editor (timeline, player). Its state lives here so the composer and the panels can share it.
+  const editor = useChatEditor({
+    userId: accountId, videos: shown, busy,
+    label: (video) => { const chat = chats.find((item) => item.id === chatIdOf(video)); return chat ? `v${versionNumber(video, chat)}` : ""; },
+  });
+  const inEditor = editor.base !== null && !offHome;
+  const [announce, setAnnounce] = useState("");
+  const wasBusy = useRef(false);
+  // A reload or a shared link with ?edit= opens the chat that holds that version.
+  const [editOpened, setEditOpened] = useState<string>();
+  if (!editor.openId && editOpened) setEditOpened(undefined);
+  if (accountId && list.status === "ready" && editor.openId && editOpened !== editor.openId) {
+    setEditOpened(editor.openId);
+    const target = list.videos.find((video) => video.id === editor.openId);
+    if (target) {
+      setTouched(true);
+      setChangeFrom(target.id);
+      if (openRoot !== chatIdOf(target)) {
+        adoptChat(chatsOf(list.videos).find((chat) => chat.id === chatIdOf(target))?.videos ?? []);
+        setConversation({ owner: accountId, root: chatIdOf(target), turns: [] });
+      }
+    }
+  }
+  const editorOpenId = editor.openId;
+  const editorSync = editor.syncId;
+  const editorClose = editor.close;
+  const listReady = list.status === "ready";
+  const listHas = (id: string) => list.videos.some((video) => video.id === id && video.status === "done");
+  const knownEdit = editorOpenId !== null && listHas(editorOpenId);
+  // An id that is not one of the creator's finished versions goes away from the address.
+  useEffect(() => {
+    if (!accountId || !listReady || !editorOpenId || knownEdit) return;
+    editorSync(null);
+    router.replace("/", { scroll: false });
+  }, [accountId, listReady, editorOpenId, knownEdit, editorSync, router]);
+  // When the change being made is finished, the editor moves to the new version and says so.
+  const newestDone = shown.findLast((turn) => turn.status === "done");
+  useEffect(() => {
+    const was = wasBusy.current;
+    wasBusy.current = busy;
+    if (!was || busy || !editorOpenId || !newestDone || newestDone.id === editorOpenId) return;
+    const chat = chats.find((item) => item.id === chatIdOf(newestDone));
+    editorSync(newestDone.id);
+    router.replace(`/?edit=${encodeURIComponent(newestDone.id)}`, { scroll: false });
+    setAnnounce(chat ? `v${versionNumber(newestDone, chat)} is ready` : "The new version is ready");
+  }, [busy, editorOpenId, newestDone, chats, editorSync, router]);
+  const activeTurn = shown.findLast((turn) => isActive(turn.status));
+  const editorProgress = activeTurn ? `Making v${shown.filter((turn) => turn.status === "done").length + 1}${activeTurn.step ? ` · ${activeTurn.step}` : ""}` : undefined;
+  const failedChange = editor.base ? shown.findLast((turn) => turn.status === "failed" && turn.parent !== null && turn.createdAt > editor.base!.createdAt) : undefined;
+  function openEditor(id: string) {
+    setChangeFrom(id);
+    setAnnounce("");
+    editor.open(id);
+  }
   // The creator's videos on Explore, one per chat.
   const [shares, setShares] = useState<{ owner: string; list: ExploreShare[] }>();
   const shareList = shares && shares.owner === accountId ? shares.list : noShares;
@@ -345,6 +410,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
 
   function startNewVideo() {
     if (uploading) return;
+    if (editor.openId) editorClose();
     setTouched(true);
     if (inChat) measureDock();
     resetDraft();
@@ -359,6 +425,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   function selectChat(id: string) {
     const chat = chats.find((item) => item.id === id);
     if (!chat || !accountId || uploading) return;
+    if (editor.openId) editorClose();
     setTouched(true);
     if (!inChat) measureDock();
     if (current?.root !== id) {
@@ -650,9 +717,11 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           ) : onTeam ? (
             <TeamTemplates role={team.role} roleReady={team.ready} active={active} />
           ) : (
-          <div id="editor-main" role={active ? "main" : undefined} aria-labelledby={active ? (inChat ? "chat-heading" : "editor-heading") : undefined}
-            className={`relative mx-auto flex w-full max-w-[800px] shrink-0 flex-col px-4 ${inChat ? "pt-6 pb-8 md:pt-10" : "pt-6 md:pt-[14vh]"}`}>
-            {inChat && accountId ? (
+          <div id="editor-main" role={active ? "main" : undefined} aria-labelledby={active && !inEditor ? (inChat ? "chat-heading" : "editor-heading") : undefined} aria-label={active && inEditor ? "Video editor" : undefined}
+            className={`relative mx-auto flex w-full ${inEditor ? "max-w-[1120px]" : "max-w-[800px]"} shrink-0 flex-col px-4 ${inChat ? "pt-6 pb-8 md:pt-10" : "pt-6 md:pt-[14vh]"}`}>
+            {inEditor ? (
+              <ChatEditor editor={editor} progress={editorProgress} notice={failedChange?.error ?? undefined} announce={announce} />
+            ) : inChat && accountId ? (
               <VideoConversation
                 turns={shown}
                 userId={accountId}
@@ -666,13 +735,14 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
                 exploreFor={exploreFor}
                 changeTargetId={picked?.id}
                 onContinue={(id) => { setChangeFrom(id); focusComposer(); }}
+                onEdit={openEditor}
               />
             ) : (
               <h1 id="editor-heading" className={`mx-auto max-w-60 text-center text-[28px] leading-none font-medium tracking-[-0.03em] text-balance md:max-w-none md:text-[32px] md:leading-[1.05] ${signedIn ? "" : "md:whitespace-nowrap"}`}>Create a <em className="font-normal not-italic">video</em> worth posting</h1>
             )}
           </div>
           )}
-          {!offHome && <Suspense fallback={null}><StyleSourceReader onFound={applyStyleSource} /></Suspense>}
+          {!offHome && <Suspense fallback={null}><StyleSourceReader onFound={applyStyleSource} /><EditParamReader onFound={editorSync} /></Suspense>}
           <div ref={composerDock} id="composer-dock" className={`${offHome ? "hidden " : ""}fixed right-4 bottom-(--dock-offset) left-[18px] z-20 md:right-auto md:left-auto md:mx-auto md:w-full md:max-w-[800px] md:px-4 ${inChat ? "max-md:before:absolute max-md:before:-inset-x-5 max-md:before:top-6 max-md:before:-bottom-10 max-md:before:-z-10 max-md:before:bg-canvas max-md:before:content-[''] md:shadow-[0_12px_0_var(--color-canvas)] md:sticky md:bottom-0 md:mt-auto md:pt-2 md:pb-4 md:bg-canvas md:before:absolute md:before:inset-x-0 md:before:bottom-full md:before:h-6 md:before:bg-linear-to-t md:before:from-canvas md:before:to-transparent md:before:content-['']" : "md:static md:z-auto md:pt-7"}`}>
             {/* While the files are sent, the draft is already in the conversation. It comes back if the upload fails. */}
             <Composer prompt={uploading ? "" : prompt} setPrompt={(value) => { setPrompt(value); setActivePreset(undefined); }} style={uploading ? undefined : style} styleSource={uploading ? undefined : styleSource} quality={quality} onQuality={setQuality} files={uploading ? noFiles : files} fileError={fileError} input={input}

@@ -1,4 +1,4 @@
-import { Check, CircleAlert, Copy, Download, Globe, Trash2 } from "lucide-react";
+import { Check, CircleAlert, Copy, Download, Globe, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { exploreVideoHref } from "../_lib/explore";
@@ -37,7 +37,7 @@ function ShareControls({ video, explore }: { video: Video; explore: ExploreContr
   );
 }
 
-function VideoActions({ video, onDelete, download, explore }: { video: Video; onDelete: (id: string) => void; download?: ReactNode; explore?: ExploreControls }) {
+function VideoActions({ video, onDelete, download, explore, onEdit }: { video: Video; onDelete: (id: string) => void; download?: ReactNode; explore?: ExploreControls; onEdit?: (id: string) => void }) {
   const [copied, setCopied] = useState(false);
   const finished = video.status === "done" || video.status === "failed";
 
@@ -52,6 +52,11 @@ function VideoActions({ video, onDelete, download, explore }: { video: Video; on
     <div className="flex flex-col gap-2">
       <div className="mt-2 flex flex-wrap items-center gap-1">
         {download}
+        {onEdit && video.status === "done" && video.changeable && (
+          <button id={`edit-open-${video.id}`} type="button" onClick={() => onEdit(video.id)} className="mr-1 inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-white px-3.5 text-[13px] font-medium hover:bg-surface">
+            <Pencil aria-hidden="true" size={15} />Edit
+          </button>
+        )}
         {explore && video.status === "done" && <ShareControls video={video} explore={explore} />}
         {video.prompt && (
           <button type="button" aria-label="Copy prompt" title="Copy prompt" className={ghost}
@@ -70,7 +75,7 @@ function VideoActions({ video, onDelete, download, explore }: { video: Video; on
   );
 }
 
-function ResultPlayer({ video, userId, onDelete, explore }: { video: Video; userId: string; onDelete: (id: string) => void; explore?: ExploreControls }) {
+function ResultPlayer({ video, userId, onDelete, explore, onEdit }: { video: Video; userId: string; onDelete: (id: string) => void; explore?: ExploreControls; onEdit?: (id: string) => void }) {
   const notesHeading = useId();
   const [result, setResult] = useState<Result>({ id: video.id, links: null, failed: false });
   const [round, setRound] = useState(0);
@@ -152,7 +157,7 @@ function ResultPlayer({ video, userId, onDelete, explore }: { video: Video; user
         </section>
       )}
 
-      <VideoActions video={video} onDelete={onDelete} explore={explore} download={links && (
+      <VideoActions video={video} onDelete={onDelete} explore={explore} onEdit={onEdit} download={links && (
         <a ref={downloadLink} href={links.download} download rel="noreferrer" onClick={onDownload} className="mr-1 inline-flex h-9 items-center gap-1.5 rounded-full bg-brand px-4 text-[13px] font-medium text-brand-ink hover:bg-brand-hover">
           <Download aria-hidden="true" size={16} />Download
         </a>
@@ -161,9 +166,9 @@ function ResultPlayer({ video, userId, onDelete, explore }: { video: Video; user
   );
 }
 
-type VideoViewProps = { video: Video; userId: string; onDelete: (id: string) => void; version?: number; explore?: ExploreControls };
+type VideoViewProps = { video: Video; userId: string; onDelete: (id: string) => void; version?: number; explore?: ExploreControls; onEdit?: (id: string) => void };
 
-export function VideoView({ video, userId, onDelete, version, explore }: VideoViewProps) {
+export function VideoView({ video, userId, onDelete, version, explore, onEdit }: VideoViewProps) {
   const titleId = useId();
 
   return (
@@ -186,7 +191,7 @@ export function VideoView({ video, userId, onDelete, version, explore }: VideoVi
       )}
 
       {video.status === "done" && version !== undefined && <p className="mt-4 text-[13px] text-muted">Version {version}</p>}
-      {video.status === "done" ? <ResultPlayer video={video} userId={userId} onDelete={onDelete} explore={explore} /> : <VideoActions video={video} onDelete={onDelete} />}
+      {video.status === "done" ? <ResultPlayer video={video} userId={userId} onDelete={onDelete} explore={explore} onEdit={onEdit} /> : <VideoActions video={video} onDelete={onDelete} />}
     </article>
   );
 }
