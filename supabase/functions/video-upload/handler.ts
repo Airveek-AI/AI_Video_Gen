@@ -5,6 +5,9 @@ export type Quality = "normal" | "medium" | "high";
 export type PlannedFile = { id: string; position: number; path: string; mime: string; size: number };
 export type StoredFile = { path: string; uploadId: string | null };
 export type Settings = Record<string, boolean>;
+export type DirectOp = Record<string, unknown> & { op: string };
+export type Target = Record<string, unknown>;
+export type ChangeSpec = { v: 1; base: string; ops: DirectOp[]; ask: null | { text: string; target: Target | null } };
 export type ListedPart = { partNumber: number; size: number; etag: string };
 
 export type Storage = {
@@ -34,7 +37,10 @@ export type Database = {
   // Merged answers of the user's open video.
   answer(userId: string, videoId: string, answers: Record<string, string>): Promise<Record<string, string>>;
   // Starts a change from a finished video the user can still change. Returns the new video's id.
-  changeVideo(userId: string, videoId: string, text: string): Promise<string>;
+  // `spec` is the quick edits and the selected target (section 3.3), or null for a plain change.
+  changeVideo(userId: string, videoId: string, text: string, spec: ChangeSpec | null): Promise<string>;
+  // Extends the creator's stay-awake lease. `wake` is true only when the database says the server must start.
+  warmEditor(userId: string): Promise<{ until: string | null; wake: boolean }>;
   // The switches of a chat (any video of it), or of the next new chat when chat is null. Complete settings.
   getSettings(userId: string, chat: string | null): Promise<Settings>;
   setSettings(userId: string, chat: string | null, settings: Settings): Promise<Settings>;
@@ -64,6 +70,7 @@ const statuses = new Map<string, number>([
   ["upload_incomplete", 409],
   ["video_busy", 409],
   ["not_changeable", 409],
+  ["stale_selection", 409],
   ["style_unavailable", 409],
 ]);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -281,9 +288,102 @@ async function remove(deps: Dependencies, userId: string, body: Record<string, u
 async function change(deps: Dependencies, userId: string, body: Record<string, unknown>) {
   const videoId = uuidOf(body.video);
   const text = changeTextOf(body.text);
-  const id = await deps.db.changeVideo(userId, videoId, text);
+  const spec = body.spec === undefined || body.spec === null ? null : changeSpecOf(body.spec);
+  const id = await deps.db.changeVideo(userId, videoId, text, spec);
   deps.wake?.();
   return { id };
+}
+
+// The editor is open: keeps the editing server warm for a while. A hint only, so it never fails the request.
+async function warm(deps: Dependencies, userId: string) {
+  try {
+    const { until, wake } = await deps.db.warmEditor(userId);
+    if (wake === true) deps.wake?.();
+    return { until: typeof until === "string" ? until : null };
+  } catch {
+    return { until: null };
+  }
+}
+
+const rangeText = /^(\d{1,5})(?:-(\d{1,5}))?$/;
+const fieldName = /^(title|kicker|sub|value|label|text|by|line|button|cta|items\.[0-3]\.(text|sub)|(left|right)\.(text|label))$/;
+const badText = /[\u0000-\u001f\u007f<>]/;
+const planId = /^[0-9a-f]{16}$/;
+export const MAX_SPEC_BYTES = 8192;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function exactKeys(value: Record<string, unknown>, keys: string[]): boolean {
+  const own = Object.keys(value);
+  return own.length === keys.length && keys.every((key) => own.includes(key));
+}
+
+// A word range "a-b" or "a" with a <= b that covers at most `max` words.
+function rangeOk(value: unknown, max: number): boolean {
+  if (typeof value !== "string") return false;
+  const match = rangeText.exec(value);
+  if (!match) return false;
+  const a = Number(match[1]);
+  const b = match[2] === undefined ? a : Number(match[2]);
+  return a <= b && b - a + 1 <= max;
+}
+
+function textOk(value: unknown, min: number, max: number): boolean {
+  if (typeof value !== "string") return false;
+  const length = [...value].length;
+  return length >= min && length <= max && !badText.test(value);
+}
+
+function opOk(op: unknown): boolean {
+  if (!isRecord(op)) return false;
+  switch (op.op) {
+    case "text": return exactKeys(op, ["op", "at", "field", "value"]) && rangeOk(op.at, 99999) && typeof op.field === "string" && fieldName.test(op.field) && textOk(op.value, 0, 90);
+    case "layout": return exactKeys(op, ["op", "at", "value"]) && rangeOk(op.at, 99999) && (op.value === "full" || op.value === "split" || op.value === "takeover");
+    case "remove_scene": return exactKeys(op, ["op", "at"]) && rangeOk(op.at, 99999);
+    case "fix": return exactKeys(op, ["op", "words", "text"]) && rangeOk(op.words, 3) && textOk(op.text, 1, 60);
+    case "highlight": return exactKeys(op, ["op", "words", "on"]) && rangeOk(op.words, 3) && typeof op.on === "boolean";
+    case "zoom": return exactKeys(op, ["op", "word", "type"]) && Number.isInteger(op.word) && (op.word as number) >= 0 && (op.word as number) <= 99999
+      && (op.type === null || op.type === "punch" || op.type === "push");
+    case "cut":
+    case "restore": return exactKeys(op, ["op", "words"]) && rangeOk(op.words, 400);
+    case "music": return exactKeys(op, ["op", "mood", "level"])
+      && (op.mood === null || op.mood === "calm" || op.mood === "upbeat" || op.mood === "focus" || op.mood === "warm")
+      && (op.level === null || op.level === "low" || op.level === "medium" || op.level === "high");
+    case "captions": return exactKeys(op, ["op", "position"]) && (op.position === null || op.position === "low" || op.position === "middle");
+    default: return false;
+  }
+}
+
+function targetOk(target: unknown): boolean {
+  if (target === null) return true;
+  if (!isRecord(target)) return false;
+  const allowed = ["kind", "words", "scene", "t0", "t1", "element"];
+  if (!Object.keys(target).every((key) => allowed.includes(key))) return false;
+  if (target.kind !== "scene" && target.kind !== "words" && target.kind !== "moment" && target.kind !== "element") return false;
+  if (!rangeOk(target.words, 99999)) return false;
+  const { t0, t1 } = target;
+  if (typeof t0 !== "number" || typeof t1 !== "number" || !(t0 >= 0 && t1 <= 3600 && t0 <= t1)) return false;
+  if (target.scene !== undefined && target.scene !== null && (typeof target.scene !== "string" || !/^w\d{1,5}(-\d{1,5})?$/.test(target.scene))) return false;
+  if (target.element !== undefined && target.element !== null && !["card", "captions", "speaker", "logo", "topic"].includes(target.element as string)) return false;
+  return true;
+}
+
+// The change spec of section 3.3, shape only: refused whole when anything is off, never repaired.
+export function changeSpecOf(value: unknown): ChangeSpec {
+  if (!isRecord(value) || !exactKeys(value, ["v", "base", "ops", "ask"])) invalid();
+  if (value.v !== 1 || typeof value.base !== "string" || !planId.test(value.base)) invalid();
+  const { ops, ask } = value;
+  if (!Array.isArray(ops) || ops.length > 20 || !ops.every(opOk)) invalid();
+  if (ask !== null) {
+    if (!isRecord(ask) || !exactKeys(ask, ["text", "target"]) || typeof ask.text !== "string") invalid();
+    const length = [...ask.text.trim()].length;
+    if (length < 1 || length > 1000 || !targetOk(ask.target)) invalid();
+  }
+  if (ops.length === 0 && ask === null) invalid();
+  if (new TextEncoder().encode(JSON.stringify(value)).length > MAX_SPEC_BYTES) invalid();
+  return value as ChangeSpec;
 }
 
 // The creator's answers to the first questions and to the questions from the video itself.
@@ -386,6 +486,7 @@ export function videoUploadHandler(deps: Dependencies) {
       if (body.action === "settings") return send(200, await settings(deps, userId, body));
       if (body.action === "logo") return send(200, await logo(deps, userId, body));
       if (body.action === "change") return send(200, await change(deps, userId, body));
+      if (body.action === "warm") return send(200, await warm(deps, userId));
       if (body.action === "delete") {
         await remove(deps, userId, body);
         return send(204);

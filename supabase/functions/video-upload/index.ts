@@ -132,10 +132,20 @@ Deno.serve(videoUploadHandler({
       const merged = rowOf(data);
       return Object.fromEntries(Object.entries(merged).map(([key, text]) => [key, textOf(text)]));
     },
-    async changeVideo(userId, videoId, text) {
-      const { data, error } = await admin.rpc("airveek_change_video", { p_user: userId, p_parent: videoId, p_text: text, p_total_cap: capBytes });
+    async changeVideo(userId, videoId, text, spec) {
+      // p_spec only when there is one, so an old database still takes plain changes.
+      const { data, error } = await admin.rpc("airveek_change_video", {
+        p_user: userId, p_parent: videoId, p_text: text, p_total_cap: capBytes,
+        ...(spec === null ? {} : { p_spec: spec }),
+      });
       rpcError(error);
       return textOf(data);
+    },
+    async warmEditor(userId) {
+      const { data, error } = await admin.rpc("airveek_warm_editor", { p_user: userId });
+      rpcError(error);
+      const lease = rowOf(data);
+      return { until: typeof lease.until === "string" ? lease.until : null, wake: lease.wake === true };
     },
     async getSettings(userId, chat) {
       const { data, error } = await admin.rpc("airveek_get_settings", { p_user: userId, p_chat: chat });

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { downloadName, videoUploadHandler } from "../supabase/functions/video-upload/handler.ts";
+import { specProblem } from "../app/_lib/edit-tray.ts";
+import { changeSpecOf, downloadName, videoUploadHandler } from "../supabase/functions/video-upload/handler.ts";
 
 const MiB = 1024 * 1024;
 const origin = "https://airveek.example";
@@ -703,4 +704,190 @@ test("logo: remove clears the logo and deletes the key the database returns", as
   const { handler, log } = fake({ db: { setLogo: async () => `users/${user}/logo.webp` } });
   assert.deepEqual((await call(handler, { action: "logo", step: "remove" })).body, { logo: false });
   assert.deepEqual(log, [`userId|${token}`, `setLogo|${user}|`, `deleteObject|users/${user}/logo.webp`]);
+});
+
+const base = "0123456789abcdef";
+const spec = (ops, ask = null, extra = {}) => ({ v: 1, base, ops, ask, ...extra });
+const target = { kind: "scene", words: "15-22", scene: "w15-22", t0: 8, t1: 12, element: null };
+const goodSpecs = [
+  spec([{ op: "text", at: "15-22", field: "title", value: "Hello" }]),
+  spec([{ op: "text", at: "3", field: "items.2.sub", value: "" }]),
+  spec([{ op: "text", at: "3-4", field: "left.label", value: "x".repeat(90) }]),
+  spec([{ op: "layout", at: "1-5", value: "takeover" }]),
+  spec([{ op: "remove_scene", at: "1-5" }]),
+  spec([{ op: "fix", words: "4-6", text: "Oshwal" }]),
+  spec([{ op: "highlight", words: "9", on: false }]),
+  spec([{ op: "zoom", word: 0, type: "punch" }]),
+  spec([{ op: "zoom", word: 99999, type: null }]),
+  spec([{ op: "cut", words: "1-400" }]),
+  spec([{ op: "restore", words: "10-20" }]),
+  spec([{ op: "music", mood: "calm", level: null }]),
+  spec([{ op: "music", mood: null, level: "high" }]),
+  spec([{ op: "captions", position: "middle" }]),
+  spec([], { text: "make it shorter", target: null }),
+  spec([], { text: "  shorter  ", target }),
+  spec([], { text: "x", target: { kind: "element", words: "1", t0: 0, t1: 0, element: "logo" } }),
+  spec([{ op: "captions", position: null }], { text: "ok", target: { kind: "moment", words: "2-3", t0: 1, t1: 3600 } }),
+  spec(Array.from({ length: 20 }, (_, i) => ({ op: "zoom", word: i, type: "push" }))),
+];
+const badSpecs = [
+  null, "x", [], {}, { ...spec([{ op: "captions", position: "low" }]), extra: 1 },
+  { v: 1, base, ops: [] },
+  spec([{ op: "captions", position: "low" }], null, { v: 2 }),
+  { ...spec([{ op: "captions", position: "low" }]), base: "0123456789ABCDEF" },
+  { ...spec([{ op: "captions", position: "low" }]), base: "0123456789abcde" },
+  spec([]),
+  spec(Array.from({ length: 21 }, (_, i) => ({ op: "zoom", word: i, type: "push" }))),
+  spec([{ op: "nope" }]),
+  spec(["text"]),
+  spec([{ op: "layout", at: "5-1", value: "full" }]),
+  spec([{ op: "layout", at: "1-2-3", value: "full" }]),
+  spec([{ op: "layout", at: "123456", value: "full" }]),
+  spec([{ op: "layout", at: "1-5", value: "wide" }]),
+  spec([{ op: "remove_scene", at: "1-5", extra: true }]),
+  spec([{ op: "text", at: "1", field: "html", value: "x" }]),
+  spec([{ op: "text", at: "1", field: "title", value: "a<b" }]),
+  spec([{ op: "text", at: "1", field: "title", value: "a>b" }]),
+  spec([{ op: "text", at: "1", field: "title", value: "line\nbreak" }]),
+  spec([{ op: "text", at: "1", field: "title", value: "x".repeat(91) }]),
+  spec([{ op: "text", at: "1", field: "items.4.text", value: "x" }]),
+  spec([{ op: "fix", words: "1-4", text: "x" }]),
+  spec([{ op: "fix", words: "1", text: "" }]),
+  spec([{ op: "fix", words: "1", text: "x".repeat(61) }]),
+  spec([{ op: "highlight", words: "1", on: "yes" }]),
+  spec([{ op: "zoom", word: 1.5, type: "push" }]),
+  spec([{ op: "zoom", word: -1, type: "push" }]),
+  spec([{ op: "zoom", word: 100000, type: "push" }]),
+  spec([{ op: "zoom", word: 1, type: "pull" }]),
+  spec([{ op: "cut", words: "1-401" }]),
+  spec([{ op: "music", mood: "loud", level: null }]),
+  spec([{ op: "music", mood: null, level: "max" }]),
+  spec([{ op: "captions", position: "top" }]),
+  spec([], { text: "   ", target: null }),
+  spec([], { text: "x".repeat(1001), target: null }),
+  spec([], { text: "ok" }),
+  spec([], { text: "ok", target: null, more: 1 }),
+  spec([], { text: "ok", target: { ...target, kind: "page" } }),
+  spec([], { text: "ok", target: { ...target, words: "9-2" } }),
+  spec([], { text: "ok", target: { ...target, t0: 5, t1: 4 } }),
+  spec([], { text: "ok", target: { ...target, t1: 3601 } }),
+  spec([], { text: "ok", target: { ...target, scene: "15-22" } }),
+  spec([], { text: "ok", target: { ...target, element: "video" } }),
+  spec([], { text: "ok", target: { ...target, other: 1 } }),
+  spec([], { text: "ok", target: { kind: "scene", t0: 0, t1: 1 } }),
+  spec([], { text: "x".repeat(8300), target: null }),
+];
+
+test("changeSpecOf accepts good shapes and refuses bad ones, the same way the web client does", () => {
+  assert.ok(goodSpecs.length + badSpecs.length >= 60);
+  for (const value of goodSpecs) {
+    assert.deepEqual(changeSpecOf(value), value, JSON.stringify(value));
+    assert.equal(specProblem(value), null, JSON.stringify(value));
+  }
+  for (const value of badSpecs) {
+    assert.throws(() => changeSpecOf(value), { message: "invalid_request" }, JSON.stringify(value));
+    assert.notEqual(specProblem(value), null, JSON.stringify(value));
+  }
+});
+
+test("changeSpecOf allows exactly 8192 bytes and refuses 8193", () => {
+  const bytes = (value) => new TextEncoder().encode(JSON.stringify(value)).length;
+  const sized = (target) => {
+    const value = spec(Array.from({ length: 20 }, () => ({ op: "text", at: "1", field: "title", value: "😀".repeat(90) })));
+    assert.ok(bytes(value) > target);
+    // Shrink the last value one byte at a time (ASCII) after trimming whole emoji.
+    const last = value.ops[19];
+    let emoji = 90;
+    while (bytes(value) - target >= 4) last.value = "😀".repeat(--emoji);
+    while (bytes(value) > target) last.value = last.value.slice(0, -1);
+    while (bytes(value) < target) last.value += "x";
+    return value;
+  };
+  assert.equal(bytes(sized(8192)), 8192);
+  assert.deepEqual(changeSpecOf(sized(8192)).ops.length, 20);
+  assert.equal(bytes(sized(8193)), 8193);
+  assert.throws(() => changeSpecOf(sized(8193)), { message: "invalid_request" });
+});
+
+function changeHarness(db = {}, wake = true) {
+  const log = [];
+  let woken = 0;
+  const handler = videoUploadHandler({
+    origins: new Set([origin]),
+    userId: async () => user,
+    db: { changeVideo: async (...args) => { log.push(args); return changedId; }, ...db },
+    storage: {},
+    wake: wake ? () => { woken += 1; } : undefined,
+  });
+  return { handler, log, woken: () => woken };
+}
+
+test("change with a spec passes it to the database; without one, or with null, the database gets null", async () => {
+  const value = goodSpecs[0];
+  const withSpec = changeHarness();
+  const response = await call(withSpec.handler, { action: "change", video, text: "Quick edits: x", spec: value });
+  assert.deepEqual(response.body, { id: changedId });
+  assert.deepEqual(withSpec.log, [[user, video, "Quick edits: x", value]]);
+  assert.equal(withSpec.woken(), 1);
+  for (const body of [{ action: "change", video, text: "Make it red" }, { action: "change", video, text: "Make it red", spec: null }]) {
+    const plain = changeHarness();
+    assert.equal((await call(plain.handler, body)).status, 200);
+    assert.deepEqual(plain.log, [[user, video, "Make it red", null]]);
+  }
+});
+
+test("change with a bad spec is refused before the database and wakes nothing", async () => {
+  for (const value of [spec([]), { ...goodSpecs[0], extra: 1 }, "x", 5]) {
+    const harness = changeHarness();
+    const response = await call(harness.handler, { action: "change", video, text: "Make it red", spec: value });
+    assert.equal(response.status, 400);
+    assert.deepEqual(response.body, { error: "invalid_request" });
+    assert.deepEqual(harness.log, []);
+    assert.equal(harness.woken(), 0);
+  }
+});
+
+test("stale_selection is a 409 with its own code", async () => {
+  const harness = changeHarness({ changeVideo: async () => { throw new Error("stale_selection"); } });
+  const response = await call(harness.handler, { action: "change", video, text: "x", spec: goodSpecs[0] });
+  assert.equal(response.status, 409);
+  assert.deepEqual(response.body, { error: "stale_selection" });
+  assert.equal(harness.woken(), 0);
+});
+
+test("warm wakes the editing server only when the database says so, and never fails", async () => {
+  const run = async (warmEditor, wake = true) => {
+    const calls = [];
+    let woken = 0;
+    const handler = videoUploadHandler({
+      origins: new Set([origin]),
+      userId: async () => user,
+      db: { warmEditor: async (id) => { calls.push(id); return warmEditor(); } },
+      storage: {},
+      wake: wake ? () => { woken += 1; } : undefined,
+    });
+    const response = await call(handler, { action: "warm" });
+    return { response, calls, woken };
+  };
+  const until = "2026-12-18T10:00:00+00:00";
+  const yes = await run(async () => ({ until, wake: true }));
+  assert.equal(yes.response.status, 200);
+  assert.deepEqual(yes.response.body, { until });
+  assert.deepEqual(yes.calls, [user]);
+  assert.equal(yes.woken, 1);
+  const no = await run(async () => ({ until, wake: false }));
+  assert.deepEqual(no.response.body, { until });
+  assert.equal(no.woken, 0);
+  const quiet = await run(async () => ({ until: null, wake: false }));
+  assert.deepEqual(quiet.response.body, { until: null });
+  assert.equal(quiet.woken, 0);
+  const down = await run(async () => { throw new Error("database down"); });
+  assert.equal(down.response.status, 200);
+  assert.deepEqual(down.response.body, { until: null });
+  assert.equal(down.woken, 0);
+  const noWake = await run(async () => ({ until, wake: true }), false);
+  assert.equal(noWake.response.status, 200);
+  // A signed-out caller is still refused.
+  const handler = videoUploadHandler({ origins: new Set([origin]), userId: async () => null, db: {}, storage: {} });
+  assert.equal((await call(handler, { action: "warm" })).status, 401);
 });
