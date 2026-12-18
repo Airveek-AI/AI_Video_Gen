@@ -27,19 +27,16 @@ type ComposerProps = {
   busy: "change" | "video" | null;
   // The version the next change starts from, when it is not the newest.
   changeTarget?: { label: string; onClear: () => void };
-  // The chat editor: what the creator selected (the chip), the starters for it, how many quick edits wait in the tray
-  // (the send button then reads "Apply N edits"), and a placeholder for a one-line quick edit such as a spelling fix.
+  // The chat editor: what the creator selected (the chip) and how many quick edits wait in the tray
+  // (the send button then reads "Apply N edits"). In the editor the box is compact and has no starters:
+  // the word and scene actions in the panels are the one place for them.
+  inEditor?: boolean;
   selection?: { label: string; onClear: () => void };
-  starters?: Starter[];
   applyCount?: number;
-  hint?: string;
   onChooseStyle: () => void;
   uploadProgress: number | null;
   onCancelUpload: () => void;
 };
-
-// A starter either fills the box with the start of a sentence (`text`), or does its direct edit (`onPick`).
-export type Starter = { id: string; label: string; text?: string; onPick?: () => void; disabled?: boolean; reason?: string };
 
 // The sentence starts. The "…" is selected so the creator types over it.
 const changeStarters = [
@@ -58,7 +55,7 @@ function resizePrompt(field: HTMLTextAreaElement) {
 export function Composer({
   prompt, setPrompt, style, styleSource, quality, onQuality, files, fileError, input, onChooseFiles,
   onDropFiles, onRemoveStyle, onRemoveFile, onSend, uploadProgress, onCancelUpload,
-  conversation, canChange, busy, onChooseStyle, changeTarget, selection, starters, applyCount = 0, hint,
+  conversation, canChange, busy, onChooseStyle, changeTarget, inEditor = false, selection, applyCount = 0,
 }: ComposerProps) {
   const [suggestion, setSuggestion] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -73,8 +70,8 @@ export function Composer({
   const sending = useRef(false);
   // Text alone asks for a change; attaching a clip makes a new video.
   const changeMode = canChange && files.length === 0;
-  const placeholder = hint && files.length === 0 ? hint : uploadProgress !== null ? "Uploading your video…" : conversation
-    ? busy && files.length === 0 ? (busy === "change" ? "Making your change…" : "Making your video…") : changeMode ? "Ask for a change…" : files.length > 0 ? "Describe your new video, or just hit send" : "Attach a clip to make a new video"
+  const placeholder = uploadProgress !== null ? "Uploading your video…" : conversation
+    ? busy && files.length === 0 ? (busy === "change" ? "Making your change…" : "Making your video…") : changeMode ? (selection ? "Ask AI to change this part…" : "Ask for a change…") : files.length > 0 ? "Describe your new video, or just hit send" : "Attach a clip to make a new video"
     : style ? "Describe your video, or just hit send" : examples[suggestion % examples.length];
   const stopping = uploadProgress !== null && uploadProgress < 1;
   const selectedQuality = qualities.find((item) => item.id === quality);
@@ -150,20 +147,13 @@ export function Composer({
   return (
     <div id="composer" className="relative mx-auto w-full max-w-[768px]">
       {changeMode && selection && (
-        <p id="selection-chip" className="mb-3 flex h-9 w-fit max-w-full items-center gap-1.5 rounded-full bg-surface py-1 pr-2 pl-3.5 text-[13px]">
+        <p id="selection-chip" className={`${inEditor ? "mb-1.5 h-8" : "mb-2 h-9"} flex w-fit max-w-full items-center gap-1.5 rounded-full bg-surface py-1 pr-2 pl-3.5 text-[13px]`}>
           <span className="sr-only">Selected: </span>
           <span className="truncate">{selection.label}</span>
           <button id="selection-chip-clear" type="button" aria-label="Clear the selection" className="relative grid size-5 shrink-0 place-items-center rounded-full text-muted after:absolute after:-inset-3 hover:text-ink" onClick={selection.onClear}><X aria-hidden="true" size={12} /></button>
         </p>
       )}
-      {changeMode && selection && starters && starters.length > 0 && !prompt.trim() && (
-        <div id="selection-starters" role="group" aria-label="Quick actions" className="mb-3 flex min-w-0 gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
-          {starters.map((starter) => (
-            <button key={starter.id} type="button" disabled={starter.disabled} title={starter.disabled ? starter.reason : undefined} className="h-11 shrink-0 rounded-full border border-line bg-white px-4 text-[13px] whitespace-nowrap hover:bg-surface disabled:opacity-50 md:h-9" onClick={() => starter.text !== undefined ? startWith(starter.text) : starter.onPick?.()}>{starter.label}</button>
-          ))}
-        </div>
-      )}
-      {changeMode && !selection && !prompt.trim() && (
+      {changeMode && !inEditor && !selection && !prompt.trim() && (
         <div id="change-starters" role="group" aria-label="Change ideas" className="mb-3 flex min-w-0 gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
           {changeStarters.map((starter) => (
             <button key={starter.label} type="button" className="h-9 shrink-0 rounded-full border border-line bg-white px-4 text-[13px] whitespace-nowrap hover:bg-surface" onClick={() => startWith(starter.text)}>{starter.label}</button>
@@ -171,7 +161,7 @@ export function Composer({
         </div>
       )}
       {changeMode && changeTarget && (
-        <p id="change-target-chip" className="mb-3 flex h-9 w-fit max-w-full items-center gap-1.5 rounded-full bg-surface py-1 pr-2 pl-3.5 text-[13px]">
+        <p id="change-target-chip" className="mb-2 flex h-9 w-fit max-w-full items-center gap-1.5 rounded-full bg-surface py-1 pr-2 pl-3.5 text-[13px]">
           <span className="truncate">Changing {changeTarget.label}</span>
           <button id="change-target-clear" type="button" aria-label="Change the newest version instead" className="relative grid size-5 shrink-0 place-items-center rounded-full text-muted after:absolute after:-inset-1 hover:text-ink" onClick={changeTarget.onClear}><X aria-hidden="true" size={12} /></button>
         </p>
@@ -224,7 +214,7 @@ export function Composer({
             event.preventDefault();
             void sendDraft();
           }}
-          className="field-sizing-content block max-h-48 min-h-14 w-full resize-none overflow-y-auto overscroll-contain border-none bg-transparent px-5 pt-4 pb-2 text-base leading-6 break-words whitespace-pre-wrap caret-brand-ink outline-none [scrollbar-color:#c7c5bf_transparent] [scrollbar-width:thin] placeholder:truncate placeholder:text-muted max-md:placeholder:text-clip"
+          className={`field-sizing-content block max-h-48 ${inEditor ? "min-h-11 pt-2.5" : "min-h-14 pt-4"} w-full resize-none overflow-y-auto overscroll-contain border-none bg-transparent px-5 pb-2 text-base leading-6 break-words whitespace-pre-wrap caret-brand-ink outline-none [scrollbar-color:#c7c5bf_transparent] [scrollbar-width:thin] placeholder:truncate placeholder:text-muted max-md:placeholder:text-clip`}
         />
         {style && styleSource?.removed && <p id="style-source-removed" role="status" className="px-5 pb-1 text-xs text-muted">This video was removed. We’ll use the {style.label} style.</p>}
         {fileError && <p className="px-5 pb-1 text-xs text-red-700" role="alert">{fileError}</p>}
@@ -269,7 +259,7 @@ export function Composer({
           )}
         </div>
       </form>
-      {conversation && <p className="hidden pt-2 text-center text-xs text-muted md:block">Airveek can make mistakes. Watch your video before you post it.</p>}
+      {conversation && !inEditor && <p className="hidden pt-2 text-center text-xs text-muted md:block">Airveek can make mistakes. Watch your video before you post it.</p>}
     </div>
   );
 }

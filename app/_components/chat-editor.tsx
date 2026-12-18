@@ -128,7 +128,7 @@ export function ChatEditor({ editor, slots, progress, notice, announce }: Props)
   const showTimeline = timeline !== null && (status === "ready" || status === "readonly");
 
   const panelNode = (
-      <div className="flex min-h-0 min-w-0 flex-col gap-3">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 md:gap-2">
           {status === "error" && (
             <Message id="editor-error" action={<button id="editor-retry" type="button" onClick={editor.retry} className="h-11 rounded-full bg-white px-4 text-[13px] font-medium hover:bg-line md:h-10">Try again</button>}>
               <span role="alert">{editor.error || "Couldn’t load the timeline."}</span>
@@ -146,8 +146,8 @@ export function ChatEditor({ editor, slots, progress, notice, announce }: Props)
           )}
           {status === "loading" && <Skeleton />}
           {timeline && (status === "ready" || (status === "readonly" && readOnlyReason === "high")) && (
-            <div className={`flex min-h-0 min-w-0 flex-col gap-3 ${dim}`}>
-              <div id="editor-tabs" role="tablist" aria-label="Editor panels" className="flex gap-1 rounded-full bg-surface p-1 self-start">
+            <div className={`flex min-h-0 min-w-0 flex-1 flex-col gap-1 md:gap-2 ${dim}`}>
+              <div id="editor-tabs" role="tablist" aria-label="Editor panels" className="flex shrink-0 gap-1 self-start rounded-full bg-surface p-1">
                 {tabs.map((item, at) => (
                   <button
                     key={item.id}
@@ -160,7 +160,7 @@ export function ChatEditor({ editor, slots, progress, notice, announce }: Props)
                     tabIndex={shownTab === item.id ? 0 : -1}
                     onClick={() => setTab(item.id)}
                     onKeyDown={(event) => onTabKey(event, at)}
-                    className={`h-11 rounded-full px-4 text-[13px] font-medium md:h-9 ${shownTab === item.id ? "bg-white shadow-sm" : "text-muted hover:text-ink"}`}
+                    className={`h-8 rounded-full px-4 text-[13px] font-medium md:h-9 ${shownTab === item.id ? "bg-white shadow-sm" : "text-muted hover:text-ink"}`}
                   >
                     {item.label}
                   </button>
@@ -173,7 +173,7 @@ export function ChatEditor({ editor, slots, progress, notice, announce }: Props)
                   role="tabpanel"
                   aria-labelledby={`editor-tab-${item.id}`}
                   hidden={shownTab !== item.id}
-                  className="min-h-40 min-w-0 md:max-h-[min(56vh,520px)] md:overflow-y-auto"
+                  className="min-h-0 min-w-0 flex-1 scroll-pb-28 overflow-y-auto overscroll-contain"
                 >
                   {slots?.[item.id]}
                 </div>
@@ -184,10 +184,13 @@ export function ChatEditor({ editor, slots, progress, notice, announce }: Props)
   );
   const timelineNode = status === "loading" ? null : showTimeline && <div className={dim}><TimelineStrip editor={editor} /></div>;
 
+  // The open tray list is drawn here (first row on a laptop, the bottom of the editor on a phone), never over the timeline on a laptop.
+  const trayListHost = <div id="edit-tray-list-host" className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex justify-center" />;
+
   return (
-    <section id="chat-editor" aria-label="Video editor" aria-busy={busy || undefined} className="flex min-w-0 flex-col gap-4 motion-safe:animate-[chat-enter_260ms_ease-out_both]">
-      <div id="editor-bar" className="flex min-w-0 items-center gap-3">
-        <button id="editor-close" type="button" onClick={editor.close} className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-line bg-white px-3.5 text-[13px] font-medium hover:bg-surface md:h-10">
+    <section id="chat-editor" aria-label="Video editor" aria-busy={busy || undefined} className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-1 motion-safe md:gap-2:animate-[chat-enter_260ms_ease-out_both]">
+      <div id="editor-bar" className="flex min-w-0 shrink-0 items-center gap-3">
+        <button id="editor-close" type="button" onClick={editor.close} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-line bg-white px-3 text-[13px] font-medium hover:bg-surface max-md:w-9 max-md:justify-center max-md:px-0">
           <ArrowLeft aria-hidden="true" size={15} /><span className="max-md:sr-only">Back to chat</span>
         </button>
         <p className="min-w-0 truncate text-[15px] font-medium">
@@ -199,23 +202,29 @@ export function ChatEditor({ editor, slots, progress, notice, announce }: Props)
         </p>
       </div>
 
-      {notice && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-[13px] leading-5 text-red-700">{notice}</p>}
+      {notice && <p role="alert" className="shrink-0 rounded-xl bg-red-50 px-4 py-2 text-[13px] leading-5 text-red-700">{notice}</p>}
 
       {phone ? (
         <>
-          <div className={`flex justify-center ${dim}`}><EditorPlayer editor={editor} /></div>
-          {timelineNode}
+          <div className={`flex shrink-0 justify-center ${dim}`}><EditorPlayer editor={editor} /></div>
+          {timelineNode && <div className="shrink-0">{timelineNode}</div>}
           {panelNode}
         </>
       ) : (
         <>
-          <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-4">
-            <div className={`sticky top-2 ${dim}`}><EditorPlayer editor={editor} /></div>
-            {panelNode}
+          {/* Row 1: the player (as tall as the row allows, never cut) and the tabs, which scroll by themselves. */}
+          <div id="editor-row" className="relative min-h-0 flex-1 [container-type:size]">
+            <div className="grid size-full min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-4">
+              <div className={`min-h-0 ${dim}`}><EditorPlayer editor={editor} /></div>
+              {panelNode}
+            </div>
+            {trayListHost}
           </div>
-          {timelineNode}
+          {/* Row 2: the timeline, compact. */}
+          {timelineNode && <div className="shrink-0">{timelineNode}</div>}
         </>
       )}
+      {phone && trayListHost}
       {status === "ready" && slots?.tray}
     </section>
   );

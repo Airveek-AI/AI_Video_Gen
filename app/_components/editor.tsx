@@ -13,11 +13,10 @@ import { branchOf, canChangeFrom, changeBase, chatDefaults, chatIdOf, chatsOf, v
 import { answerIsOn, isSettingQuestion, setAnswer, settleAnswer, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
 import { answerVideo, changeVideo, deleteVideo, sendVideo, warmEngine, type Video } from "../_lib/videos";
 import { specOf, targetLabel, type ChangeSpec } from "../_lib/edit-tray";
-import { wordsIn, parseRange } from "../_lib/timeline";
 import type { AccountMenuAction } from "./account-menu";
 import { useAccount } from "./account-provider";
 import { AuthModal } from "./auth-modal";
-import { Composer, type Starter } from "./composer";
+import { Composer } from "./composer";
 import { CreditsBalance } from "./credits-balance";
 import { Dialog, ModalSurface } from "./dialog";
 import { EditSettingsPanel } from "./edit-settings";
@@ -227,17 +226,12 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   // ----- the chat editor's chip, starters, Apply and warm pings -----
   const [trayHost, setTrayHost] = useState<HTMLElement | null>(null);
   const [applying, setApplying] = useState(false);
-  // The words whose spelling the creator is about to type in the box (the "Fix spelling" starter).
-  const [fixFor, setFixFor] = useState<string | null>(null);
   const editorTimeline = editor.timeline;
   const editorReady = inEditor && editor.status === "ready" && !editor.readOnly;
   const chipLabel = editorReady && editor.target && editorTimeline ? targetLabel(editor.target, editorTimeline) : null;
-  const fixing = editorReady && fixFor !== null && editor.target?.words === fixFor;
-  const editorAdd = editor.add;
   const editorTray = editor.tray;
   const editorSelection = editor.selection;
   const editorTarget = editor.target;
-  const editorScene = editor.selectedScene;
 
   // One ping on open, then every 2 minutes (warmEngine itself sends at most one per 2 minutes, and only while the tab is visible),
   // and one on each selection or tray change.
@@ -251,35 +245,6 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     if (accountId && inEditor && (editorSelection || editorTray.length > 0)) void warmEngine(accountId);
   }, [accountId, inEditor, editorSelection, editorTray]);
 
-  function editorStartersOf(): Starter[] {
-    if (!editorReady || !editorTarget || !editorTimeline) return [];
-    const note = (problem: string | null) => setFileError(problem ?? "");
-    if (editorTarget.kind === "scene") {
-      if (!editorScene) return [];
-      const list: Starter[] = [{ id: "shorter", label: "Shorter text", text: "Make the text shorter" }];
-      if (editorScene.can.includes("remove")) list.push({ id: "remove", label: "Remove this", onPick: () => note(editorAdd({ op: "remove_scene", at: editorScene.words })) });
-      if (editorScene.can.includes("layout")) {
-        const cycle = ["full", "split", "takeover"] as const;
-        const pending = editorTray.find((item) => item.op.op === "layout" && item.op.at === editorScene.words)?.op;
-        const now = pending && pending.op === "layout" ? pending.value : editorScene.layout;
-        const next = cycle[(cycle.findIndex((value) => value === now) + 1) % cycle.length]!;
-        list.push({ id: "layout", label: "Another layout", onPick: () => note(editorAdd({ op: "layout", at: editorScene.words, value: next })) });
-      }
-      return list;
-    }
-    if (editorTarget.kind === "words") {
-      const range = parseRange(editorTarget.words);
-      const count = range ? wordsIn(editorTimeline, range.a, range.b).length : 0;
-      const off = count === 0 || count > 3;
-      const words = editorTarget.words;
-      return [
-        { id: "fix", label: "Fix spelling", disabled: off, reason: "Select up to 3 words", onPick: () => { setFixFor(words); setFileError(""); document.getElementById("prompt-input")?.focus(); } },
-        { id: "highlight", label: "Highlight", disabled: off, reason: "Select up to 3 words", onPick: () => note(editorAdd({ op: "highlight", words, on: true })) },
-      ];
-    }
-    return [];
-  }
-
   function openEditSettings() {
     if (window.matchMedia("(width < 48rem)").matches) setModal("settings");
     else setSettingsPref(true);
@@ -291,12 +256,6 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     const parent = shown.find((turn) => turn.id === editor.base?.id);
     if (!parent) return;
     const text = prompt.trim();
-    if (fixing && text && editorTarget) {
-      const problem = editorAdd({ op: "fix", words: editorTarget.words, text });
-      setFileError(problem ?? "");
-      if (!problem) { setPrompt(""); setFixFor(null); }
-      return;
-    }
     const made = specOf(editorTimeline.plan, editorTray, text ? { text, target: editorTarget } : null, editorTimeline);
     if (!made.spec) {
       setFileError(made.error);
@@ -308,7 +267,6 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     if (sent) {
       editor.clear();
       editor.clearSelection();
-      setFixFor(null);
     }
   }
   // The creator's videos on Explore, one per chat.
@@ -818,7 +776,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           role="region"
           aria-label="Editor page"
           tabIndex={0}
-          className="relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-none outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-ink scroll-pb-[calc(var(--composer-height,113px)+1rem)] pb-[calc(var(--composer-height,113px)+var(--dock-offset)+1rem)] [scrollbar-width:none] md:pb-0 md:[scrollbar-gutter:stable_both-edges] md:[scrollbar-width:auto]"
+          className={inEditor ? "relative flex min-h-0 flex-1 flex-col overflow-hidden outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-ink max-md:pb-[calc(max(0.5rem,env(safe-area-inset-bottom))+var(--keyboard-inset,0px))]" : "relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-none outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-ink scroll-pb-[calc(var(--composer-height,113px)+1rem)] pb-[calc(var(--composer-height,113px)+var(--dock-offset)+1rem)] [scrollbar-width:none] md:pb-0 md:[scrollbar-gutter:stable_both-edges] md:[scrollbar-width:auto]"}
         >
           {exploreView ? (
             <ExploreView view={exploreView} viewer={accountId ?? null} active={active} onNeedLogin={() => setModal("signup")} />
@@ -826,7 +784,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
             <TeamTemplates role={team.role} roleReady={team.ready} active={active} />
           ) : (
           <div id="editor-main" role={active ? "main" : undefined} aria-labelledby={active && !inEditor ? (inChat ? "chat-heading" : "editor-heading") : undefined} aria-label={active && inEditor ? "Video editor" : undefined}
-            className={`relative mx-auto flex w-full ${inEditor ? "max-w-[1120px]" : "max-w-[800px]"} shrink-0 flex-col px-4 ${inChat ? "pt-6 pb-8 md:pt-10" : "pt-6 md:pt-[14vh]"}`}>
+            className={`relative mx-auto flex w-full ${inEditor ? "min-h-0 max-w-[1120px] flex-1 px-3 pt-1 md:px-4 md:pt-0" : `max-w-[800px] shrink-0 px-4 ${inChat ? "pt-6 pb-8 md:pt-10" : "pt-6 md:pt-[14vh]"}`} flex-col`}>
             {inEditor ? (
               <ChatEditor editor={editor} progress={editorProgress} notice={failedChange?.error ?? undefined} announce={announce}
                 slots={{
@@ -857,7 +815,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           </div>
           )}
           {!offHome && <Suspense fallback={null}><StyleSourceReader onFound={applyStyleSource} /><EditParamReader onFound={editorSync} /></Suspense>}
-          <div ref={composerDock} id="composer-dock" className={`${offHome ? "hidden " : ""}fixed right-4 bottom-(--dock-offset) left-[18px] z-20 md:right-auto md:left-auto md:mx-auto md:w-full md:max-w-[800px] md:px-4 ${inChat ? "max-md:before:absolute max-md:before:-inset-x-5 max-md:before:top-6 max-md:before:-bottom-10 max-md:before:-z-10 max-md:before:bg-canvas max-md:before:content-[''] md:shadow-[0_12px_0_var(--color-canvas)] md:sticky md:bottom-0 md:mt-auto md:pt-2 md:pb-4 md:bg-canvas md:before:absolute md:before:inset-x-0 md:before:bottom-full md:before:h-6 md:before:bg-linear-to-t md:before:from-canvas md:before:to-transparent md:before:content-['']" : "md:static md:z-auto md:pt-7"}`}>
+          <div ref={composerDock} id="composer-dock" className={`${offHome ? "hidden " : ""}${inEditor ? "relative z-20 mx-auto w-full max-w-[1120px] shrink-0 px-3 pt-2 pb-1 md:px-4 md:pb-3" : `fixed right-4 bottom-(--dock-offset) left-[18px] z-20 md:right-auto md:left-auto md:mx-auto md:w-full md:max-w-[800px] md:px-4 ${inChat ? "max-md:before:absolute max-md:before:-inset-x-5 max-md:before:top-6 max-md:before:-bottom-10 max-md:before:-z-10 max-md:before:bg-canvas max-md:before:content-[''] md:shadow-[0_12px_0_var(--color-canvas)] md:sticky md:bottom-0 md:mt-auto md:pt-2 md:pb-4 md:bg-canvas md:before:absolute md:before:inset-x-0 md:before:bottom-full md:before:h-6 md:before:bg-linear-to-t md:before:from-canvas md:before:to-transparent md:before:content-['']" : "md:static md:z-auto md:pt-7"}`}`}>
             {/* The tray row sits in the dock, so it stays pinned right above the chat box. */}
             {inEditor && <div id="edit-tray-host" ref={setTrayHost} />}
             {/* While the files are sent, the draft is already in the conversation. It comes back if the upload fails. */}
@@ -867,8 +825,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
               onRemoveFile={(file) => setFiles((items) => items.filter((entry) => fileKey(entry) !== fileKey(file)))}
               uploadProgress={uploadProgress} onCancelUpload={() => uploadController.current?.abort()} onSend={(seconds) => void send(seconds)}
               conversation={inChat} canChange={base !== undefined} changeTarget={changeTarget}
-              selection={chipLabel ? { label: chipLabel, onClear: () => { editor.clearSelection(); setFixFor(null); } } : undefined} starters={editorStartersOf()}
-              applyCount={editorReady ? editorTray.length : 0} hint={fixing ? "Type the right spelling, then send" : undefined} busy={busy ? (changing ? "change" : "video") : null} onChooseStyle={() => setModal("styles")}
+              selection={chipLabel ? { label: chipLabel, onClear: () => editor.clearSelection() } : undefined} inEditor={inEditor}
+              applyCount={editorReady ? editorTray.length : 0} busy={busy ? (changing ? "change" : "video") : null} onChooseStyle={() => setModal("styles")}
             />
           </div>
           {!inChat && !offHome && (

@@ -67,10 +67,9 @@ function Follow({ editor, apply }: { editor: ChatEditor; apply: (time: number, p
   return null;
 }
 
-function SceneBlock({ scene, editor, left, width, strip, selected }: { scene: Scene; editor: ChatEditor; left: number; width: number; strip: { tiles: number; every: number; w: number; h: number } | null; selected: boolean }) {
+function SceneBlock({ scene, editor, left, width, strip, selected, lane }: { scene: Scene; editor: ChatEditor; left: number; width: number; strip: { tiles: number; every: number; w: number; h: number } | null; selected: boolean; lane: number }) {
   const label = labelOf(scene);
   const wide = width >= 64;
-  const lane = 56;
   const scale = strip ? lane / strip.h : 1;
   const tile = strip ? Math.min(strip.tiles - 1, Math.floor(scene.t0 / strip.every)) : 0;
   return (
@@ -220,19 +219,20 @@ export function TimelineStrip({ editor }: { editor: ChatEditor }) {
     editor.seek(timeAt(event));
   }
 
-  const sceneH = phone ? 64 : 56;
-  const rulerH = 24;
-  const laneGap = 6;
-  const captionsH = 28;
-  const soundH = 20;
-  const trackH = rulerH + laneGap + sceneH + laneGap + captionsH + laneGap + soundH + laneGap;
+  // Compact on purpose: the ruler and the two lanes take about 120px on a laptop and 90px on a phone, and the sound is a thin line.
+  const sceneH = phone ? 32 : 40;
+  const rulerH = phone ? 14 : 20;
+  const laneGap = phone ? 3 : 4;
+  const captionsH = phone ? 18 : 24;
+  const soundH = phone ? 6 : 12;
+  const trackH = rulerH + laneGap + sceneH + laneGap + captionsH + laneGap + soundH;
   const ticks = Array.from({ length: Math.floor(duration) + 1 }, (_, second) => second);
   const sound = timeline.sound;
   const musicOff = timeline.settings?.music === false || sound === null;
 
   return (
     <section id="editor-timeline" aria-label="Timeline" aria-busy={editor.busy || undefined} className={`relative min-w-0 rounded-2xl border border-line bg-white ${editor.busy ? "opacity-60" : ""}`}>
-      <div ref={scroller} onScroll={onScroll} className="overflow-x-auto overflow-y-hidden overscroll-x-contain py-2 [scrollbar-width:thin]">
+      <div ref={scroller} onScroll={onScroll} className="overflow-x-auto overflow-y-hidden overscroll-x-contain py-1.5 [scrollbar-width:thin]">
         <div
           className="relative touch-pan-x select-none"
           style={{ width: trackWidth + 2 * pad, height: trackH, paddingInline: pad }}
@@ -243,12 +243,12 @@ export function TimelineStrip({ editor }: { editor: ChatEditor }) {
         >
           <div id="timeline-ruler" aria-hidden="true" className="relative cursor-ew-resize" style={{ height: rulerH }}>
             {ticks.map((second) => (
-              <span key={second} className="absolute bottom-0 border-l border-line" style={{ left: second * pps, height: second % 5 === 0 ? 14 : 6 }}>
-                {second % 5 === 0 && <span className="absolute -top-3.5 left-1 text-[10px] leading-none text-muted tabular-nums">{clockText(second)}</span>}
+              <span key={second} className="absolute bottom-0 border-l border-line" style={{ left: second * pps, height: second % 5 === 0 ? rulerH - 2 : 5 }}>
+                {second % 5 === 0 && <span className="absolute top-0 left-1 text-[10px] leading-none text-muted tabular-nums">{clockText(second)}</span>}
               </span>
             ))}
           </div>
-          <div id="timeline-scenes" role="group" aria-label="Scenes" className="relative mt-1.5" style={{ height: sceneH }}>
+          <div id="timeline-scenes" role="group" aria-label="Scenes" className="relative" style={{ height: sceneH, marginTop: laneGap }}>
             {timeline.scenes.map((scene) => (
               <SceneBlock
                 key={scene.id}
@@ -258,23 +258,24 @@ export function TimelineStrip({ editor }: { editor: ChatEditor }) {
                 width={Math.max(MIN_BLOCK, (scene.t1 - scene.t0) * pps - 2)}
                 strip={strip}
                 selected={selected?.scene === scene.id}
+                lane={sceneH}
               />
             ))}
           </div>
-          <div id="timeline-captions" role="group" aria-label="Captions" className="relative mt-1.5" style={{ height: captionsH }}>
+          <div id="timeline-captions" role="group" aria-label="Captions" className="relative" style={{ height: captionsH, marginTop: laneGap }}>
             <CaptionLane editor={editor} timeline={timeline} x={(t) => t * pps} />
           </div>
-          <div id="timeline-sound" className="relative mt-1.5 overflow-hidden rounded-md bg-surface" style={{ height: soundH }}>
-            <p className="truncate px-2 text-[11px] leading-5 text-muted">{musicOff ? "No music" : `Music: ${sound?.auto ? "auto · " : ""}${sound?.music ?? ""}`}</p>
+          <div id="timeline-sound" className="relative overflow-hidden rounded-full bg-surface" style={{ height: soundH, marginTop: laneGap }} title={musicOff ? "No music" : `Music: ${sound?.auto ? "auto · " : ""}${sound?.music ?? ""}`}>
+            <p className="sr-only">{musicOff ? "No music" : `Music: ${sound?.auto ? "auto · " : ""}${sound?.music ?? ""}`}</p>
           </div>
           {target && (
-            <div aria-hidden="true" className="pointer-events-none absolute top-6 rounded-md bg-brand/25" style={{ left: target.t0 * pps + pad, width: Math.max(2, (target.t1 - target.t0) * pps), height: trackH - rulerH - 6 }} />
+            <div aria-hidden="true" className="pointer-events-none absolute rounded-md bg-brand/25" style={{ top: rulerH + 4, left: target.t0 * pps + pad, width: Math.max(2, (target.t1 - target.t0) * pps), height: trackH - rulerH - 4 }} />
           )}
           <Playhead editor={editor} x={(t) => t * pps + pad} phone={phone} height={trackH} />
         </div>
         <Follow editor={editor} apply={follow} />
       </div>
-      {phone && <div aria-hidden="true" className="pointer-events-none absolute inset-y-2 left-1/2 z-10 w-0.5 -translate-x-1/2 bg-ink" />}
+      {phone && <div aria-hidden="true" className="pointer-events-none absolute inset-y-1.5 left-1/2 z-10 w-0.5 -translate-x-1/2 bg-ink" />}
     </section>
   );
 }

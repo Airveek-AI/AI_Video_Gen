@@ -3,11 +3,10 @@
 import { Highlighter, MessageSquare, SpellCheck, TextSelect } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { MAX_FIX } from "../_lib/edit-tray";
-import { clock } from "../_lib/timeline";
 import { highlightOp, rangeText, shortRangeProblem, textOfRange } from "../_lib/transcript";
 import type { ChatEditor } from "./use-chat-editor";
 
-const button = "inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-line bg-white px-3.5 text-[13px] font-medium hover:bg-surface disabled:pointer-events-none disabled:text-muted disabled:opacity-60 md:h-9";
+const button = "inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-line bg-white px-3 text-[13px] font-medium md:px-3.5 hover:bg-surface disabled:pointer-events-none disabled:text-muted disabled:opacity-60 md:h-9";
 const BAD_CHAR = /[\u0000-\u001f\u007f<>]/;
 
 type Props = {
@@ -81,14 +80,12 @@ export function WordActions({ editor, extending, onExtend, phone }: Props) {
     say(problem ?? "", problem ? "" : highlight.op === "highlight" && highlight.on ? "Highlight added to your edits." : "Highlight removed.");
   }
 
-  const first = selection && timeline ? timeline.words.find((word) => word.i <= selection.b && (word.to ?? word.i) >= selection.a) : undefined;
   const removing = highlight?.op === "highlight" && !highlight.on;
 
   return (
-    <div id="word-actions" role="toolbar" aria-label="Word actions" className="flex flex-col gap-2 border-t border-line bg-white pt-2 max-md:sticky max-md:bottom-0 max-md:pb-2">
-      <p className="min-h-5 truncate text-[13px] text-muted">
-        {selection ? <>Words <span className="text-ink">“{picked}”</span>{first ? ` · ${clock(first.t0)}` : ""}</> : phone ? "Tap a word to select it." : "Click a word to select it. Shift-click or drag for more."}
-      </p>
+    <div id="word-actions" role="toolbar" aria-label="Word actions" className="sticky bottom-0 z-10 flex flex-col gap-1.5 border-t border-line bg-white pt-2 pb-2">
+      {/* With words selected the chip above the chat box says which; this line is only the hint before that. */}
+      {!selection && <p className="min-h-5 truncate text-[13px] text-muted">{phone ? "Tap a word to select it." : "Click a word to select it. Shift-click or drag for more."}</p>}
       {fixing ? (
         <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => { event.preventDefault(); saveFix(); }}>
           <label htmlFor="word-fix-input" className="sr-only">Correct spelling for the selected words</label>
@@ -110,19 +107,19 @@ export function WordActions({ editor, extending, onExtend, phone }: Props) {
           <button id="word-fix-cancel" type="button" onClick={closeFix} className={button}>Cancel</button>
         </form>
       ) : (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-1.5 md:gap-2">
           <button id="word-fix" ref={fixButton} type="button" disabled={off || limit !== null} onClick={openFix} className={button}>
-            <SpellCheck aria-hidden="true" size={15} />Fix spelling
+            <SpellCheck aria-hidden="true" size={15} className="max-md:hidden" />Fix spelling
           </button>
           <button id="word-highlight" type="button" disabled={off || limit !== null} onClick={toggleHighlight} className={button}>
-            <Highlighter aria-hidden="true" size={15} />{removing ? "Remove highlight" : "Highlight"}
+            <Highlighter aria-hidden="true" size={15} className="max-md:hidden" />{removing ? "Remove highlight" : "Highlight"}
           </button>
           <button id="word-ask" type="button" disabled={off} onClick={() => document.getElementById("prompt-input")?.focus()} className={button}>
-            <MessageSquare aria-hidden="true" size={15} />Ask AI
+            <MessageSquare aria-hidden="true" size={15} className="max-md:hidden" />Ask AI
           </button>
           {phone && (
             <button id="word-extend" type="button" disabled={off} aria-pressed={extending} onClick={onExtend} className={`${button} ${extending ? "bg-brand/40" : ""}`}>
-              <TextSelect aria-hidden="true" size={15} />{extending ? "Tap the last word" : "Select more"}
+              <TextSelect aria-hidden="true" size={15} className="max-md:hidden" />{extending ? "Tap the last word" : "Select more"}
             </button>
           )}
         </div>

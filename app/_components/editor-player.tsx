@@ -5,14 +5,16 @@ import { useEffect, useRef, useState } from "react";
 import { clock as clockText } from "../_lib/timeline";
 import { useEditorTime, type ChatEditor } from "./use-chat-editor";
 
-const roundButton = "grid size-11 shrink-0 place-items-center rounded-full text-ink hover:bg-surface disabled:text-muted md:size-10";
-const frame = "relative aspect-[9/16] h-[38dvh] max-h-[520px] min-h-40 max-w-full overflow-hidden rounded-2xl bg-surface md:h-[min(56vh,520px)]";
+const roundButton = "grid size-10 max-md:size-9 shrink-0 place-items-center rounded-full text-ink hover:bg-surface disabled:text-muted";
+// Laptop: as wide as the editor's first row allows at 9:16 (its height minus the 3rem controls row), never more than 42% of its width.
+// Phone: pinned, 30dvh tall.
+const frame = "relative aspect-[9/16] shrink-0 overflow-hidden rounded-2xl bg-surface max-md:h-[30dvh] md:w-[min(calc((100cqh_-_3rem)_*_0.5625),42cqw)]";
 
 function Time({ editor }: { editor: ChatEditor }) {
   const time = useEditorTime(editor);
   const total = editor.timeline?.duration ?? editor.base?.resultSeconds ?? 0;
   return (
-    <p id="editor-time" role="timer" aria-label="Playback time" className="min-w-[5.5rem] text-center text-[13px] tabular-nums text-muted">
+    <p id="editor-time" role="timer" aria-label="Playback time" className="min-w-[5.5rem] shrink-0 text-center text-[13px] tabular-nums text-muted">
       {clockText(time)} / {clockText(total)}
     </p>
   );
@@ -80,7 +82,7 @@ export function EditorPlayer({ editor }: { editor: ChatEditor }) {
   const step = (seconds: number) => editor.seek(Math.max(0, editor.clock.get() + seconds));
 
   return (
-    <div id="editor-player" className="flex min-w-0 flex-col items-center gap-2">
+    <div id="editor-player" className="flex min-w-0 flex-col items-center gap-2 max-md:gap-0.5">
       <div className={frame}>
         {ready ? (
           <video
@@ -111,7 +113,7 @@ export function EditorPlayer({ editor }: { editor: ChatEditor }) {
           </div>
         )}
       </div>
-      <div className="flex items-center justify-center gap-1">
+      <div className="flex h-10 shrink-0 items-center max-md:h-9 justify-center gap-1">
         <button id="editor-step-back" type="button" aria-label="Back 1 second" title="Back 1 second" className={roundButton} disabled={!ready} onClick={() => step(-1)}><RotateCcw aria-hidden="true" size={18} /></button>
         <button id="editor-play" type="button" aria-label={editor.playing ? "Pause" : "Play"} title={editor.playing ? "Pause" : "Play"} className={`${roundButton} bg-brand text-brand-ink hover:bg-brand-hover`} disabled={!ready} onClick={editor.toggle}>
           {editor.playing ? <Pause aria-hidden="true" size={20} /> : <Play aria-hidden="true" size={20} />}

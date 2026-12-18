@@ -32,15 +32,16 @@ export function TranscriptPanel({ editor }: { editor: ChatEditor }) {
     () => -1,
   );
 
-  // Follow the playing word inside the list, without moving the page.
+  // Follow the playing word inside its panel (the panel scrolls, the bar under the words stays), without moving the page.
   useEffect(() => {
-    const box = list.current;
+    const box = list.current?.closest<HTMLElement>("[role='tabpanel']");
     if (!box || !editor.playing || playingIndex < 0) return;
     const element = box.querySelector<HTMLElement>(`#word-${playingIndex}`);
     if (!element) return;
     const outer = box.getBoundingClientRect();
     const inner = element.getBoundingClientRect();
-    if (inner.top < outer.top || inner.bottom > outer.bottom) box.scrollTop += inner.top - outer.top - outer.height / 3;
+    const bar = document.getElementById("word-actions")?.offsetHeight ?? 0;
+    if (inner.top < outer.top || inner.bottom > outer.bottom - bar) box.scrollTop += inner.top - outer.top - (outer.height - bar) / 3;
   }, [playingIndex, editor.playing]);
 
   useEffect(() => {
@@ -138,8 +139,8 @@ export function TranscriptPanel({ editor }: { editor: ChatEditor }) {
   }
 
   return (
-    <div id="transcript-panel" onKeyDown={onKeyDown} className="flex min-w-0 flex-col gap-2">
-      <div ref={list} className="flex max-h-[38dvh] min-w-0 flex-col gap-1 overflow-y-auto pr-1 md:max-h-[min(40vh,340px)]">
+    <div id="transcript-panel" onKeyDown={onKeyDown} className="flex min-h-full min-w-0 flex-col gap-2">
+      <div ref={list} className="flex min-w-0 flex-1 flex-col gap-1 pr-1">
         {phrases.map((phrase) => (
           <p key={phrase[0]!.i} className="flex flex-wrap items-center gap-x-0.5">
             {phrase.map((word) => {
