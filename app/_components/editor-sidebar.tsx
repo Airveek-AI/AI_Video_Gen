@@ -1,7 +1,8 @@
-import { Compass, Ellipsis, Globe, PanelLeft, Search, SquarePen, Trash2 } from "lucide-react";
+import { Compass, Ellipsis, Globe, LayoutTemplate, PanelLeft, Search, SquarePen, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { EXPLORE_PATH } from "../_lib/explore";
+import { TEAM_TEMPLATES_PATH } from "../_lib/team-templates";
 import { groupVideos } from "../_lib/video-groups";
 import { isActive, statusText, type VideoStatus } from "../_lib/video-rules";
 import { type Chat } from "../_lib/video-chats";
@@ -30,6 +31,9 @@ type EditorSidebarProps = {
   onRetryVideos: () => void;
   // Explore is open; chats that have a version on Explore; share or remove a chat's newest finished version.
   exploreActive: boolean;
+  // The Templates link is for the Airveek team only (their role is not null).
+  teamLink: boolean;
+  teamActive: boolean;
   onExploreOpen?: () => void;
   sharedChats: ReadonlySet<string>;
   onShareVideo: (chatId: string) => void;
@@ -47,7 +51,7 @@ function VideoStatusMark({ status }: { status: VideoStatus }) {
   </>;
 }
 
-export function EditorSidebar({ scope, brand, email, name, avatar, collapsed = false, drawer = false, onToggle, onNewVideo, onProfileOpen, loggingOut, onAccountAction, newVideoDisabled, chats, videosStatus, selectedVideoId, onSelectVideo, onDeleteVideo, onRetryVideos, exploreActive, onExploreOpen, sharedChats, onShareVideo, onUnshareVideo }: EditorSidebarProps) {
+export function EditorSidebar({ scope, brand, email, name, avatar, collapsed = false, drawer = false, onToggle, onNewVideo, onProfileOpen, loggingOut, onAccountAction, newVideoDisabled, chats, videosStatus, selectedVideoId, onSelectVideo, onDeleteVideo, onRetryVideos, exploreActive, teamLink, teamActive, onExploreOpen, sharedChats, onShareVideo, onUnshareVideo }: EditorSidebarProps) {
   const toggleLabel = collapsed ? "Show sidebar" : drawer ? "Close sidebar" : "Hide sidebar";
   const labelTransition = "min-w-0 overflow-hidden whitespace-nowrap motion-safe:transition-[max-width,opacity,margin] motion-safe:duration-300";
   const [query, setQuery] = useState("");
@@ -68,8 +72,8 @@ export function EditorSidebar({ scope, brand, email, name, avatar, collapsed = f
         </button>
       </div>
       <nav id={`${scope}-nav`} aria-label="Video navigation" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
-        <button id={`${scope}-new-video`} type="button" aria-current={selectedVideoId || exploreActive ? undefined : "page"} aria-label="New Video" title={collapsed ? "New Video" : undefined} onClick={onNewVideo} disabled={newVideoDisabled}
-          className={`${row} h-9 w-full ${selectedVideoId || exploreActive ? "hover:bg-stone-200" : "bg-stone-200 hover:bg-stone-300"} disabled:cursor-not-allowed disabled:opacity-60 ${collapsed ? "gap-0 px-2.5" : "px-3"}`}>
+        <button id={`${scope}-new-video`} type="button" aria-current={selectedVideoId || exploreActive || teamActive ? undefined : "page"} aria-label="New Video" title={collapsed ? "New Video" : undefined} onClick={onNewVideo} disabled={newVideoDisabled}
+          className={`${row} h-9 w-full ${selectedVideoId || exploreActive || teamActive ? "hover:bg-stone-200" : "bg-stone-200 hover:bg-stone-300"} disabled:cursor-not-allowed disabled:opacity-60 ${collapsed ? "gap-0 px-2.5" : "px-3"}`}>
           <SquarePen aria-hidden="true" size={16} className="shrink-0" />
           <span aria-hidden="true" className={`${labelTransition} ${collapsed ? "max-w-0 opacity-0" : "max-w-40 opacity-100"}`}>New Video</span>
         </button>
@@ -78,6 +82,13 @@ export function EditorSidebar({ scope, brand, email, name, avatar, collapsed = f
           <Compass aria-hidden="true" size={16} className="shrink-0" />
           <span aria-hidden="true" className={`${labelTransition} ${collapsed ? "max-w-0 opacity-0" : "max-w-40 opacity-100"}`}>Explore</span>
         </Link>
+        {teamLink && (
+          <Link id={`${scope}-templates`} href={TEAM_TEMPLATES_PATH} aria-current={teamActive ? "page" : undefined} aria-label="Templates" title={collapsed ? "Templates" : undefined} onClick={onExploreOpen}
+            className={`${row} mt-0.5 h-9 w-full ${teamActive ? "bg-stone-200 hover:bg-stone-300" : "hover:bg-stone-200"} ${collapsed ? "gap-0 px-2.5" : "px-3"}`}>
+            <LayoutTemplate aria-hidden="true" size={16} className="shrink-0" />
+            <span aria-hidden="true" className={`${labelTransition} ${collapsed ? "max-w-0 opacity-0" : "max-w-40 opacity-100"}`}>Templates</span>
+          </Link>
+        )}
         {!collapsed && videosStatus === "error" && (
           <p className="px-3 pt-4 text-[13px] text-muted">
             Couldn’t load your videos. <button id={`${scope}-videos-retry`} type="button" onClick={onRetryVideos} className="underline hover:text-ink">Retry</button>

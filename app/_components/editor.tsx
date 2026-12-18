@@ -6,6 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { presets, styles, tutorialUrl, type VideoStyle } from "../_lib/editor-data";
 import { dismissNudge, EXPLORE_PATH, EXPLORE_VIDEO_PATH, getExplore, isShareId, myShares, shareVideo, unshareVideo, type ExploreShare } from "../_lib/explore";
+import { TEAM_TEMPLATES_PATH } from "../_lib/team-templates";
 import { fileKey, isMedia } from "../_lib/media";
 import { checkDraft, isActive, MAX_CHANGE, mediaType, videoErrorText, type VideoQuality } from "../_lib/video-rules";
 import { branchOf, canChangeFrom, changeBase, chatDefaults, chatIdOf, chatsOf, versionNumber } from "../_lib/video-chats";
@@ -23,7 +24,9 @@ import { ExploreView } from "./explore-view";
 import { ShareDialog, UnshareDialog } from "./share-dialog";
 import { AllStyles, Gallery } from "./style-gallery";
 import { useEditSettings } from "./use-edit-settings";
+import { useTeamRole } from "./use-team-role";
 import { useTemplates } from "./use-templates";
+import { TeamTemplates } from "./team-templates";
 import { Tutorial } from "./tutorial";
 import { UpgradeModal } from "./upgrade-modal";
 import { useMobileComposer } from "./use-mobile-composer";
@@ -74,6 +77,9 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const path = usePathname().replace(/\/$/, "");
   const exploreView = path === EXPLORE_PATH ? "list" : path === EXPLORE_VIDEO_PATH ? "video" : null;
   const onExplore = exploreView !== null;
+  const onTeam = path === TEAM_TEMPLATES_PATH;
+  // Pages drawn in place of the chat: no composer, no chat selection.
+  const offHome = onExplore || onTeam;
   const [quality, setQuality] = useState<VideoQuality>("normal");
   const [files, setFiles] = useState<File[]>([]);
   const [fileError, setFileError] = useState("");
@@ -83,6 +89,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const [logoutError, setLogoutError] = useState(false);
   const signedIn = account !== null;
   const accountId = account?.id;
+  const team = useTeamRole(accountId);
   const list = useVideos(accountId);
   const templates = useTemplates();
   const [conversation, setConversation] = useState<Conversation>();
@@ -144,7 +151,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const changeTarget = picked && pickedChat ? { label: `v${versionNumber(picked, pickedChat)}`, onClear: () => setChangeFrom(undefined) } : undefined;
   const changing = shown.some((turn) => turn.parent !== null && isActive(turn.status));
   const busy = shown.some((turn) => isActive(turn.status));
-  const selectedId = inChat && !onExplore ? openRoot : undefined;
+  const selectedId = inChat && !offHome ? openRoot : undefined;
   // The creator's videos on Explore, one per chat.
   const [shares, setShares] = useState<{ owner: string; list: ExploreShare[] }>();
   const shareList = shares && shares.owner === accountId ? shares.list : noShares;
@@ -343,7 +350,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     resetDraft();
     setConversation(undefined);
     setModal(null);
-    if (onExplore) router.push("/");
+    if (offHome) router.push("/");
     pageScroll.current?.scrollTo({ top: 0 });
     focusComposer();
   }
@@ -362,7 +369,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       document.getElementById(`chat-turn-${chat.newest.id}`)?.scrollIntoView({ block: "nearest" });
     }
     setModal(null);
-    if (onExplore) router.push("/");
+    if (offHome) router.push("/");
   }
 
   // Videos that were deleted leave the open chat and the list at once.
@@ -596,7 +603,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       {account && (
         <aside id="sidebar" aria-label="Sidebar" className={`hidden shrink-0 border-r border-white/65 motion-safe:transition-[width] motion-safe:duration-300 md:block ${sidebarCollapsed ? "w-[53px]" : "w-[289px]"}`}>
           <EditorSidebar scope="sidebar" brand={brand} email={account.email} name={profile.name} avatar={profile.avatar} onNewVideo={startNewVideo} loggingOut={loggingOut} onAccountAction={(action) => void accountAction(action)} collapsed={sidebarCollapsed} newVideoDisabled={uploading} chats={chats} videosStatus={list.status} selectedVideoId={selectedId} onSelectVideo={selectChat} onDeleteVideo={askDelete} onRetryVideos={list.refresh} onToggle={() => setSidebarCollapsed((collapsed) => !collapsed)}
-            exploreActive={onExplore} sharedChats={sharedChats} onShareVideo={shareChat} onUnshareVideo={askUnshare} />
+            exploreActive={onExplore} teamLink={team.role !== null} teamActive={onTeam} sharedChats={sharedChats} onShareVideo={shareChat} onUnshareVideo={askUnshare} />
         </aside>
       )}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -608,7 +615,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
               </button>
               <span className="[&_svg]:h-[17px] [&_svg]:w-[104px]">{brand}</span>
             </div>
-            {inChat && !onExplore && shown[0] && <p id="chat-title" className="hidden min-w-0 max-w-[50%] truncate text-sm md:block">{shown[0].title}</p>}
+            {inChat && !offHome && shown[0] && <p id="chat-title" className="hidden min-w-0 max-w-[50%] truncate text-sm md:block">{shown[0].title}</p>}
             <div className="ml-auto flex items-center gap-1">
               <button id="open-edit-settings" type="button" aria-label="Edit settings" aria-haspopup="dialog" aria-expanded={modal === "settings"} onClick={() => setModal("settings")} className="grid size-9 place-items-center rounded-full text-stone-500 hover:bg-stone-200 md:hidden">
                 <SlidersHorizontal aria-hidden="true" size={17} />
@@ -640,6 +647,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
         >
           {exploreView ? (
             <ExploreView view={exploreView} viewer={accountId ?? null} active={active} onNeedLogin={() => setModal("signup")} />
+          ) : onTeam ? (
+            <TeamTemplates role={team.role} roleReady={team.ready} active={active} />
           ) : (
           <div id="editor-main" role={active ? "main" : undefined} aria-labelledby={active ? (inChat ? "chat-heading" : "editor-heading") : undefined}
             className={`relative mx-auto flex w-full max-w-[800px] shrink-0 flex-col px-4 ${inChat ? "pt-6 pb-8 md:pt-10" : "pt-6 md:pt-[14vh]"}`}>
@@ -663,8 +672,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
             )}
           </div>
           )}
-          {!onExplore && <Suspense fallback={null}><StyleSourceReader onFound={applyStyleSource} /></Suspense>}
-          <div ref={composerDock} id="composer-dock" className={`${onExplore ? "hidden " : ""}fixed right-4 bottom-(--dock-offset) left-[18px] z-20 md:right-auto md:left-auto md:mx-auto md:w-full md:max-w-[800px] md:px-4 ${inChat ? "max-md:before:absolute max-md:before:-inset-x-5 max-md:before:top-6 max-md:before:-bottom-10 max-md:before:-z-10 max-md:before:bg-canvas max-md:before:content-[''] md:shadow-[0_12px_0_var(--color-canvas)] md:sticky md:bottom-0 md:mt-auto md:pt-2 md:pb-4 md:bg-canvas md:before:absolute md:before:inset-x-0 md:before:bottom-full md:before:h-6 md:before:bg-linear-to-t md:before:from-canvas md:before:to-transparent md:before:content-['']" : "md:static md:z-auto md:pt-7"}`}>
+          {!offHome && <Suspense fallback={null}><StyleSourceReader onFound={applyStyleSource} /></Suspense>}
+          <div ref={composerDock} id="composer-dock" className={`${offHome ? "hidden " : ""}fixed right-4 bottom-(--dock-offset) left-[18px] z-20 md:right-auto md:left-auto md:mx-auto md:w-full md:max-w-[800px] md:px-4 ${inChat ? "max-md:before:absolute max-md:before:-inset-x-5 max-md:before:top-6 max-md:before:-bottom-10 max-md:before:-z-10 max-md:before:bg-canvas max-md:before:content-[''] md:shadow-[0_12px_0_var(--color-canvas)] md:sticky md:bottom-0 md:mt-auto md:pt-2 md:pb-4 md:bg-canvas md:before:absolute md:before:inset-x-0 md:before:bottom-full md:before:h-6 md:before:bg-linear-to-t md:before:from-canvas md:before:to-transparent md:before:content-['']" : "md:static md:z-auto md:pt-7"}`}>
             {/* While the files are sent, the draft is already in the conversation. It comes back if the upload fails. */}
             <Composer prompt={uploading ? "" : prompt} setPrompt={(value) => { setPrompt(value); setActivePreset(undefined); }} style={uploading ? undefined : style} styleSource={uploading ? undefined : styleSource} quality={quality} onQuality={setQuality} files={uploading ? noFiles : files} fileError={fileError} input={input}
               onChooseFiles={() => picker.current?.click()} onDropFiles={addFiles}
@@ -674,15 +683,15 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
               conversation={inChat} canChange={base !== undefined} changeTarget={changeTarget} busy={busy ? (changing ? "change" : "video") : null} onChooseStyle={() => setModal("styles")}
             />
           </div>
-          {!inChat && !onExplore && (
+          {!inChat && !offHome && (
             <div className={signedIn ? "pt-10 md:pt-0" : "pt-[46px] md:pt-0"}>
               <Gallery activePreset={activePreset} onPreset={choosePreset} onViewAll={() => setModal("styles")} selected={style} onSelect={chooseStyle} templates={templates} />
             </div>
           )}
         </div>
-        {!signedIn && tutorialOpen && !onExplore && <Tutorial onOpen={() => setModal("tutorial")} onDismiss={() => setTutorialOpen(false)} />}
+        {!signedIn && tutorialOpen && !offHome && <Tutorial onOpen={() => setModal("tutorial")} onDismiss={() => setTutorialOpen(false)} />}
       </div>
-      {account && !onExplore && (
+      {account && !offHome && (
         <aside id="edit-settings-sidebar" aria-label="Edit settings" className={`hidden shrink-0 overflow-hidden border-l border-white/65 bg-surface motion-safe:transition-[width] motion-safe:duration-300 md:block ${settingsOpen ? "w-[280px]" : "w-[53px]"}`}>
           <div className="flex h-full min-h-0 flex-col px-2 py-2">
             <div className="flex h-9 shrink-0 items-center justify-between">
@@ -719,7 +728,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           className={`fixed inset-y-0 right-auto left-0 m-0! h-dvh max-h-none w-3/4 overflow-hidden rounded-none! p-0 shadow-xl md:hidden ${drawerClosing ? "animate-[sidebar-exit_240ms_ease-in-out_both]" : "motion-safe:animate-[sidebar-enter_300ms_ease-in-out_both]"}`}>
           <h2 id={sidebarTitle} className="sr-only">Sidebar</h2>
           <EditorSidebar scope="mobile-sidebar" brand={brand} email={account.email} name={profile.name} avatar={profile.avatar} onNewVideo={startNewVideo} loggingOut={loggingOut} onAccountAction={(action) => void accountAction(action)} drawer onToggle={dismissDrawer} onProfileOpen={close} newVideoDisabled={uploading} chats={chats} videosStatus={list.status} selectedVideoId={selectedId} onSelectVideo={selectChat} onDeleteVideo={(id) => { close(); askDelete(id); }} onRetryVideos={list.refresh}
-            exploreActive={onExplore} onExploreOpen={close} sharedChats={sharedChats} onShareVideo={(id) => { close(); shareChat(id); }} onUnshareVideo={(id) => { close(); askUnshare(id); }} />
+            exploreActive={onExplore} teamLink={team.role !== null} teamActive={onTeam} onExploreOpen={close} sharedChats={sharedChats} onShareVideo={(id) => { close(); shareChat(id); }} onUnshareVideo={(id) => { close(); askUnshare(id); }} />
         </ModalSurface>
       )}
       {account && modal === "settings" && (
