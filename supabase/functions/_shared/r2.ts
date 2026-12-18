@@ -93,10 +93,11 @@ export function createR2(config: R2Config) {
       await expect(await client.fetch(url, { method: "DELETE" }), [204, 404]);
     },
 
-    // Presigned GET for one object, valid for an hour. The response overrides are part of the signature.
-    async signGet(path: string, options: { filename?: string; contentType?: string } = {}): Promise<string> {
+    // Presigned GET for one object, valid for an hour unless expiresIn (seconds) says otherwise.
+    // The response overrides are part of the signature.
+    async signGet(path: string, options: { filename?: string; contentType?: string; expiresIn?: number } = {}): Promise<string> {
       const url = new URL(objectUrl(path));
-      url.searchParams.set("X-Amz-Expires", "3600");
+      url.searchParams.set("X-Amz-Expires", String(options.expiresIn ?? 3600));
       if (options.filename !== undefined) {
         url.searchParams.set("response-content-disposition", `attachment; filename="${options.filename}"`);
       }

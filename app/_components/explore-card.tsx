@@ -39,28 +39,43 @@ type ExploreCardProps = { item: ExploreItem; onLike: (item: ExploreItem) => void
 
 export function ExploreCard({ item, onLike, onReport }: ExploreCardProps) {
   const box = useRef<HTMLDivElement>(null);
+  const player = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
+  // The video covers the poster once it has a frame to show; an expired or broken link leaves the poster.
+  const [shown, setShown] = useState<"waiting" | "ready" | "failed">("waiting");
   const href = exploreVideoHref(item.id);
+  const src = item.previewUrl ?? item.videoUrl;
 
-  // A muted preview plays while it is on screen on phones, and on hover with a mouse.
+  // The muted video plays while it is on screen on phones, and on hover with a mouse.
   useEffect(() => {
     const element = box.current;
-    if (!item.previewUrl || !element || !window.matchMedia("(pointer: coarse)").matches
+    if (!src || !element || !window.matchMedia("(pointer: coarse)").matches
       || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const observer = new IntersectionObserver(([entry]) => setPlaying(Boolean(entry?.isIntersecting)), { threshold: 0.6 });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [item.previewUrl]);
+  }, [src]);
+
+  useEffect(() => {
+    const video = player.current;
+    if (!video) return;
+    if (playing) video.play().catch(() => {});
+    else video.pause();
+  }, [playing]);
 
   return (
     <article id={`explore-card-${item.id}`} aria-label={item.title} className="group/card flex min-w-0 flex-col gap-2.5">
       <div ref={box} className="relative aspect-[9/16] overflow-hidden rounded-2xl bg-surface"
-        onPointerEnter={(event) => { if (item.previewUrl && event.pointerType === "mouse" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) setPlaying(true); }}
+        onPointerEnter={(event) => { if (src && event.pointerType === "mouse" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) setPlaying(true); }}
         onPointerLeave={(event) => { if (event.pointerType === "mouse") setPlaying(false); }}>
         {/* The title below is the link people read; this one only widens the click target. */}
         <Link href={href} tabIndex={-1} aria-hidden="true" className="absolute inset-0 block">
           <ExplorePoster item={item} className="size-full transition-transform duration-300 group-hover/card:scale-[1.02] motion-reduce:transition-none" />
-          {playing && item.previewUrl && <video aria-hidden="true" src={item.previewUrl} muted autoPlay loop playsInline className="absolute inset-0 size-full object-cover" />}
+          {src && shown !== "failed" && (
+            <video ref={player} aria-hidden="true" tabIndex={-1} src={src} muted loop playsInline preload="metadata"
+              onLoadedData={() => setShown("ready")} onError={() => setShown("failed")}
+              className={`absolute inset-0 size-full object-cover transition-opacity duration-200 motion-reduce:transition-none ${shown === "ready" ? "opacity-100" : "opacity-0"}`} />
+          )}
         </Link>
         <span className="pointer-events-none absolute top-2 left-2 max-w-[calc(100%-3.5rem)] truncate rounded-full bg-white/90 px-2.5 py-1 text-[11px] leading-4 font-medium text-ink shadow-[0_1px_2px_#0000001a]">
           {styleLabel(item.styleId)}

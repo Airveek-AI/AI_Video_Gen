@@ -43,6 +43,7 @@ function fake(overrides = {}) {
     resultFile: async () => ({ path: resultPath, title: "My clip" }),
     answer: async (_userId, _videoId, answers) => answers,
     changeVideo: async () => changedId,
+    useStyle: async () => {},
     ...overrides.db,
   };
   const storage = {
@@ -154,6 +155,25 @@ test("start sent inside a chat passes the chat to the database, so the new video
     assert.deepEqual(response.body, { error: "invalid_request" });
     assert.ok(!refused.log.some((line) => line.startsWith("createVideo|")));
   }
+});
+
+test("start with a style from Explore counts one use of that share after the uploads exist; a failed count does not stop it", async () => {
+  const listed = [{ name: "clip.mp4", size: 25 * MiB, mime: "video/mp4" }];
+  const share = "9b2f4c1e-7d3a-4e5b-8c6d-1a2b3c4d5e6f";
+  const used = fake();
+  assert.equal((await call(used.handler, { action: "start", prompt: "x", style: "daily-diary", styleSource: share, files: listed })).status, 200);
+  const at = used.log.indexOf(`useStyle|${user}|${share}`);
+  assert.ok(at > used.log.findLastIndex((line) => line.startsWith("saveUpload|")), "counted after the uploads were created");
+  const none = fake();
+  assert.equal((await call(none.handler, { action: "start", prompt: "x", style: null, styleSource: null, files: listed })).status, 200);
+  assert.ok(!none.log.some((line) => line.startsWith("useStyle|")));
+  const failing = fake({ db: { useStyle: async () => { throw new Error("db down"); } } });
+  mock.method(console, "error", () => {});
+  assert.equal((await call(failing.handler, { action: "start", prompt: "x", style: null, styleSource: share, files: listed })).status, 200);
+  mock.restoreAll();
+  const bad = fake();
+  assert.deepEqual((await call(bad.handler, { action: "start", prompt: "x", style: null, styleSource: "sample-01", files: listed })).body, { error: "invalid_request" });
+  assert.ok(!bad.log.some((line) => line.startsWith("createVideo|")));
 });
 
 test("start rejects malformed input before any database call", async () => {

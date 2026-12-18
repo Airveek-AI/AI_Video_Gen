@@ -131,6 +131,10 @@ Deno.serve(videoUploadHandler({
       rpcError(error);
       return textOf(data);
     },
+    async useStyle(userId, shareId) {
+      const { error } = await admin.rpc("airveek_explore_use", { p_user: userId, p_share: shareId });
+      rpcError(error);
+    },
     async resultFile(userId, videoId) {
       const { data, error } = await admin.from("airveek_videos").select("title, status, result_path")
         .eq("id", videoId).eq("user_id", userId).maybeSingle();

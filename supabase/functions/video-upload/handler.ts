@@ -33,6 +33,8 @@ export type Database = {
   answer(userId: string, videoId: string, answers: Record<string, string>): Promise<Record<string, string>>;
   // Starts a change from a finished video the user can still change. Returns the new video's id.
   changeVideo(userId: string, videoId: string, text: string): Promise<string>;
+  // "Use this style" from Explore: counts one use of the share (nothing when it is gone or the user's own).
+  useStyle(userId: string, shareId: string): Promise<void>;
 };
 
 export type Dependencies = {
@@ -83,6 +85,11 @@ function qualityOf(value: unknown): Quality {
 
 // The chat an upload is sent in: missing or null (older pages, or a new chat) is none; anything else must be an id.
 function chatOf(value: unknown): string | null {
+  return value === undefined || value === null ? null : uuidOf(value);
+}
+
+// The Explore share whose style the video uses: missing or null is none; anything else must be a share id.
+function styleSourceOf(value: unknown): string | null {
   return value === undefined || value === null ? null : uuidOf(value);
 }
 
@@ -145,6 +152,7 @@ async function removeVideo(deps: Dependencies, userId: string, videoId: string, 
 async function start(deps: Dependencies, userId: string, body: Record<string, unknown>) {
   const { prompt, style, quality, files, chat } = body;
   if (typeof prompt !== "string" || (style !== null && typeof style !== "string") || !Array.isArray(files)) invalid();
+  const styleSource = styleSourceOf(body.styleSource);
   const video = await deps.db.createVideo(userId, prompt, style as string | null, qualityOf(quality), files.map(fileOf), chatOf(chat));
   const created: StoredFile[] = [];
   try {
@@ -160,6 +168,10 @@ async function start(deps: Dependencies, userId: string, body: Record<string, un
       console.error("Video upload cleanup failed");
     }
     throw new Error("unavailable");
+  }
+  // A missed count must not stop the upload.
+  if (styleSource) {
+    await deps.db.useStyle(userId, styleSource).catch(() => console.error("Style use count failed"));
   }
   // The server starts while the files are still uploading.
   deps.wake?.();

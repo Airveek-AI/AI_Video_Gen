@@ -17,3 +17,8 @@ verify_jwt = false
 # The bearer token is checked with Auth inside the function before any upload URL is issued.
 [functions.video-upload]
 verify_jwt = false
+
+# Public: anyone may watch and report. A bearer token, when sent, is checked with Auth inside the function and is
+# required for share, unshare, like, unlike and mine.
+[functions.explore]
+verify_jwt = false

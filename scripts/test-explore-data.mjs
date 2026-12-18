@@ -1,77 +1,88 @@
 import assert from "node:assert/strict";
-import { beforeEach, test } from "node:test";
-import {
-  canShare, CONSENT_VERSION, getExplore, isShared, likesText, likeVideo, listExplore, myShares, reportVideo, sampleItems,
-  setSampleDelay, shareVideo, styleHref, unlikeVideo, unshareVideo, usesText,
-} from "../app/_lib/explore.ts";
+import { afterEach, mock, test } from "node:test";
 
-setSampleDelay(0);
-const video = (videoId, family = videoId) => ({ userId: "user-a", videoId, family, title: "My cooking video", styleId: "secret-recipe", creator: "" });
-beforeEach(async () => {
-  for (const share of await myShares("user-a")) await unshareVideo("user-a", share.id);
+// The client reads its settings when it loads, so they are set before the import.
+process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.example";
+process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "publishable-test-key";
+const {
+  canShare, CONSENT_VERSION, getExplore, isShareId, likesText, listExplore, parseItem, reportVideo, shareVideo, styleHref, usesText,
+} = await import("../app/_lib/explore.ts");
+
+const share = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+const other = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
+const row = (id, styleId = "daily-diary") => ({ id, title: "Morning routine", styleId, creator: "", uses: 3, likes: 2, liked: false, sharedAt: "2026-12-18T09:00:00.123456+00:00" });
+
+// Answers each call to the function in turn and records what was sent.
+function fakeFetch(answers) {
+  const calls = [];
+  mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+    const [status, body] = answers.shift() ?? [500, { error: "unavailable" }];
+    return new Response(body === undefined ? null : JSON.stringify(body), { status });
+  });
+  return calls;
+}
+afterEach(() => mock.restoreAll());
+
+test("signed-out list asks the explore function, then fetches the video links of the page in one call", async () => {
+  const calls = fakeFetch([
+    [200, { items: [row(share), row(other, null)], next: "2026-12-18T09:00:00.123456+00:00" }],
+    [200, { urls: { [share]: "https://r2.example/v.mp4?sig=1", [other]: "javascript:alert(1)" }, expiresIn: 900 }],
+  ]);
+  const page = await listExplore(null);
+  assert.equal(calls[0].url, "https://supabase.example/functions/v1/explore");
+  assert.deepEqual(calls.map((call) => call.body), [{ action: "list" }, { action: "watch", ids: [share, other] }]);
+  assert.equal(calls[0].headers.apikey, "publishable-test-key");
+  assert.equal(calls[0].headers.Authorization, undefined, "no sign-in is sent for a signed-out visitor");
+  assert.equal(page.next, "2026-12-18T09:00:00.123456+00:00");
+  assert.equal(page.items[0].creator, "Airveek creator");
+  assert.equal(page.items[0].posterUrl, "/styles/daily-diary.webp");
+  assert.equal(page.items[0].videoUrl, "https://r2.example/v.mp4?sig=1");
+  assert.equal(page.items[1].posterUrl, null);
+  assert.equal(page.items[1].videoUrl, null, "only https links are played");
 });
 
-test("sample data: 12 items, local posters only, no video files", () => {
-  assert.equal(sampleItems.length, 12);
-  for (const item of sampleItems) {
-    assert.match(item.posterUrl, /^\/styles\/[a-z-]+\.webp$/);
-    assert.equal(item.previewUrl, null);
-    assert.equal(item.liked, false);
-    assert.ok(item.likes >= 0 && item.uses >= 0);
-  }
-  assert.equal(new Set(sampleItems.map((item) => item.id)).size, 12);
+test("the list still shows when the video links are refused, and the next page sends its cursor", async () => {
+  const calls = fakeFetch([[200, { items: [row(share)], next: null }], [429, { error: "rate_limited" }]]);
+  const page = await listExplore(null, "2026-12-18T09:00:00Z");
+  assert.deepEqual(calls[0].body, { action: "list", before: "2026-12-18T09:00:00Z" });
+  assert.equal(page.items[0].videoUrl, null);
+  assert.equal(page.next, null);
 });
 
-test("the consent rule: sharing needs the current consent version", async () => {
+test("a video that is not on Explore is null; a malformed id never reaches the function", async () => {
+  const calls = fakeFetch([[404, { error: "not_found" }]]);
+  assert.equal(await getExplore(share), null);
+  assert.equal(await getExplore("sample-01"), null);
+  assert.equal(calls.length, 1);
+  fakeFetch([[503, { error: "unavailable" }]]);
+  await assert.rejects(getExplore(share), /Couldn’t reach Explore/);
+});
+
+test("reports check the reason and the note before sending, and work signed out", async () => {
+  const calls = fakeFetch([[204]]);
+  await reportVideo(share, "spam", "");
+  assert.deepEqual(calls[0].body, { action: "report", id: share, reason: "spam" });
+  await assert.rejects(reportVideo(share, "boring", ""), /Choose a reason/);
+  await assert.rejects(reportVideo(share, "other", "x".repeat(501)), /500/);
+  fakeFetch([[429, { error: "rate_limited" }]]);
+  await assert.rejects(reportVideo(share, "spam", ""), /Too many tries/);
+});
+
+test("sharing needs the current consent version and a sign-in", async () => {
   assert.equal(canShare(null), false);
   assert.equal(canShare("explore-v0"), false);
   assert.equal(canShare(CONSENT_VERSION), true);
-  await assert.rejects(shareVideo(video("v1"), null), /Tick the box/);
-  await assert.rejects(shareVideo(video("v1"), "explore-v0"), /Tick the box/);
-  assert.deepEqual(await myShares("user-a"), []);
+  const calls = fakeFetch([]);
+  await assert.rejects(shareVideo("user-a", "video-a", null), /Tick the box/);
+  await assert.rejects(shareVideo("user-a", "video-a", CONSENT_VERSION), /Log in again/);
+  assert.equal(calls.length, 0);
 });
 
-test("share shows at once, a newer version replaces the family's share, unshare removes it", async () => {
-  const first = await shareVideo(video("v1", "fam"), CONSENT_VERSION);
-  assert.equal(await isShared("user-a", "v1"), first.id);
-  const item = await getExplore(first.id);
-  assert.equal(item.creator, "Airveek creator");
-  assert.equal(item.posterUrl, "/styles/secret-recipe.webp");
-  assert.equal((await listExplore())[0].id, first.id);
-
-  const second = await shareVideo(video("v2", "fam"), CONSENT_VERSION);
-  assert.equal(await isShared("user-a", "v1"), null);
-  assert.equal(await isShared("user-a", "v2"), second.id);
-  assert.equal(await getExplore(first.id), null);
-  assert.equal((await myShares("user-a")).length, 1);
-
-  await unshareVideo("user-a", second.id);
-  assert.equal(await getExplore(second.id), null);
-  assert.equal((await listExplore()).length, 12);
-});
-
-test("there is no limit on how many videos a user shares", async () => {
-  for (let index = 0; index < 25; index += 1) await shareVideo(video(`v${index}`), CONSENT_VERSION);
-  assert.equal((await myShares("user-a")).length, 25);
-});
-
-test("likes: one per person, a second like changes nothing, unlike removes it", async () => {
-  const id = sampleItems[0].id;
-  const base = sampleItems[0].likes;
-  await likeVideo("user-b", id);
-  await likeVideo("user-b", id);
-  assert.deepEqual([(await getExplore(id, "user-b")).likes, (await getExplore(id, "user-b")).liked], [base + 1, true]);
-  assert.equal((await getExplore(id, "user-c")).liked, false);
-  assert.equal((await getExplore(id)).liked, false);
-  await unlikeVideo("user-b", id);
-  assert.deepEqual([(await getExplore(id, "user-b")).likes, (await getExplore(id, "user-b")).liked], [base, false]);
-  await assert.rejects(likeVideo("", id), /Log in/);
-});
-
-test("reports check the reason and the note length", async () => {
-  await reportVideo(sampleItems[0].id, "spam", "");
-  await assert.rejects(reportVideo(sampleItems[0].id, "boring", ""), /Choose a reason/);
-  await assert.rejects(reportVideo(sampleItems[0].id, "other", "x".repeat(501)), /500/);
+test("items from the function are checked field by field", () => {
+  assert.throws(() => parseItem({ ...row(share), likes: "2" }));
+  assert.throws(() => parseItem(null));
+  assert.equal(parseItem({ ...row(share), creator: "  Maya " }).creator, "Maya");
 });
 
 test("text and links", () => {
@@ -80,6 +91,8 @@ test("text and links", () => {
   assert.equal(usesText(2210), "2.2K uses");
   assert.equal(likesText(0), "");
   assert.equal(likesText(342), "342");
-  assert.equal(styleHref({ id: "sample-01", styleId: "daily-diary" }), "/?style_source=sample-01&style=daily-diary");
-  assert.equal(styleHref({ id: "s", styleId: null }), "/?style_source=s");
+  assert.equal(styleHref({ id: share, styleId: "daily-diary" }), `/?style_source=${share}&style=daily-diary`);
+  assert.equal(styleHref({ id: share, styleId: null }), `/?style_source=${share}`);
+  assert.equal(isShareId(share), true);
+  assert.equal(isShareId("sample-01"), false);
 });

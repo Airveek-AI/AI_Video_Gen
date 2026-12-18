@@ -212,13 +212,15 @@ type SendInput = {
   quality: VideoQuality;
   // The chat the upload is sent in (its first video's id); the new video joins it. None starts a new chat.
   chat?: string;
+  // The Explore share whose style this video uses ("Use this style"); the server counts it as one use.
+  styleSource?: string;
   files: File[];
   signal: AbortSignal;
   onCreated: (id: string) => void;
   onProgress: (progress: number) => void;
 };
 
-export async function sendVideo({ userId, prompt, style, quality, chat, files, signal, onCreated, onProgress }: SendInput): Promise<string> {
+export async function sendVideo({ userId, prompt, style, quality, chat, styleSource, files, signal, onCreated, onProgress }: SendInput): Promise<string> {
   const mimes = files.map((file) => {
     const mime = mediaType(file);
     if (!mime) throw new Error(videoErrorText("invalid_request"));
@@ -232,6 +234,7 @@ export async function sendVideo({ userId, prompt, style, quality, chat, files, s
     style: style ?? null,
     quality,
     ...(chat ? { chat } : {}),
+    ...(styleSource ? { styleSource } : {}),
     files: files.map((file, index) => ({ name: file.name, size: file.size, mime: mimes[index] })),
   }, 30_000));
   onCreated(created.id);

@@ -77,8 +77,16 @@ Set in Supabase for `video-upload` and `delete-account`: `R2_ENDPOINT`, `R2_BUCK
 4. Deploy the `video-upload` and `delete-account` functions.
 5. Start the worker, then publish the frontend.
 
+## Explore
+
+- `explore` (public, `verify_jwt = false`): `list`, `get`, `watch`, `report` work signed out; `share`, `unshare`, `like`, `unlike`, `mine` need a sign-in. Data in `supabase/migrations/20261218090000_airveek_explore.sql`; no new secrets (the network hash key is derived from the service key; R2 and origin settings are the ones above).
+- `watch` signs 15-minute links to the final file of live shares. Limits: 120 `watch` and 5 `report` calls per hour per hashed network, 60 likes per hour per user.
+- 3 reports from different people send a share to review (off Explore). To hide or restore one, in the SQL editor: `update public.airveek_explore_shares set status = 'hidden' | 'live' where id = '…';` (logged in `airveek_explore_events`).
+- A future cold-storage job must skip every video that has a row in `airveek_explore_shares`.
+- Deploy: apply the migration, then deploy `explore` and `video-upload`, then publish the frontend.
+
 ## Checks
 
-- SQL: `psql -v ON_ERROR_STOP=1 -f supabase/tests/videos.sql` (rolls back, synthetic accounts only).
+- SQL: `psql -v ON_ERROR_STOP=1 -f supabase/tests/videos.sql` and `supabase/tests/explore.sql` (roll back, synthetic accounts only).
 - Unit: `pnpm test`. The video handler, account deletion, R2 XML, progress and question tests use fake dependencies.
 - Type check: `deno check` on both functions. In this repo, set `DENO_NO_PACKAGE_JSON=1` so Deno ignores the root `package.json`.

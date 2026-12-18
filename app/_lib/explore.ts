@@ -1,27 +1,27 @@
-// Explore: finished videos that creators chose to share, so others can copy their look.
-// Step 1 runs on sample data only. Step 2 replaces the inside of the exported functions with calls to the
-// `explore` function; the screens do not change. Public ids are share ids, never video or user ids.
+// Explore: finished videos that creators chose to share, so others can watch them and use their style.
+// Every call goes to the `explore` Edge Function. Public ids are share ids, never video or user ids.
+import { getEmailAuth } from "./email-auth.ts";
 
 export const EXPLORE_PATH = "/explore";
 export const EXPLORE_VIDEO_PATH = "/explore/video";
-
-// The one switch: "sample" keeps everything in this file and in this browser. Step 2 adds "live".
-export const EXPLORE_SOURCE: "sample" | "live" = "sample";
 
 export type ExploreItem = {
   id: string;
   title: string;
   styleId: string | null;
   creator: string;
-  // No picture or clip of the video itself exists yet, so cards fall back to the style's poster.
+  // No picture or short clip of the video itself exists yet, so cards show the style's poster under the video.
   posterUrl: string | null;
   previewUrl: string | null;
+  // A short-lived link to the video itself, or null when it could not be fetched.
+  videoUrl: string | null;
   uses: number;
   likes: number;
   // Whether the signed-in viewer likes it. Always false signed out.
   liked: boolean;
   sharedAt: string;
 };
+export type ExplorePage = { items: ExploreItem[]; next: string | null };
 
 // The creator's own share of one video. One per family (the first version and every version made from it).
 export type ExploreShare = { id: string; videoId: string; family: string };
@@ -42,6 +42,9 @@ export const reportReasons = [
 ] as const;
 export type ReportReason = (typeof reportReasons)[number]["id"];
 
+const shareIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isShareId = (value: string) => shareIdPattern.test(value);
+
 export const exploreVideoHref = (id: string) => `${EXPLORE_VIDEO_PATH}?id=${encodeURIComponent(id)}`;
 // "Use this style" starts a new video in the editor with the look of this one.
 export const styleHref = (item: Pick<ExploreItem, "id" | "styleId">) =>
@@ -49,181 +52,178 @@ export const styleHref = (item: Pick<ExploreItem, "id" | "styleId">) =>
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 export const usesText = (uses: number) => `${uses < 1000 ? uses : compact.format(uses)} ${uses === 1 ? "use" : "uses"}`;
+// A like count of 0 shows the heart alone.
+export const likesText = (likes: number) => (likes <= 0 ? "" : likes < 1000 ? String(likes) : compact.format(likes));
 
 // Share is enabled only once the creator ticked the box for the current consent text.
 export const canShare = (consentVersion: string | null) => consentVersion === CONSENT_VERSION;
 
 // ---------------------------------------------------------------------------------------------------------
-// Sample data (Step 1 only). Pictures are the app's own style posters; titles and creators are invented.
+// Calls to the `explore` function.
 
-const day = 24 * 60 * 60 * 1000;
-const sampleRows: [title: string, styleId: string, creator: string, uses: number, likes: number][] = [
-  ["Morning routine tips", "daily-diary", "Maya", 1284, 342],
-  ["Three-minute pasta sauce", "secret-recipe", "Airveek creator", 412, 128],
-  ["How tides really work", "paper-explainer", "Sam", 97, 41],
-  ["Desk setup for small rooms", "desk-how-to", "Leo", 2210, 287],
-  ["Ask me anything: first job", "paper-qa", "Nina", 38, 9],
-  ["Why we sleep less in summer", "quick-class", "Airveek creator", 563, 176],
-  ["A poem about rainy buses", "spoken-word", "Ari", 15, 1],
-  ["Talking budgets with a friend", "studio-chat", "Jo", 1, 0],
-  ["Old games, new tricks", "retro-screen", "Kai", 820, 233],
-  ["Best moments from episode 12", "podcast-cut", "Airveek creator", 146, 57],
-  ["Learn five words a day", "quick-class", "Rae", 0, 3],
-  ["Weekend market haul", "daily-diary", "Maya", 73, 22],
-];
-const sampleStart = Date.UTC(2026, 11, 16, 12);
-export const sampleItems: readonly ExploreItem[] = sampleRows.map(([title, styleId, creator, uses, likes], index) => ({
-  id: `sample-${String(index + 1).padStart(2, "0")}`,
-  title, styleId, creator, uses, likes, liked: false,
-  posterUrl: `/styles/${styleId}.webp`,
-  previewUrl: null,
-  sharedAt: new Date(sampleStart - index * day * 0.75).toISOString(),
-}));
+const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
-// The creator's own shares in sample mode live in this browser only.
-type SampleShare = ExploreShare & { userId: string; item: ExploreItem };
-const storeKey = "airveek.explore.sample";
-const likesKey = "airveek.explore.sampleLikes";
-let memory: SampleShare[] = [];
-// Share ids each user likes.
-let likeMemory: Record<string, string[]> = {};
-let delayMs = 450;
+type Row = Record<string, unknown>;
+const isRecord = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
 
-// Tests run without waiting.
-export function setSampleDelay(ms: number) {
-  delayMs = ms;
-}
-
-function readShares(): SampleShare[] {
-  if (typeof localStorage === "undefined") return memory;
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(storeKey) ?? "[]");
-    return Array.isArray(parsed) ? parsed as SampleShare[] : [];
-  } catch {
-    return [];
+export function exploreErrorText(code: string): string {
+  switch (code) {
+    case "session": return "Log in again to continue.";
+    case "not_found": return "This video isn’t on Explore anymore.";
+    case "not_shareable": return "Only finished videos can be shared.";
+    case "rate_limited": return "Too many tries. Wait a little and try again.";
+    case "invalid_request": return "Something went wrong. Reload the page and try again.";
+    default: return "Couldn’t reach Explore. Check your connection and try again.";
   }
 }
 
-function writeShares(shares: SampleShare[]) {
-  memory = shares;
-  if (typeof localStorage !== "undefined") localStorage.setItem(storeKey, JSON.stringify(shares));
+// The signed-in viewer's access token, or null when this browser has no session for them.
+async function tokenFor(viewer: string | null): Promise<string | null> {
+  if (!viewer) return null;
+  const auth = getEmailAuth()?.auth;
+  if (!auth) return null;
+  const { data } = await auth.getSession();
+  return data.session && data.session.user.id === viewer ? data.session.access_token : null;
 }
 
-function readLikes(): Record<string, string[]> {
-  if (typeof localStorage === "undefined") return likeMemory;
+// `viewer` is sent as a sign-in when given; `needsUser` refuses the call without one.
+async function callExplore(body: Row, viewer: string | null, needsUser = false): Promise<unknown> {
+  if (!url || !publishableKey) throw new Error("Explore isn’t available on this deployment yet.");
+  const token = await tokenFor(viewer);
+  if (needsUser && !token) throw new Error(exploreErrorText("session"));
+  let response: Response;
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(likesKey) ?? "{}");
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, string[]> : {};
+    response = await fetch(`${url}/functions/v1/explore`, {
+      method: "POST",
+      headers: { apikey: publishableKey, "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+      cache: "no-store",
+      credentials: "omit",
+      signal: AbortSignal.timeout(20_000),
+    });
   } catch {
-    return {};
+    throw new Error(exploreErrorText(""));
+  }
+  if (response.status === 204) return undefined;
+  const data: unknown = await response.json().catch(() => null);
+  if (!response.ok) throw Object.assign(new Error(exploreErrorText(isRecord(data) && typeof data.error === "string" ? data.error : "")), {
+    code: isRecord(data) && typeof data.error === "string" ? data.error : "",
+  });
+  return data;
+}
+
+const codeOf = (error: unknown) => (isRecord(error) && typeof error.code === "string" ? error.code : "");
+const badAnswer = () => new Error(exploreErrorText(""));
+
+// Style posters are the app's own files, named by style id.
+const posterOf = (styleId: string | null) => (styleId && /^[a-z0-9-]{1,40}$/.test(styleId) ? `/styles/${styleId}.webp` : null);
+
+export function parseItem(value: unknown): ExploreItem {
+  if (!isRecord(value) || typeof value.id !== "string" || typeof value.title !== "string"
+    || !(value.styleId === null || typeof value.styleId === "string") || typeof value.creator !== "string"
+    || typeof value.uses !== "number" || typeof value.likes !== "number" || typeof value.liked !== "boolean"
+    || typeof value.sharedAt !== "string") throw badAnswer();
+  return {
+    id: value.id, title: value.title, styleId: value.styleId, creator: value.creator.trim() || DEFAULT_CREATOR,
+    posterUrl: posterOf(value.styleId), previewUrl: null, videoUrl: null,
+    uses: value.uses, likes: value.likes, liked: value.liked, sharedAt: value.sharedAt,
+  };
+}
+
+function parseShare(value: unknown): ExploreShare {
+  if (!isRecord(value) || typeof value.id !== "string" || typeof value.videoId !== "string" || typeof value.family !== "string") throw badAnswer();
+  return { id: value.id, videoId: value.videoId, family: value.family };
+}
+
+// Links are https, or plain http only for a local development server.
+function safeUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  try {
+    const parsed = new URL(value);
+    const local = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
+    return parsed.protocol === "https:" || (parsed.protocol === "http:" && local) ? value : null;
+  } catch {
+    return null;
   }
 }
 
-function writeLikes(likes: Record<string, string[]>) {
-  likeMemory = likes;
-  if (typeof localStorage !== "undefined") localStorage.setItem(likesKey, JSON.stringify(likes));
+// Short-lived (15 minute) links to the videos, by share id. Shares that are not live are left out.
+export async function watchLinks(ids: string[]): Promise<Record<string, string>> {
+  const wanted = ids.filter(isShareId);
+  if (wanted.length === 0) return {};
+  const data = await callExplore({ action: "watch", ids: wanted }, null);
+  if (!isRecord(data) || !isRecord(data.urls)) throw badAnswer();
+  const links: Record<string, string> = {};
+  for (const id of wanted) {
+    const link = safeUrl(data.urls[id]);
+    if (link) links[id] = link;
+  }
+  return links;
 }
 
-// The stored count plus every like made in this browser; liked is for the given viewer only.
-function withLikes(item: ExploreItem, viewer: string | null, likes = readLikes()): ExploreItem {
-  const extra = Object.values(likes).filter((ids) => ids.includes(item.id)).length;
-  return { ...item, likes: item.likes + extra, liked: viewer !== null && (likes[viewer] ?? []).includes(item.id) };
+// Videos play when their links come; without links the cards still show.
+async function withVideos(items: ExploreItem[]): Promise<ExploreItem[]> {
+  const links = await watchLinks(items.map((item) => item.id)).catch(() => ({} as Record<string, string>));
+  return items.map((item) => ({ ...item, videoUrl: links[item.id] ?? null }));
 }
 
-// In development, `?explore_state=loading|empty|error` shows that state of the Explore pages.
-type SampleState = "loading" | "empty" | "error" | null;
-function sampleState(): SampleState {
-  if (process.env.NODE_ENV !== "development" || typeof location === "undefined") return null;
-  const state = new URLSearchParams(location.search).get("explore_state");
-  return state === "loading" || state === "empty" || state === "error" ? state : null;
+// Newest first, one page at a time: `before` is the `next` of the page before. The viewer is the signed-in user's id, or null.
+export async function listExplore(viewer: string | null = null, before: string | null = null): Promise<ExplorePage> {
+  const data = await callExplore({ action: "list", ...(before ? { before } : {}) }, viewer);
+  if (!isRecord(data) || !Array.isArray(data.items)) throw badAnswer();
+  return { items: await withVideos(data.items.map(parseItem)), next: typeof data.next === "string" ? data.next : null };
 }
 
-async function wait(): Promise<void> {
-  if (EXPLORE_SOURCE === "live") throw new Error("Explore isn’t connected yet.");
-  const state = sampleState();
-  if (state === "loading") await new Promise<never>(() => {});
-  if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
-  if (state === "error") throw new Error("Couldn’t load Explore.");
-}
-
-const newId = () => globalThis.crypto?.randomUUID?.() ?? `share-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-
-// ---------------------------------------------------------------------------------------------------------
-// The data layer. Step 2 replaces the inside of these functions.
-
-// Newest first. The viewer is the signed-in user's id, or null.
-export async function listExplore(viewer: string | null = null): Promise<ExploreItem[]> {
-  await wait();
-  if (sampleState() === "empty") return [];
-  const likes = readLikes();
-  return [...readShares().map((share) => share.item), ...sampleItems]
-    .sort((a, b) => Date.parse(b.sharedAt) - Date.parse(a.sharedAt))
-    .map((item) => withLikes(item, viewer, likes));
-}
-
-// Null when the video is not on Explore (never shared, removed, or hidden).
+// Null when the video is not on Explore (never shared, removed, or hidden). The video link is fetched separately.
 export async function getExplore(id: string, viewer: string | null = null): Promise<ExploreItem | null> {
-  await wait();
-  const item = readShares().find((share) => share.id === id)?.item ?? sampleItems.find((entry) => entry.id === id);
-  return item ? withLikes(item, viewer) : null;
+  if (!isShareId(id)) return null;
+  try {
+    const data = await callExplore({ action: "get", id }, viewer);
+    if (!isRecord(data)) throw badAnswer();
+    return parseItem(data.item);
+  } catch (error) {
+    if (codeOf(error) === "not_found") return null;
+    throw error;
+  }
 }
 
 // One like per person per video; liking twice changes nothing. Needs a signed-in user.
 export async function likeVideo(userId: string, shareId: string): Promise<void> {
   if (!userId) throw new Error("Log in to like videos.");
-  await wait();
-  const likes = readLikes();
-  const mine = likes[userId] ?? [];
-  if (!mine.includes(shareId)) writeLikes({ ...likes, [userId]: [...mine, shareId] });
+  await callExplore({ action: "like", id: shareId }, userId, true);
 }
 
 export async function unlikeVideo(userId: string, shareId: string): Promise<void> {
   if (!userId) throw new Error("Log in to like videos.");
-  await wait();
-  const likes = readLikes();
-  writeLikes({ ...likes, [userId]: (likes[userId] ?? []).filter((id) => id !== shareId) });
+  await callExplore({ action: "unlike", id: shareId }, userId, true);
 }
 
 export async function myShares(userId: string): Promise<ExploreShare[]> {
-  await wait();
-  return readShares().filter((share) => share.userId === userId).map(({ id, videoId, family }) => ({ id, videoId, family }));
+  const data = await callExplore({ action: "mine" }, userId, true);
+  if (!isRecord(data) || !Array.isArray(data.shares)) throw badAnswer();
+  return data.shares.map(parseShare);
 }
-
-// The share id when this exact video is on Explore.
-export async function isShared(userId: string, videoId: string): Promise<string | null> {
-  return (await myShares(userId)).find((share) => share.videoId === videoId)?.id ?? null;
-}
-
-type ShareInput = { userId: string; videoId: string; family: string; title: string; styleId: string | null; creator: string };
 
 // A newer version replaces the family's share. Refused without the current consent.
-export async function shareVideo(input: ShareInput, consentVersion: string | null): Promise<ExploreShare> {
+export async function shareVideo(userId: string, videoId: string, consentVersion: string | null): Promise<ExploreShare> {
   if (!canShare(consentVersion)) throw new Error("Tick the box to share your video.");
-  await wait();
-  const shares = readShares();
-  const others = shares.filter((share) => !(share.userId === input.userId && share.family === input.family));
-  const id = newId();
-  const title = input.title.trim().slice(0, 80) || "Untitled video";
-  const item: ExploreItem = {
-    id, title, styleId: input.styleId, creator: input.creator.trim() || DEFAULT_CREATOR,
-    posterUrl: input.styleId ? `/styles/${input.styleId}.webp` : null, previewUrl: null, uses: 0, likes: 0, liked: false, sharedAt: new Date().toISOString(),
-  };
-  writeShares([{ id, videoId: input.videoId, family: input.family, userId: input.userId, item }, ...others]);
-  return { id, videoId: input.videoId, family: input.family };
+  const data = await callExplore({ action: "share", video: videoId, consent: consentVersion }, userId, true);
+  if (!isRecord(data)) throw badAnswer();
+  return parseShare(data.share);
 }
 
 // Gone from Explore at once.
 export async function unshareVideo(userId: string, shareId: string): Promise<void> {
-  await wait();
-  writeShares(readShares().filter((share) => !(share.userId === userId && share.id === shareId)));
+  await callExplore({ action: "unshare", id: shareId }, userId, true);
 }
 
-// Works signed out. Sample mode keeps nothing.
-export async function reportVideo(shareId: string, reason: ReportReason, note: string): Promise<void> {
+// Works signed out. A signed-in report names the reporter, so it counts once.
+export async function reportVideo(shareId: string, reason: ReportReason, note: string, viewer: string | null = null): Promise<void> {
   if (!reportReasons.some((item) => item.id === reason)) throw new Error("Choose a reason.");
   if (Array.from(note).length > MAX_REPORT_NOTE) throw new Error(`Keep your note to ${MAX_REPORT_NOTE} characters or less.`);
-  if (!shareId) throw new Error("This video isn’t on Explore anymore.");
-  await wait();
+  if (!isShareId(shareId)) throw new Error(exploreErrorText("not_found"));
+  await callExplore({ action: "report", id: shareId, reason, ...(note ? { note } : {}) }, viewer);
 }
 
 // The one-line nudge to share shows once per family.
@@ -242,6 +242,3 @@ export function dismissNudge(family: string) {
     // Private browsing may refuse storage; the nudge just shows again next time.
   }
 }
-
-// A like count of 0 shows the heart alone.
-export const likesText = (likes: number) => (likes <= 0 ? "" : likes < 1000 ? String(likes) : compact.format(likes));

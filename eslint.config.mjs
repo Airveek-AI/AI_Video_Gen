@@ -6,5 +6,5 @@ export default defineConfig(
   ...coreWebVitals,
   ...typescript,
   { files: ["**/*.ts", "**/*.tsx"], rules: { "@typescript-eslint/no-explicit-any": "error" } },
-  globalIgnores([".next/**", "out/**", "next-env.d.ts"]),
+  globalIgnores([".next/**", "out/**", "next-env.d.ts", ".claude/**"]),
 );

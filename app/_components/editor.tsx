@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { presets, styles, tutorialUrl, type VideoStyle } from "../_lib/editor-data";
-import { dismissNudge, EXPLORE_PATH, EXPLORE_VIDEO_PATH, getExplore, myShares, shareVideo, unshareVideo, type ExploreShare } from "../_lib/explore";
+import { dismissNudge, EXPLORE_PATH, EXPLORE_VIDEO_PATH, getExplore, isShareId, myShares, shareVideo, unshareVideo, type ExploreShare } from "../_lib/explore";
 import { fileKey, isMedia } from "../_lib/media";
 import { checkDraft, isActive, MAX_CHANGE, mediaType, videoErrorText, type VideoQuality } from "../_lib/video-rules";
 import { branchOf, changeBase, chatDefaults, chatIdOf, chatsOf } from "../_lib/video-chats";
@@ -259,6 +259,12 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     setTouched(true);
     setConversation(undefined);
     setStyle(styles.find((item) => item.id === styleId));
+    // An old or broken link still picks the style; only a real share is counted as a use.
+    if (!isShareId(source)) {
+      setStyleSource(undefined);
+      router.replace("/", { scroll: false });
+      return;
+    }
     setStyleSource({ id: source, title: null, removed: false });
     getExplore(source).then(
       (item) => setStyleSource((current) => current?.id === source ? { id: source, title: item?.title ?? null, removed: !item } : current),
@@ -436,6 +442,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     try {
       await sendVideo({
         userId: account.id, prompt, style: style?.id, quality, chat, files, signal: controller.signal,
+        styleSource: style && styleSource && !styleSource.removed ? styleSource.id : undefined,
         onCreated: (id) => {
           createdId = id;
           setUploadingId(id);
@@ -482,7 +489,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     if (!account) throw new Error("Log in to share your video.");
     const owner = account.id;
     const family = chatIdOf(video);
-    const share = await shareVideo({ userId: owner, videoId: video.id, family, title: video.title, styleId: video.style, creator: profile.name }, consentVersion);
+    const share = await shareVideo(owner, video.id, consentVersion);
     dismissNudge(family);
     setShares((previous) => ({ owner, list: [share, ...(previous?.owner === owner ? previous.list.filter((item) => item.family !== family) : [])] }));
     return share.id;

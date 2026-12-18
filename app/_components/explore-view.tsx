@@ -1,11 +1,11 @@
-import { ArrowLeft, Flag, Play } from "lucide-react";
+import { ArrowLeft, Flag } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { styles } from "../_lib/editor-data";
 import {
   EXPLORE_PATH, getExplore, likeVideo, listExplore, MAX_REPORT_NOTE, reportReasons, reportVideo, unlikeVideo, styleHref, usesText,
-  type ExploreItem, type ReportReason,
+  watchLinks, type ExploreItem, type ExplorePage, type ReportReason,
 } from "../_lib/explore";
 import { Dialog } from "./dialog";
 import { ExploreCard, ExploreCardSkeleton, ExplorePoster, LikeButton, styleLabel } from "./explore-card";
@@ -65,7 +65,7 @@ export function ExploreView({ view, viewer, active, onNeedLogin }: ExploreViewPr
       {view === "list"
         ? <ExploreList viewer={viewer} onNeedLogin={onNeedLogin} onReport={setReporting} />
         : <Suspense fallback={<VideoSkeleton />}><ExploreVideo viewer={viewer} onNeedLogin={onNeedLogin} onReport={setReporting} /></Suspense>}
-      {reporting && <ReportDialog item={reporting} onClose={() => setReporting(undefined)} />}
+      {reporting && <ReportDialog item={reporting} viewer={viewer} onClose={() => setReporting(undefined)} />}
     </div>
   );
 }
@@ -73,10 +73,11 @@ export function ExploreView({ view, viewer, active, onNeedLogin }: ExploreViewPr
 type PartProps = { viewer: string | null; onNeedLogin: () => void; onReport: (item: ExploreItem) => void };
 
 function ExploreList({ viewer, onNeedLogin, onReport }: PartProps) {
-  const [load, setLoad] = useState<Load<ExploreItem[]>>({ status: "loading" });
+  const [load, setLoad] = useState<Load<ExplorePage>>({ status: "loading" });
   const [round, setRound] = useState(0);
+  const [more, setMore] = useState<"idle" | "loading" | "error">("idle");
   const update = useCallback((id: string, change: (item: ExploreItem) => ExploreItem) => setLoad((current) =>
-    current.status === "ready" ? { ...current, data: current.data.map((item) => item.id === id ? change(item) : item) } : current), []);
+    current.status === "ready" ? { ...current, data: { ...current.data, items: current.data.items.map((item) => item.id === id ? change(item) : item) } } : current), []);
   const { takePending, onLike } = useLikes(viewer, onNeedLogin, update);
 
   useEffect(() => {
@@ -88,6 +89,22 @@ function ExploreList({ viewer, onNeedLogin, onReport }: PartProps) {
       .then((data) => { if (alive) setLoad({ status: "ready", data }); }, () => { if (alive) setLoad({ status: "error" }); });
     return () => { alive = false; };
   }, [viewer, round, takePending]);
+
+  async function showMore() {
+    if (load.status !== "ready" || !load.data.next || more === "loading") return;
+    setMore("loading");
+    try {
+      const page = await listExplore(viewer, load.data.next);
+      setLoad((current) => {
+        if (current.status !== "ready") return current;
+        const known = new Set(current.data.items.map((item) => item.id));
+        return { status: "ready", data: { items: [...current.data.items, ...page.items.filter((item) => !known.has(item.id))], next: page.next } };
+      });
+      setMore("idle");
+    } catch {
+      setMore("error");
+    }
+  }
 
   return (
     <>
@@ -106,15 +123,24 @@ function ExploreList({ viewer, onNeedLogin, onReport }: PartProps) {
           <button id={retryId} type="button" className={`${pill} bg-white hover:bg-line`} onClick={() => { setLoad({ status: "loading" }); setRound((value) => value + 1); }}>Retry</button>
         </div>
       )}
-      {load.status === "ready" && load.data.length === 0 && (
+      {load.status === "ready" && load.data.items.length === 0 && (
         <div className="flex flex-col items-center gap-3 rounded-2xl bg-surface px-6 py-16 text-center">
           <p className="text-sm">No videos yet. Share yours and be first.</p>
           <Link id="explore-empty-new" href="/" className={`${pill} bg-brand text-brand-ink hover:bg-brand-hover`}>Make a video</Link>
         </div>
       )}
-      {load.status === "ready" && load.data.length > 0 && (
+      {load.status === "ready" && load.data.items.length > 0 && (
         <div id="explore-grid" className={gridClass}>
-          {load.data.map((item) => <ExploreCard key={item.id} item={item} onLike={onLike} onReport={onReport} />)}
+          {load.data.items.map((item) => <ExploreCard key={item.id} item={item} onLike={onLike} onReport={onReport} />)}
+        </div>
+      )}
+      {load.status === "ready" && load.data.next && (
+        <div className="mt-8 flex flex-col items-center gap-2">
+          {more === "error" && <p role="alert" className="text-sm text-red-700">Couldn’t load more videos.</p>}
+          <button id="explore-show-more" type="button" disabled={more === "loading"} onClick={() => void showMore()}
+            className={`${pill} bg-surface hover:bg-line disabled:opacity-60`}>
+            {more === "loading" ? "Loading…" : more === "error" ? "Try again" : "Show more"}
+          </button>
         </div>
       )}
     </>
@@ -122,6 +148,48 @@ function ExploreList({ viewer, onNeedLogin, onReport }: PartProps) {
 }
 
 type VideoData = { item: ExploreItem | null; more: ExploreItem[] };
+
+// The video itself. Its link lasts 15 minutes, so a failed load fetches a fresh one once.
+function ExplorePlayer({ item }: { item: ExploreItem }) {
+  const [link, setLink] = useState<{ id: string; url: string | null; failed: boolean; retried: boolean }>();
+  const current = link?.id === item.id ? link : undefined;
+
+  useEffect(() => {
+    let alive = true;
+    watchLinks([item.id]).then(
+      (links) => { if (alive) setLink({ id: item.id, url: links[item.id] ?? null, failed: !links[item.id], retried: false }); },
+      () => { if (alive) setLink({ id: item.id, url: null, failed: true, retried: false }); },
+    );
+    return () => { alive = false; };
+  }, [item.id]);
+
+  function onError() {
+    if (!current || current.retried) {
+      setLink({ id: item.id, url: null, failed: true, retried: true });
+      return;
+    }
+    watchLinks([item.id]).then(
+      (links) => setLink({ id: item.id, url: links[item.id] ?? null, failed: !links[item.id], retried: true }),
+      () => setLink({ id: item.id, url: null, failed: true, retried: true }),
+    );
+  }
+
+  return (
+    <div className="relative mx-auto aspect-[9/16] w-full max-w-[min(100%,calc(60dvh*9/16))] overflow-hidden rounded-2xl bg-ink md:max-w-none">
+      {current?.url ? (
+        <video id="explore-player" key={current.url} src={current.url} controls playsInline preload="metadata" aria-label={item.title}
+          poster={item.posterUrl ?? undefined} onError={onError} className="size-full bg-black object-contain" />
+      ) : (
+        <>
+          <ExplorePoster item={item} className="size-full opacity-90" />
+          {current?.failed && (
+            <p role="status" className="absolute inset-x-4 bottom-4 rounded-full bg-black/60 px-3 py-1.5 text-center text-xs text-white backdrop-blur-sm">Couldn’t load this video. Try again later.</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
 
 function ExploreVideo({ viewer, onNeedLogin, onReport }: PartProps) {
   const id = useSearchParams().get("id") ?? "";
@@ -140,10 +208,10 @@ function ExploreVideo({ viewer, onNeedLogin, onReport }: PartProps) {
     const liking = viewer ? takePending() : null;
     (viewer && liking && !liking.liked ? likeVideo(viewer, liking.id).catch(() => {}) : Promise.resolve())
       .then(() => Promise.all([getExplore(id, viewer), listExplore(viewer)]))
-      .then(([item, all]) => {
+      .then(([item, page]) => {
         if (!alive) return;
         // More of the same style first, then the newest others.
-        const others = all.filter((entry) => entry.id !== id);
+        const others = page.items.filter((entry) => entry.id !== id);
         const more = [...others.filter((entry) => item && entry.styleId === item.styleId), ...others.filter((entry) => !item || entry.styleId !== item.styleId)].slice(0, 4);
         setLoad({ status: "ready", id, data: { item, more } });
       }, () => { if (alive) setLoad({ status: "error", id }); });
@@ -180,14 +248,7 @@ function ExploreVideo({ viewer, onNeedLogin, onReport }: PartProps) {
     <>
       {back}
       <article aria-labelledby={headingId} className="mt-3 grid gap-6 md:mt-4 md:grid-cols-[minmax(0,340px)_minmax(0,1fr)] md:gap-10">
-        <div className="relative mx-auto aspect-[9/16] w-full max-w-[min(100%,calc(60dvh*9/16))] overflow-hidden rounded-2xl bg-ink md:max-w-none">
-          <ExplorePoster item={item} className="size-full opacity-90" />
-          {/* No video file exists in sample mode; the player takes this place in step 2. */}
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/25 text-white">
-            <span className="grid size-14 place-items-center rounded-full bg-black/55 pl-1 backdrop-blur-sm"><Play aria-hidden="true" size={24} className="fill-current" /></span>
-            <span className="rounded-full bg-black/55 px-3 py-1 text-xs backdrop-blur-sm">Sample preview, no video yet</span>
-          </div>
-        </div>
+        <ExplorePlayer item={item} />
         <div className="flex min-w-0 flex-col gap-5 md:pt-2">
           <div className="flex flex-col gap-3">
             <span className="flex h-8 items-center gap-2 self-start rounded-full bg-surface py-1 pr-3 pl-1 text-[13px]">
@@ -231,7 +292,7 @@ function VideoSkeleton() {
   );
 }
 
-function ReportDialog({ item, onClose }: { item: ExploreItem; onClose: () => void }) {
+function ReportDialog({ item, viewer, onClose }: { item: ExploreItem; viewer: string | null; onClose: () => void }) {
   const [reason, setReason] = useState<ReportReason>();
   const [note, setNote] = useState("");
   const [state, setState] = useState<"form" | "sending" | "done">("form");
@@ -243,7 +304,7 @@ function ReportDialog({ item, onClose }: { item: ExploreItem; onClose: () => voi
     setState("sending");
     setError("");
     try {
-      await reportVideo(item.id, reason, note.trim());
+      await reportVideo(item.id, reason, note.trim(), viewer);
       setState("done");
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Couldn’t send your report. Try again.");
