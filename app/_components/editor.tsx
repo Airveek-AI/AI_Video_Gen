@@ -1,9 +1,11 @@
 "use client";
 
-import { PanelLeft, Zap } from "lucide-react";
+import { Compass, PanelLeft, Zap } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { presets, tutorialUrl, type VideoStyle } from "../_lib/editor-data";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { presets, styles, tutorialUrl, type VideoStyle } from "../_lib/editor-data";
+import { dismissNudge, EXPLORE_PATH, EXPLORE_VIDEO_PATH, getExplore, myShares, shareVideo, unshareVideo, type ExploreShare } from "../_lib/explore";
 import { fileKey, isMedia } from "../_lib/media";
 import { checkDraft, isActive, MAX_CHANGE, mediaType, videoErrorText, type VideoQuality } from "../_lib/video-rules";
 import { branchOf, changeBase, chatIdOf, chatsOf } from "../_lib/video-chats";
@@ -16,6 +18,8 @@ import { Composer } from "./composer";
 import { CreditsBalance } from "./credits-balance";
 import { Dialog, ModalSurface } from "./dialog";
 import { EditorSidebar } from "./editor-sidebar";
+import { ExploreView } from "./explore-view";
+import { ShareDialog, UnshareDialog } from "./share-dialog";
 import { AllStyles, Gallery } from "./style-gallery";
 import { Tutorial } from "./tutorial";
 import { UpgradeModal } from "./upgrade-modal";
@@ -31,6 +35,20 @@ const noFiles: File[] = [];
 const withLocal = (live: Video, local?: Turn): Turn => ({ ...live, key: local?.key ?? live.id, seconds: local?.seconds, previewFile: local?.previewFile });
 const changeTurnOf = (previous: Conversation | undefined, owner: string, key: string, change: (item: Turn) => Turn): Conversation | undefined =>
   previous?.owner === owner ? { ...previous, turns: previous.turns.map((item) => (item.key === key ? change(item) : item)) } : previous;
+const noShares: ExploreShare[] = [];
+type StyleSource = { id: string; title: string | null; removed: boolean };
+
+// "Use this style" on Explore opens the editor with `?style_source=<shareId>&style=<styleId>`.
+function StyleSourceReader({ onFound }: { onFound: (source: string, styleId: string | null) => void }) {
+  const params = useSearchParams();
+  const source = params.get("style_source");
+  const styleId = params.get("style");
+  useEffect(() => {
+    if (source) onFound(source, styleId);
+  }, [source, styleId, onFound]);
+  return null;
+}
+
 const pillClass = "inline-flex h-10 items-center justify-center rounded-full px-4 text-[13px] font-medium whitespace-nowrap";
 const brandClass = "bg-brand text-brand-ink hover:bg-brand-hover";
 
@@ -38,6 +56,11 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const [prompt, setPrompt] = useState("");
   const [activePreset, setActivePreset] = useState<string>();
   const [style, setStyle] = useState<VideoStyle>();
+  const [styleSource, setStyleSource] = useState<StyleSource>();
+  const router = useRouter();
+  const path = usePathname().replace(/\/$/, "");
+  const exploreView = path === EXPLORE_PATH ? "list" : path === EXPLORE_VIDEO_PATH ? "video" : null;
+  const onExplore = exploreView !== null;
   const [quality, setQuality] = useState<VideoQuality>("normal");
   const [files, setFiles] = useState<File[]>([]);
   const [fileError, setFileError] = useState("");
@@ -91,7 +114,13 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const base = changeBase(shown, uploading);
   const changing = shown.some((turn) => turn.parent !== null && isActive(turn.status));
   const busy = shown.some((turn) => isActive(turn.status));
-  const selectedId = inChat ? openRoot : undefined;
+  const selectedId = inChat && !onExplore ? openRoot : undefined;
+  // The creator's videos on Explore, one per chat.
+  const [shares, setShares] = useState<{ owner: string; list: ExploreShare[] }>();
+  const shareList = shares && shares.owner === accountId ? shares.list : noShares;
+  const sharedChats = useMemo(() => new Set(shareList.map((share) => share.family)), [shareList]);
+  const [shareTarget, setShareTarget] = useState<{ owner: string; video: Video; replacing: boolean }>();
+  const [unshareTarget, setUnshareTarget] = useState<{ owner: string; share: ExploreShare }>();
   const [pendingDelete, setPendingDelete] = useState<{ owner: string; id: string }>();
   const deleteTarget = pendingDelete?.owner === accountId ? pendingDelete : undefined;
   const deleteVersions = deleteTarget ? branchOf(videos, deleteTarget.id).length - 1 : 0;
@@ -137,6 +166,13 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     const top = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 24;
     scroller.scrollTo({ top });
   }, [lastId, inChat]);
+
+  useEffect(() => {
+    if (!accountId) return;
+    let alive = true;
+    myShares(accountId).then((list) => { if (alive) setShares({ owner: accountId, list }); }, () => {});
+    return () => { alive = false; };
+  }, [accountId]);
 
   // An account change or sign-out must not keep uploading into the previous account.
   useEffect(() => {
@@ -216,9 +252,22 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     });
   }
 
+  const applyStyleSource = useCallback((source: string, styleId: string | null) => {
+    setTouched(true);
+    setConversation(undefined);
+    setStyle(styles.find((item) => item.id === styleId));
+    setStyleSource({ id: source, title: null, removed: false });
+    getExplore(source).then(
+      (item) => setStyleSource((current) => current?.id === source ? { id: source, title: item?.title ?? null, removed: !item } : current),
+      () => {},
+    );
+    router.replace("/", { scroll: false });
+  }, [router]);
+
   function chooseStyle(item: VideoStyle) {
     if (uploading) return;
     setTouched(true);
+    setStyleSource(undefined);
     setStyle((current) => current?.id === item.id ? undefined : item);
     setModal(null);
     focusComposer(true);
@@ -236,6 +285,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     setPrompt("");
     setActivePreset(undefined);
     setStyle(undefined);
+    setStyleSource(undefined);
     setFiles([]);
     setFileError("");
   }
@@ -247,6 +297,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     resetDraft();
     setConversation(undefined);
     setModal(null);
+    if (onExplore) router.push("/");
     pageScroll.current?.scrollTo({ top: 0 });
     focusComposer();
   }
@@ -264,6 +315,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       document.getElementById(`chat-turn-${chat.newest.id}`)?.scrollIntoView({ block: "nearest" });
     }
     setModal(null);
+    if (onExplore) router.push("/");
   }
 
   // Videos that were deleted leave the open chat and the list at once.
@@ -400,6 +452,50 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
 
   const close = () => setModal(null);
 
+  function openShare(video: Video) {
+    if (!accountId) return;
+    const familyShare = shareList.find((share) => share.family === chatIdOf(video));
+    setShareTarget({ owner: accountId, video, replacing: Boolean(familyShare && familyShare.videoId !== video.id) });
+  }
+
+  function askUnshare(family: string) {
+    const share = shareList.find((item) => item.family === family);
+    if (accountId && share) setUnshareTarget({ owner: accountId, share });
+  }
+
+  async function confirmShare(video: Video, consentVersion: string) {
+    if (!account) throw new Error("Log in to share your video.");
+    const owner = account.id;
+    const family = chatIdOf(video);
+    const share = await shareVideo({ userId: owner, videoId: video.id, family, title: video.title, styleId: video.style, creator: profile.name }, consentVersion);
+    dismissNudge(family);
+    setShares((previous) => ({ owner, list: [share, ...(previous?.owner === owner ? previous.list.filter((item) => item.family !== family) : [])] }));
+    return share.id;
+  }
+
+  async function confirmUnshare(owner: string, share: ExploreShare) {
+    await unshareVideo(owner, share.id);
+    setShares((previous) => previous?.owner === owner ? { owner, list: previous.list.filter((item) => item.id !== share.id) } : previous);
+  }
+
+  // Share controls for a finished video in the open chat.
+  function exploreFor(turn: Turn) {
+    if (!accountId || turn.id === PENDING_ID) return undefined;
+    const family = chatIdOf(turn);
+    const familyShare = shareList.find((share) => share.family === family);
+    return {
+      shareId: familyShare?.videoId === turn.id ? familyShare.id : null,
+      familyShared: familyShare !== undefined,
+      onShare: () => openShare(turn),
+      onUnshare: () => askUnshare(family),
+    };
+  }
+
+  function shareChat(id: string) {
+    const video = chats.find((chat) => chat.id === id)?.videos.findLast((item) => item.status === "done");
+    if (video) openShare(video);
+  }
+
   function askDelete(id: string) {
     if (!accountId) return;
     setDeleteError("");
@@ -446,7 +542,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     <div id="video-editor" ref={shell} className="relative flex h-dvh min-h-0 overflow-hidden [--dock-offset:calc(max(1rem,env(safe-area-inset-bottom))+var(--keyboard-inset,0px))]">
       {account && (
         <aside id="sidebar" aria-label="Sidebar" className={`hidden shrink-0 border-r border-white/65 motion-safe:transition-[width] motion-safe:duration-300 md:block ${sidebarCollapsed ? "w-[53px]" : "w-[289px]"}`}>
-          <EditorSidebar scope="sidebar" brand={brand} email={account.email} name={profile.name} avatar={profile.avatar} onNewVideo={startNewVideo} loggingOut={loggingOut} onAccountAction={(action) => void accountAction(action)} collapsed={sidebarCollapsed} newVideoDisabled={uploading} chats={chats} videosStatus={list.status} selectedVideoId={selectedId} onSelectVideo={selectChat} onDeleteVideo={askDelete} onRetryVideos={list.refresh} onToggle={() => setSidebarCollapsed((collapsed) => !collapsed)} />
+          <EditorSidebar scope="sidebar" brand={brand} email={account.email} name={profile.name} avatar={profile.avatar} onNewVideo={startNewVideo} loggingOut={loggingOut} onAccountAction={(action) => void accountAction(action)} collapsed={sidebarCollapsed} newVideoDisabled={uploading} chats={chats} videosStatus={list.status} selectedVideoId={selectedId} onSelectVideo={selectChat} onDeleteVideo={askDelete} onRetryVideos={list.refresh} onToggle={() => setSidebarCollapsed((collapsed) => !collapsed)}
+            exploreActive={onExplore} sharedChats={sharedChats} onShareVideo={shareChat} onUnshareVideo={askUnshare} />
         </aside>
       )}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -458,13 +555,17 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
               </button>
               <span className="[&_svg]:h-[17px] [&_svg]:w-[104px]">{brand}</span>
             </div>
-            {inChat && shown[0] && <p id="chat-title" className="hidden min-w-0 max-w-[50%] truncate text-sm md:block">{shown[0].title}</p>}
+            {inChat && !onExplore && shown[0] && <p id="chat-title" className="hidden min-w-0 max-w-[50%] truncate text-sm md:block">{shown[0].title}</p>}
             <button id="open-upgrade" type="button" onClick={() => setModal("upgrade")} className="ml-auto inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-[13px]/4 font-normal whitespace-nowrap text-[oklch(0.681_0.162_75.834)] transition-colors hover:bg-amber-100/60">
               <Zap aria-hidden="true" size={16} className="fill-amber-400 stroke-amber-400" /> Upgrade
             </button>
           </> : <>
             <Link id="editor-home-link" href="/" aria-label="Back to home" className="[&_svg]:w-[117px]">{brand}</Link>
             <div className="flex items-center gap-2 md:gap-3">
+              <Link id="explore-link-header" href={EXPLORE_PATH} aria-label="Explore" aria-current={onExplore ? "page" : undefined}
+                className={`${pillClass} gap-1.5 max-md:size-10 max-md:px-0 ${onExplore ? "bg-surface" : "hover:bg-surface"}`}>
+                <Compass aria-hidden="true" size={16} className="shrink-0" /><span aria-hidden="true" className="max-md:hidden">Explore</span>
+              </Link>
               <button id="open-login" type="button" className={`${pillClass} bg-surface hover:bg-line`} onClick={() => setModal("login")}>Log in</button>
               <button id="open-signup" type="button" className={`${pillClass} ${brandClass}`} onClick={() => setModal("signup")}>Sign up</button>
             </div>
@@ -479,6 +580,9 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           tabIndex={0}
           className="relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-none outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-ink pb-[calc(var(--composer-height,113px)+var(--dock-offset)+1rem)] [scrollbar-width:none] md:pb-0 md:[scrollbar-gutter:stable_both-edges] md:[scrollbar-width:auto]"
         >
+          {exploreView ? (
+            <ExploreView view={exploreView} viewer={accountId ?? null} active={active} onNeedLogin={() => setModal("signup")} />
+          ) : (
           <div id="editor-main" role={active ? "main" : undefined} aria-labelledby={active ? (inChat ? "chat-heading" : "editor-heading") : undefined}
             className={`relative mx-auto flex w-full max-w-[800px] shrink-0 flex-col px-4 ${inChat ? "pt-6 pb-8 md:pt-10" : "pt-6 md:pt-[14vh]"}`}>
             {inChat && accountId ? (
@@ -491,28 +595,31 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
                 answers={answers}
                 onAnswer={answerQuestion}
                 onDelete={askDelete}
+                exploreFor={exploreFor}
               />
             ) : (
               <h1 id="editor-heading" className={`mx-auto max-w-60 text-center text-[28px] leading-none font-medium tracking-[-0.03em] text-balance md:max-w-none md:text-[32px] md:leading-[1.05] ${signedIn ? "" : "md:whitespace-nowrap"}`}>Create a <em className="font-normal not-italic">video</em> worth posting</h1>
             )}
           </div>
-          <div ref={composerDock} id="composer-dock" className={`fixed right-4 bottom-(--dock-offset) left-[18px] z-20 md:right-auto md:left-auto md:mx-auto md:w-full md:max-w-[800px] md:px-4 ${inChat ? "max-md:before:absolute max-md:before:-inset-x-5 max-md:before:top-6 max-md:before:-bottom-10 max-md:before:-z-10 max-md:before:bg-canvas max-md:before:content-[''] md:shadow-[0_12px_0_var(--color-canvas)] md:sticky md:bottom-0 md:mt-auto md:pt-2 md:pb-4 md:bg-canvas md:before:absolute md:before:inset-x-0 md:before:bottom-full md:before:h-6 md:before:bg-linear-to-t md:before:from-canvas md:before:to-transparent md:before:content-['']" : "md:static md:z-auto md:pt-7"}`}>
+          )}
+          {!onExplore && <Suspense fallback={null}><StyleSourceReader onFound={applyStyleSource} /></Suspense>}
+          <div ref={composerDock} id="composer-dock" className={`${onExplore ? "hidden " : ""}fixed right-4 bottom-(--dock-offset) left-[18px] z-20 md:right-auto md:left-auto md:mx-auto md:w-full md:max-w-[800px] md:px-4 ${inChat ? "max-md:before:absolute max-md:before:-inset-x-5 max-md:before:top-6 max-md:before:-bottom-10 max-md:before:-z-10 max-md:before:bg-canvas max-md:before:content-[''] md:shadow-[0_12px_0_var(--color-canvas)] md:sticky md:bottom-0 md:mt-auto md:pt-2 md:pb-4 md:bg-canvas md:before:absolute md:before:inset-x-0 md:before:bottom-full md:before:h-6 md:before:bg-linear-to-t md:before:from-canvas md:before:to-transparent md:before:content-['']" : "md:static md:z-auto md:pt-7"}`}>
             {/* While the files are sent, the draft is already in the conversation. It comes back if the upload fails. */}
-            <Composer prompt={uploading ? "" : prompt} setPrompt={(value) => { setPrompt(value); setActivePreset(undefined); }} style={uploading ? undefined : style} quality={quality} onQuality={setQuality} files={uploading ? noFiles : files} fileError={fileError} input={input}
+            <Composer prompt={uploading ? "" : prompt} setPrompt={(value) => { setPrompt(value); setActivePreset(undefined); }} style={uploading ? undefined : style} styleSource={uploading ? undefined : styleSource} quality={quality} onQuality={setQuality} files={uploading ? noFiles : files} fileError={fileError} input={input}
               onChooseFiles={() => picker.current?.click()} onDropFiles={addFiles}
-              onRemoveStyle={() => { setStyle(undefined); focusComposer(); }}
+              onRemoveStyle={() => { setStyle(undefined); setStyleSource(undefined); focusComposer(); }}
               onRemoveFile={(file) => setFiles((items) => items.filter((entry) => fileKey(entry) !== fileKey(file)))}
               uploadProgress={uploadProgress} onCancelUpload={() => uploadController.current?.abort()} onSend={(seconds) => void send(seconds)}
               conversation={inChat} canChange={base !== undefined} busy={busy ? (changing ? "change" : "video") : null} onChooseStyle={() => setModal("styles")}
             />
           </div>
-          {!inChat && (
+          {!inChat && !onExplore && (
             <div className={signedIn ? "pt-10 md:pt-0" : "pt-[46px] md:pt-0"}>
               <Gallery activePreset={activePreset} onPreset={choosePreset} onViewAll={() => setModal("styles")} selected={style} onSelect={chooseStyle} />
             </div>
           )}
         </div>
-        {!signedIn && tutorialOpen && <Tutorial onOpen={() => setModal("tutorial")} onDismiss={() => setTutorialOpen(false)} />}
+        {!signedIn && tutorialOpen && !onExplore && <Tutorial onOpen={() => setModal("tutorial")} onDismiss={() => setTutorialOpen(false)} />}
       </div>
       <input id="attachment-picker" hidden ref={picker} type="file" multiple accept="video/*,audio/*,image/*" onChange={(event) => { addFiles(event.target.files); event.target.value = ""; }} />
       {modal === "styles" && <Dialog id="styles-dialog" title="All styles" wide onClose={close}><AllStyles selected={style} onSelect={chooseStyle} /></Dialog>}
@@ -532,8 +639,16 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           onMotionEnd={(event) => { if (drawerClosing && event.currentTarget === event.target) close(); }}
           className={`fixed inset-y-0 right-auto left-0 m-0! h-dvh max-h-none w-3/4 overflow-hidden rounded-none! p-0 shadow-xl md:hidden ${drawerClosing ? "animate-[sidebar-exit_240ms_ease-in-out_both]" : "motion-safe:animate-[sidebar-enter_300ms_ease-in-out_both]"}`}>
           <h2 id={sidebarTitle} className="sr-only">Sidebar</h2>
-          <EditorSidebar scope="mobile-sidebar" brand={brand} email={account.email} name={profile.name} avatar={profile.avatar} onNewVideo={startNewVideo} loggingOut={loggingOut} onAccountAction={(action) => void accountAction(action)} drawer onToggle={dismissDrawer} onProfileOpen={close} newVideoDisabled={uploading} chats={chats} videosStatus={list.status} selectedVideoId={selectedId} onSelectVideo={selectChat} onDeleteVideo={(id) => { close(); askDelete(id); }} onRetryVideos={list.refresh} />
+          <EditorSidebar scope="mobile-sidebar" brand={brand} email={account.email} name={profile.name} avatar={profile.avatar} onNewVideo={startNewVideo} loggingOut={loggingOut} onAccountAction={(action) => void accountAction(action)} drawer onToggle={dismissDrawer} onProfileOpen={close} newVideoDisabled={uploading} chats={chats} videosStatus={list.status} selectedVideoId={selectedId} onSelectVideo={selectChat} onDeleteVideo={(id) => { close(); askDelete(id); }} onRetryVideos={list.refresh}
+            exploreActive={onExplore} onExploreOpen={close} sharedChats={sharedChats} onShareVideo={(id) => { close(); shareChat(id); }} onUnshareVideo={(id) => { close(); askUnshare(id); }} />
         </ModalSurface>
+      )}
+      {shareTarget?.owner === accountId && shareTarget && (
+        <ShareDialog title={shareTarget.video.title} styleId={shareTarget.video.style} replacing={shareTarget.replacing}
+          onShare={(consentVersion) => confirmShare(shareTarget.video, consentVersion)} onClose={() => setShareTarget(undefined)} />
+      )}
+      {unshareTarget?.owner === accountId && unshareTarget && (
+        <UnshareDialog onConfirm={() => confirmUnshare(unshareTarget.owner, unshareTarget.share)} onClose={() => setUnshareTarget(undefined)} />
       )}
       {signedIn && modal === "upgrade" && <UpgradeModal onClose={close} />}
       {signedIn && modal === "credits" && <Dialog id="credits-dialog" title="Credits" onClose={close}><CreditsBalance /></Dialog>}

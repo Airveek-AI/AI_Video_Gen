@@ -9,6 +9,8 @@ type ComposerProps = {
   prompt: string;
   setPrompt: (value: string) => void;
   style?: VideoStyle;
+  // The style came from a video on Explore: its title, or null while it loads or once it was removed.
+  styleSource?: { title: string | null; removed: boolean };
   quality: VideoQuality;
   onQuality: (value: VideoQuality) => void;
   files: File[];
@@ -43,7 +45,7 @@ function resizePrompt(field: HTMLTextAreaElement) {
 }
 
 export function Composer({
-  prompt, setPrompt, style, quality, onQuality, files, fileError, input, onChooseFiles,
+  prompt, setPrompt, style, styleSource, quality, onQuality, files, fileError, input, onChooseFiles,
   onDropFiles, onRemoveStyle, onRemoveFile, onSend, uploadProgress, onCancelUpload,
   conversation, canChange, busy, onChooseStyle,
 }: ComposerProps) {
@@ -187,6 +189,7 @@ export function Composer({
           }}
           className="field-sizing-content block max-h-48 min-h-14 w-full resize-none overflow-y-auto overscroll-contain border-none bg-transparent px-5 pt-4 pb-2 text-base leading-6 break-words whitespace-pre-wrap caret-brand-ink outline-none [scrollbar-color:#c7c5bf_transparent] [scrollbar-width:thin] placeholder:truncate placeholder:text-muted max-md:placeholder:text-clip"
         />
+        {style && styleSource?.removed && <p id="style-source-removed" role="status" className="px-5 pb-1 text-xs text-muted">This video was removed. We’ll use the {style.label} style.</p>}
         {fileError && <p className="px-5 pb-1 text-xs text-red-700" role="alert">{fileError}</p>}
         {lengthError?.files === files && <p className="px-5 pb-1 text-xs text-red-700" role="alert">{lengthError.text}</p>}
         <div role="group" aria-label="Prompt actions" className="flex min-w-0 items-center gap-2 px-3 pb-3">
@@ -199,11 +202,13 @@ export function Composer({
             ]}
           />
           {style && (
-            <span id="applied-style" className="flex h-9 min-w-0 max-w-44 items-center gap-1.5 rounded-full bg-surface py-1 pr-2 pl-1 text-[13px] leading-4">
+            <span id="applied-style" title={styleSource?.title ? `Style from Explore: ${styleSource.title}` : undefined} className={`flex h-9 min-w-0 ${styleSource?.title ? "max-w-44 md:max-w-80" : "max-w-44"} items-center gap-1.5 rounded-full bg-surface py-1 pr-2 pl-1 text-[13px] leading-4`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={style.poster} alt="" width={24} height={24} className="size-6 shrink-0 rounded-full object-cover" />
-              <span className="sr-only">Style: </span>
-              <span className="min-w-0 truncate">{style.label}</span>
+              {styleSource?.title ? <span className="min-w-0 truncate">Style from Explore: {styleSource.title}</span> : <>
+                <span className="sr-only">Style: </span>
+                <span className="min-w-0 truncate">{style.label}</span>
+              </>}
               <button id="remove-style" type="button" disabled={locked} className="relative grid size-3.5 shrink-0 place-items-center rounded-full text-muted after:absolute after:-inset-1 hover:text-ink" aria-label={`Remove the ${style.label} style`} onClick={onRemoveStyle}><X aria-hidden="true" size={12} /></button>
             </span>
           )}

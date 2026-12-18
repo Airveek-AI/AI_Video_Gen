@@ -1,11 +1,13 @@
-import { FileVideo } from "lucide-react";
+import { FileVideo, Globe, X } from "lucide-react";
+import { useState } from "react";
+import { dismissNudge, nudgeDismissed } from "../_lib/explore";
 import { styles } from "../_lib/editor-data";
 import { chatIdOf, chatsOf, versionNumber } from "../_lib/video-chats";
 import { firstQuestions, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
 import type { Video } from "../_lib/videos";
 import { VideoProgress } from "./video-progress";
 import { VideoQuestions } from "./video-questions";
-import { VideoView } from "./video-view";
+import { VideoView, type ExploreControls } from "./video-view";
 
 // The id of a video whose upload has not been given one yet.
 export const PENDING_ID = "pending";
@@ -33,6 +35,24 @@ function SentMessage({ message }: { message: Pick<Video, "prompt" | "style" | "f
     );
 }
 
+// One quiet line under the first finished video of a chat, once per chat.
+function ShareNudge({ videoId, family, onShare }: { videoId: string; family: string; onShare: () => void }) {
+    const [hidden, setHidden] = useState(() => nudgeDismissed(family));
+    if (hidden) return null;
+    const close = () => {
+        dismissNudge(family);
+        setHidden(true);
+    };
+    return (
+        <div id={`share-nudge-${videoId}`} className="flex items-center gap-2 rounded-2xl border border-line bg-white py-1.5 pr-1.5 pl-3.5 text-[13px] leading-5 motion-safe:animate-[chat-enter_260ms_ease-out_both]">
+            <Globe aria-hidden="true" size={15} className="shrink-0 text-muted" />
+            <p className="min-w-0 flex-1 text-muted">Like it? Share it to Explore so others can use this style.</p>
+            <button id={`share-nudge-open-${videoId}`} type="button" onClick={() => { close(); onShare(); }} className="h-8 shrink-0 rounded-full bg-surface px-3 font-medium hover:bg-line">Share</button>
+            <button id={`share-nudge-close-${videoId}`} type="button" aria-label="Close" onClick={close} className="grid size-8 shrink-0 place-items-center rounded-full text-muted hover:bg-surface hover:text-ink"><X aria-hidden="true" size={14} /></button>
+        </div>
+    );
+}
+
 type VideoConversationProps = {
     turns: Turn[];
     userId: string;
@@ -43,9 +63,11 @@ type VideoConversationProps = {
     answers: AnswerStore;
     onAnswer: (turn: Turn, key: QuestionKey, value: string) => void;
     onDelete: (id: string) => void;
+    // Explore sharing for a finished video; missing while it can't be shared.
+    exploreFor?: (turn: Turn) => (ExploreControls & { familyShared: boolean }) | undefined;
 };
 
-export function VideoConversation({ turns, userId, uploadKey, uploadProgress, questions, answers, onAnswer, onDelete }: VideoConversationProps) {
+export function VideoConversation({ turns, userId, uploadKey, uploadProgress, questions, answers, onAnswer, onDelete, exploreFor }: VideoConversationProps) {
     const chats = chatsOf(turns);
     return (
         <section id="video-conversation" aria-labelledby="chat-heading" className="motion-safe:animate-[chat-enter_260ms_ease-out_both]">
@@ -58,6 +80,8 @@ export function VideoConversation({ turns, userId, uploadKey, uploadProgress, qu
                     const showQuestions = questions && turn.parent === null && (uploadingNow || turn.status !== "uploading");
                     const chat = chats.find((item) => item.id === chatIdOf(turn));
                     const version = chat && chat.videos.filter((item) => item.status === "done").length > 1 ? versionNumber(turn, chat) : undefined;
+                    const explore = turn.status === "done" ? exploreFor?.(turn) : undefined;
+                    const firstDone = chat?.videos.find((item) => item.status === "done")?.id === turn.id;
                     return (
                         <li id={`chat-turn-${turn.id}`} key={turn.key} className="flex min-w-0 flex-col gap-4">
                             <SentMessage message={turn} />
@@ -70,7 +94,8 @@ export function VideoConversation({ turns, userId, uploadKey, uploadProgress, qu
                                     onAnswer={(key, value) => onAnswer(turn, key, value)}
                                 />
                             )}
-                            {!uploadingNow && <VideoView video={turn} userId={userId} onDelete={onDelete} version={version} />}
+                            {!uploadingNow && <VideoView video={turn} userId={userId} onDelete={onDelete} version={version} explore={explore} />}
+                            {explore && firstDone && !explore.familyShared && <ShareNudge videoId={turn.id} family={chatIdOf(turn)} onShare={explore.onShare} />}
                         </li>
                     );
                 })}

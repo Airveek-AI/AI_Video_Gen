@@ -1,5 +1,7 @@
-import { Check, CircleAlert, Copy, Download, Trash2 } from "lucide-react";
+import { Check, CircleAlert, Copy, Download, Globe, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { exploreVideoHref } from "../_lib/explore";
 import { timeText } from "../_lib/video-rules";
 import { getResult, type Video } from "../_lib/videos";
 
@@ -8,11 +10,34 @@ const LINK_LIFETIME_MS = 50 * 60 * 1000;
 const box = "mt-4 aspect-[9/16] h-[min(52vh,560px)] self-start max-w-full rounded-2xl";
 const ghost = "grid size-9 shrink-0 place-items-center rounded-full text-muted hover:bg-surface hover:text-ink";
 
+// Sharing to Explore: the share id when this version is on Explore.
+export type ExploreControls = { shareId: string | null; onShare: () => void; onUnshare: () => void };
+
 type Links = { watch: string; download: string; loadedAt: number };
 // The result belongs to one video id; a result for another video is never shown.
 type Result = { id: string; links: Links | null; failed: boolean };
 
-function VideoActions({ video, onDelete, download }: { video: Video; onDelete: (id: string) => void; download?: ReactNode }) {
+function ShareControls({ video, explore }: { video: Video; explore: ExploreControls }) {
+  if (explore.shareId) {
+    return (
+      <span className="mr-1 inline-flex items-center gap-1">
+        <Link id={`shared-${video.id}`} href={exploreVideoHref(explore.shareId)} className="inline-flex h-9 items-center gap-1.5 rounded-full bg-brand/30 px-3.5 text-[13px] font-medium text-brand-ink hover:bg-brand/50">
+          <Check aria-hidden="true" size={15} />On Explore
+        </Link>
+        <button id={`unshare-open-${video.id}`} type="button" onClick={explore.onUnshare} className="inline-flex h-9 items-center rounded-full px-3 text-[13px] text-muted hover:bg-surface hover:text-ink">
+          Remove from Explore
+        </button>
+      </span>
+    );
+  }
+  return (
+    <button id={`share-open-${video.id}`} type="button" onClick={explore.onShare} className="mr-1 inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-white px-3.5 text-[13px] font-medium hover:bg-surface">
+      <Globe aria-hidden="true" size={15} />Share to Explore
+    </button>
+  );
+}
+
+function VideoActions({ video, onDelete, download, explore }: { video: Video; onDelete: (id: string) => void; download?: ReactNode; explore?: ExploreControls }) {
   const [copied, setCopied] = useState(false);
   const finished = video.status === "done" || video.status === "failed";
 
@@ -27,6 +52,7 @@ function VideoActions({ video, onDelete, download }: { video: Video; onDelete: (
     <div className="flex flex-col gap-2">
       <div className="mt-2 flex flex-wrap items-center gap-1">
         {download}
+        {explore && video.status === "done" && <ShareControls video={video} explore={explore} />}
         {video.prompt && (
           <button type="button" aria-label="Copy prompt" title="Copy prompt" className={ghost}
             onClick={() => navigator.clipboard?.writeText(video.prompt).then(() => setCopied(true)).catch(() => setCopied(false))}>
@@ -44,7 +70,7 @@ function VideoActions({ video, onDelete, download }: { video: Video; onDelete: (
   );
 }
 
-function ResultPlayer({ video, userId, onDelete }: { video: Video; userId: string; onDelete: (id: string) => void }) {
+function ResultPlayer({ video, userId, onDelete, explore }: { video: Video; userId: string; onDelete: (id: string) => void; explore?: ExploreControls }) {
   const notesHeading = useId();
   const [result, setResult] = useState<Result>({ id: video.id, links: null, failed: false });
   const [round, setRound] = useState(0);
@@ -126,7 +152,7 @@ function ResultPlayer({ video, userId, onDelete }: { video: Video; userId: strin
         </section>
       )}
 
-      <VideoActions video={video} onDelete={onDelete} download={links && (
+      <VideoActions video={video} onDelete={onDelete} explore={explore} download={links && (
         <a ref={downloadLink} href={links.download} download rel="noreferrer" onClick={onDownload} className="mr-1 inline-flex h-9 items-center gap-1.5 rounded-full bg-brand px-4 text-[13px] font-medium text-brand-ink hover:bg-brand-hover">
           <Download aria-hidden="true" size={16} />Download
         </a>
@@ -135,9 +161,9 @@ function ResultPlayer({ video, userId, onDelete }: { video: Video; userId: strin
   );
 }
 
-type VideoViewProps = { video: Video; userId: string; onDelete: (id: string) => void; version?: number };
+type VideoViewProps = { video: Video; userId: string; onDelete: (id: string) => void; version?: number; explore?: ExploreControls };
 
-export function VideoView({ video, userId, onDelete, version }: VideoViewProps) {
+export function VideoView({ video, userId, onDelete, version, explore }: VideoViewProps) {
   const titleId = useId();
 
   return (
@@ -160,7 +186,7 @@ export function VideoView({ video, userId, onDelete, version }: VideoViewProps) 
       )}
 
       {video.status === "done" && version !== undefined && <p className="mt-4 text-[13px] text-muted">Version {version}</p>}
-      {video.status === "done" ? <ResultPlayer video={video} userId={userId} onDelete={onDelete} /> : <VideoActions video={video} onDelete={onDelete} />}
+      {video.status === "done" ? <ResultPlayer video={video} userId={userId} onDelete={onDelete} explore={explore} /> : <VideoActions video={video} onDelete={onDelete} />}
     </article>
   );
 }
