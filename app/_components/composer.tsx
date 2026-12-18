@@ -27,10 +27,19 @@ type ComposerProps = {
   busy: "change" | "video" | null;
   // The version the next change starts from, when it is not the newest.
   changeTarget?: { label: string; onClear: () => void };
+  // The chat editor: what the creator selected (the chip), the starters for it, how many quick edits wait in the tray
+  // (the send button then reads "Apply N edits"), and a placeholder for a one-line quick edit such as a spelling fix.
+  selection?: { label: string; onClear: () => void };
+  starters?: Starter[];
+  applyCount?: number;
+  hint?: string;
   onChooseStyle: () => void;
   uploadProgress: number | null;
   onCancelUpload: () => void;
 };
+
+// A starter either fills the box with the start of a sentence (`text`), or does its direct edit (`onPick`).
+export type Starter = { id: string; label: string; text?: string; onPick?: () => void; disabled?: boolean; reason?: string };
 
 // The sentence starts. The "…" is selected so the creator types over it.
 const changeStarters = [
@@ -49,13 +58,14 @@ function resizePrompt(field: HTMLTextAreaElement) {
 export function Composer({
   prompt, setPrompt, style, styleSource, quality, onQuality, files, fileError, input, onChooseFiles,
   onDropFiles, onRemoveStyle, onRemoveFile, onSend, uploadProgress, onCancelUpload,
-  conversation, canChange, busy, onChooseStyle, changeTarget,
+  conversation, canChange, busy, onChooseStyle, changeTarget, selection, starters, applyCount = 0, hint,
 }: ComposerProps) {
   const [suggestion, setSuggestion] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [mobile, setMobile] = useState(false);
   const examples = mobile ? mobileSuggestions : suggestions;
-  const hasContent = Boolean(prompt.trim() || style || files.length);
+  const hasDraft = Boolean(prompt.trim() || style || files.length);
+  const hasContent = hasDraft || applyCount > 0;
   const [checking, setChecking] = useState(false);
   // Nothing in the draft may change while it is being checked or uploaded.
   const locked = uploadProgress !== null || checking;
@@ -63,7 +73,7 @@ export function Composer({
   const sending = useRef(false);
   // Text alone asks for a change; attaching a clip makes a new video.
   const changeMode = canChange && files.length === 0;
-  const placeholder = uploadProgress !== null ? "Uploading your video…" : conversation
+  const placeholder = hint && files.length === 0 ? hint : uploadProgress !== null ? "Uploading your video…" : conversation
     ? busy && files.length === 0 ? (busy === "change" ? "Making your change…" : "Making your video…") : changeMode ? "Ask for a change…" : files.length > 0 ? "Describe your new video, or just hit send" : "Attach a clip to make a new video"
     : style ? "Describe your video, or just hit send" : examples[suggestion % examples.length];
   const stopping = uploadProgress !== null && uploadProgress < 1;
@@ -139,7 +149,21 @@ export function Composer({
 
   return (
     <div id="composer" className="relative mx-auto w-full max-w-[768px]">
-      {changeMode && !prompt.trim() && (
+      {changeMode && selection && (
+        <p id="selection-chip" className="mb-3 flex h-9 w-fit max-w-full items-center gap-1.5 rounded-full bg-surface py-1 pr-2 pl-3.5 text-[13px]">
+          <span className="sr-only">Selected: </span>
+          <span className="truncate">{selection.label}</span>
+          <button id="selection-chip-clear" type="button" aria-label="Clear the selection" className="relative grid size-5 shrink-0 place-items-center rounded-full text-muted after:absolute after:-inset-3 hover:text-ink" onClick={selection.onClear}><X aria-hidden="true" size={12} /></button>
+        </p>
+      )}
+      {changeMode && selection && starters && starters.length > 0 && !prompt.trim() && (
+        <div id="selection-starters" role="group" aria-label="Quick actions" className="mb-3 flex min-w-0 gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
+          {starters.map((starter) => (
+            <button key={starter.id} type="button" disabled={starter.disabled} title={starter.disabled ? starter.reason : undefined} className="h-11 shrink-0 rounded-full border border-line bg-white px-4 text-[13px] whitespace-nowrap hover:bg-surface disabled:opacity-50 md:h-9" onClick={() => starter.text !== undefined ? startWith(starter.text) : starter.onPick?.()}>{starter.label}</button>
+          ))}
+        </div>
+      )}
+      {changeMode && !selection && !prompt.trim() && (
         <div id="change-starters" role="group" aria-label="Change ideas" className="mb-3 flex min-w-0 gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
           {changeStarters.map((starter) => (
             <button key={starter.label} type="button" className="h-9 shrink-0 rounded-full border border-line bg-white px-4 text-[13px] whitespace-nowrap hover:bg-surface" onClick={() => startWith(starter.text)}>{starter.label}</button>
@@ -190,7 +214,12 @@ export function Composer({
           disabled={locked}
           onChange={(event) => setPrompt(event.target.value)}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.key !== "Enter" || event.shiftKey || !hasContent) return;
+            if (event.key === "Escape" && selection && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              selection.onClear();
+              return;
+            }
+            if (event.nativeEvent.isComposing || event.key !== "Enter" || event.shiftKey || !hasDraft) return;
             if (window.matchMedia("(pointer: coarse)").matches && !event.metaKey && !event.ctrlKey) return;
             event.preventDefault();
             void sendDraft();
@@ -236,7 +265,7 @@ export function Composer({
               <Square aria-hidden="true" size={12} className="fill-white text-white" />
             </button>
           ) : (
-            <button id="send-prompt" type="submit" className={`${changeMode ? "ml-auto " : ""}grid size-9 shrink-0 place-items-center rounded-full bg-brand text-brand-ink enabled:hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-surface disabled:text-[#a1a09b]`} disabled={!hasContent || locked || (busy !== null && files.length === 0)} aria-label="Send"><ArrowUp aria-hidden="true" size={18} /></button>
+            <button id="send-prompt" type="submit" className={`${changeMode ? "ml-auto " : ""}grid h-9 ${applyCount > 0 && !hasDraft ? "min-w-9" : "size-9"} shrink-0 place-items-center rounded-full bg-brand text-brand-ink enabled:hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-surface disabled:text-[#a1a09b]`} disabled={!hasContent || locked || (busy !== null && files.length === 0)} aria-label={applyCount > 0 && !hasDraft ? `Apply ${applyCount} ${applyCount === 1 ? "edit" : "edits"}` : "Send"}>{applyCount > 0 && !hasDraft ? <span className="px-3 text-[13px] font-medium">Apply {applyCount} {applyCount === 1 ? "edit" : "edits"}</span> : <ArrowUp aria-hidden="true" size={18} />}</button>
           )}
         </div>
       </form>
