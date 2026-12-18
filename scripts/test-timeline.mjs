@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { labelOf, parseRange, parseTimeline, sceneAt, timelineVersionOf, wordAt, wordsIn } from "../app/_lib/timeline.ts";
+
+const raw = () => JSON.parse(readFileSync(new URL("./fixtures/timeline.json", import.meta.url), "utf8"));
+const timeline = () => parseTimeline(raw());
+
+test("the fixture parses and keeps its scenes, words and sections", () => {
+  const tl = timeline();
+  assert.ok(tl);
+  assert.equal(tl.scenes.length, 4);
+  assert.equal(tl.scenes[0].texts[0].max, 40);
+  assert.equal(tl.words.find((word) => word.fixed)?.to, 25);
+  assert.equal(tl.cuts[0].words, "40-42");
+  assert.equal(tl.strip?.tiles, 14);
+});
+
+test("parseTimeline rejects other versions, bad numbers and a missing plan", () => {
+  assert.equal(parseTimeline({ ...raw(), v: 2 }), null);
+  assert.equal(parseTimeline({ ...raw(), v: undefined }), null);
+  assert.equal(timelineVersionOf({ v: 2 }), 2);
+  const noPlan = raw(); delete noPlan.plan;
+  assert.equal(parseTimeline(noPlan), null);
+  assert.equal(parseTimeline({ ...raw(), plan: "XYZ" }), null);
+  assert.equal(parseTimeline({ ...raw(), plan: "" }), null);
+  assert.equal(parseTimeline({ ...raw(), duration: -1 }), null);
+  assert.equal(parseTimeline({ ...raw(), duration: "13" }), null);
+  assert.equal(parseTimeline({ ...raw(), duration: Number.NaN }), null);
+  assert.equal(parseTimeline({ ...raw(), mode: "other" }), null);
+  const badScene = raw(); badScene.scenes[0].t0 = 9;
+  assert.equal(parseTimeline(badScene), null);
+  const badWord = raw(); badWord.words[3].t1 = "x";
+  assert.equal(parseTimeline(badWord), null);
+  const badText = raw(); badText.scenes[0].texts[0].max = -2;
+  assert.equal(parseTimeline(badText), null);
+  const badAbility = raw(); badAbility.scenes[0].can.push("fly");
+  assert.equal(parseTimeline(badAbility), null);
+  for (const value of [null, [], "x", 7]) assert.equal(parseTimeline(value), null);
+});
+
+test("a free video has an empty plan and no scenes; a malformed side section is dropped, not fatal", () => {
+  const free = parseTimeline({ v: 1, plan: "", duration: 9, mode: "free", editable: false, scenes: [], words: [] });
+  assert.ok(free);
+  assert.equal(free.editable, false);
+  assert.equal(free.captions, null);
+  assert.equal(free.cuts.length, 0);
+  const loose = raw(); loose.sound = { music: 3 }; loose.brand = "x";
+  const tl = parseTimeline(loose);
+  assert.equal(tl.sound, null);
+  assert.equal(tl.brand, null);
+});
+
+test("sceneAt: start inclusive, end exclusive, the very end is the last scene, gaps and outside are null", () => {
+  const tl = timeline();
+  assert.equal(sceneAt(tl, 0.05).n, 1);
+  assert.equal(sceneAt(tl, 5.39).n, 1);
+  assert.equal(sceneAt(tl, 5.4).n, 2);
+  assert.equal(sceneAt(tl, 13.2).n, 4);
+  assert.equal(sceneAt(tl, 0.01), null);
+  assert.equal(sceneAt(tl, 13.21), null);
+  assert.equal(sceneAt(tl, Number.NaN), null);
+  assert.equal(sceneAt({ scenes: [] }, 1), null);
+});
+
+test("wordAt: edges, gaps between words, merged words", () => {
+  const tl = timeline();
+  assert.equal(wordAt(tl, 0.12).i, 0);
+  assert.equal(wordAt(tl, 0.5), null);
+  assert.equal(wordAt(tl, 0.52).i, 1);
+  const merged = tl.words.find((word) => word.fixed);
+  assert.equal(wordAt(tl, merged.t0 + 0.1), merged);
+  const last = tl.words[tl.words.length - 1];
+  assert.equal(wordAt(tl, last.t1), last);
+  assert.equal(wordAt(tl, last.t1 + 1), null);
+  assert.equal(wordAt(tl, -1), null);
+  assert.equal(wordAt({ words: [] }, 0), null);
+});
+
+test("wordsIn returns the kept words in a range, including merged ones that overlap it", () => {
+  const tl = timeline();
+  assert.deepEqual(wordsIn(tl, 15, 16).map((word) => word.text), ["Oswald", "Center"]);
+  assert.deepEqual(wordsIn(tl, 25, 25).map((word) => word.text), ["for everyone"]);
+  assert.deepEqual(wordsIn(tl, 24, 26).map((word) => word.i), [24, 26]);
+  assert.deepEqual(wordsIn(tl, 16, 15).length, 2);
+  assert.equal(wordsIn(tl, 90, 95).length, 0);
+});
+
+test("parseRange accepts a or a-b and nothing else", () => {
+  assert.deepEqual(parseRange("5"), { a: 5, b: 5 });
+  assert.deepEqual(parseRange("5-9"), { a: 5, b: 9 });
+  for (const bad of ["9-5", "a", "5-", "-5", "1-2-3", "123456", "", 5, null]) assert.equal(parseRange(bad), null);
+});
+
+test("labelOf is at most 60 characters and falls back to the texts and the part name", () => {
+  const tl = timeline();
+  assert.equal(labelOf(tl.scenes[0]), "Something big is coming this December");
+  const long = { label: "x".repeat(100), texts: [], part: null };
+  assert.equal(Array.from(labelOf(long)).length, 60);
+  assert.equal(labelOf({ label: "", part: null, texts: [{ field: "label", text: "Left", min: 0, max: 9 }, { field: "sub", text: "Right", min: 0, max: 9 }] }), "Left · Right");
+  assert.equal(labelOf({ label: "", part: null, texts: [{ field: "value", text: "42", min: 0, max: 9 }, { field: "label", text: "Users", min: 0, max: 9 }] }), "42");
+  assert.equal(labelOf({ label: "", part: "k-counter", texts: [] }), "k-counter");
+});

@@ -1,7 +1,9 @@
+import type { ChangeSpec } from "./edit-tray";
 import { getEmailAuth } from "./email-auth";
 import { uploadParts } from "./part-upload";
 import type { ServerQuestion } from "./video-questions";
-import { mediaType, parseSeconds, qualities, videoErrorText, type VideoQuality, type VideoStatus } from "./video-rules";
+import { parseTimeline, timelineVersionOf, TIMELINE_VERSION, type Timeline } from "./timeline";
+import { EDIT_INVALID_TEXT, mediaType, parseSeconds, qualities, TIMELINE_LOAD_TEXT, TIMELINE_RELOAD_TEXT, videoErrorText, type VideoQuality, type VideoStatus } from "./video-rules";
 
 export type Video = {
   id: string;
@@ -141,11 +143,50 @@ export async function loadPreview(userId: string, id: string, signal: AbortSigna
   return data.preview.startsWith("data:image/jpeg;base64,") ? data.preview : null;
 }
 
+// The editable timeline and the strip picture of one version. Both are null for versions made before the editor existed.
+export async function loadTimeline(userId: string, id: string, signal: AbortSignal): Promise<{ timeline: Timeline | null; strip: string | null }> {
+  const { data, error } = await client()
+    .from("airveek_videos")
+    .select("timeline,strip")
+    .eq("id", id)
+    .eq("user_id", userId)
+    .abortSignal(signal)
+    .maybeSingle();
+  if (error || (data !== null && !isRecord(data))) throw new Error(TIMELINE_LOAD_TEXT);
+  if (!data || data.timeline === null || data.timeline === undefined) return { timeline: null, strip: null };
+  if (timelineVersionOf(data.timeline) !== TIMELINE_VERSION) throw new Error(TIMELINE_RELOAD_TEXT);
+  const timeline = parseTimeline(data.timeline);
+  if (!timeline) throw new Error(TIMELINE_LOAD_TEXT);
+  const strip = typeof data.strip === "string" && data.strip.startsWith("data:image/jpeg;base64,") ? data.strip : null;
+  return { timeline, strip };
+}
+
 // Makes a new version of a finished video in its chat. Returns the id of the new version.
-export async function changeVideo(userId: string, parentId: string, text: string): Promise<string> {
-  const data = await callVideoFunction(userId, { action: "change", video: parentId, text }, 30_000);
+// `spec` carries the quick edits and the selected target; without it the change works as before.
+export async function changeVideo(userId: string, parentId: string, text: string, spec?: ChangeSpec): Promise<string> {
+  let data: unknown;
+  try {
+    data = await callVideoFunction(userId, { action: "change", video: parentId, text, ...(spec ? { spec } : {}) }, 30_000);
+  } catch (failure) {
+    if (spec && failure instanceof Error && failure.message === videoErrorText("invalid_request")) throw new Error(EDIT_INVALID_TEXT);
+    throw failure;
+  }
   if (!isRecord(data) || typeof data.id !== "string") throw new Error(videoErrorText(""));
   return data.id;
+}
+
+// Tells the server an editor is open so the engine stays awake. At most once per 2 minutes, only while the tab is visible, never throws.
+const WARM_EVERY_MS = 120_000;
+let lastWarm = 0;
+export async function warmEngine(userId: string, now: number = Date.now()): Promise<void> {
+  try {
+    if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+    if (now - lastWarm < WARM_EVERY_MS) return;
+    lastWarm = now;
+    await callVideoFunction(userId, { action: "warm" }, 15_000);
+  } catch {
+    // Warming is only a hint; a failure must never reach the editor.
+  }
 }
 
 // Saves answers to the first questions or to the video's own questions. The server merges them.

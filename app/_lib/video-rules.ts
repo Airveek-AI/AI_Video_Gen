@@ -79,6 +79,11 @@ export function isActive(status: VideoStatus) {
   return status === "queued" || status === "processing";
 }
 
+// Shown when a change that carried quick edits is refused as malformed (the upload text for invalid_request does not fit).
+export const EDIT_INVALID_TEXT = "That edit can’t be applied. Reload the page and try again.";
+export const TIMELINE_RELOAD_TEXT = "This editor is out of date. Reload the page.";
+export const TIMELINE_LOAD_TEXT = "Couldn’t load the timeline.";
+
 export function videoErrorText(message: string): string {
   switch (message) {
     case "video_limit": return "You already have 3 videos in progress. Wait for one to finish, or delete one.";
@@ -88,6 +93,7 @@ export function videoErrorText(message: string): string {
     case "file_too_large": return "This file is too large to upload. Try a smaller one.";
     case "not_changeable": return "This video can’t be changed any more. Upload the clip again to make a new one.";
     case "style_unavailable": return "This style isn’t available any more. Pick another one.";
+    case "stale_selection": return "This version changed. Select again.";
     case "video_busy": return "This video is being edited right now. Try again when it’s done.";
     case "storage_full": return "Airveek is full right now. Please try again later.";
     case "style_unavailable": return "That style isn’t available any more. Pick another style and try again.";
