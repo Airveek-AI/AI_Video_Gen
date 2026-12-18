@@ -1,7 +1,7 @@
 import { getEmailAuth } from "./email-auth";
 import { uploadParts } from "./part-upload";
 import type { ServerQuestion } from "./video-questions";
-import { mediaType, parseSeconds, videoErrorText, type VideoQuality, type VideoStatus } from "./video-rules";
+import { mediaType, parseSeconds, qualities, videoErrorText, type VideoQuality, type VideoStatus } from "./video-rules";
 
 export type Video = {
   id: string;
@@ -24,6 +24,8 @@ export type Video = {
   parent: string | null;
   root: string | null;
   changeable: boolean;
+  // How strong the planning is; normal when the database does not say.
+  quality: VideoQuality;
 };
 
 export type VideoResult = { watch: string; download: string };
@@ -91,12 +93,14 @@ function parseVideo(value: unknown): Video {
     parent: typeof value.parent === "string" ? value.parent : null,
     root: typeof value.root === "string" ? value.root : null,
     changeable: value.changeable === true,
+    quality: qualities.find((item) => item.id === value.quality)?.id ?? "normal",
   };
 }
 
 const videoColumns = "id,title,prompt,style,status,step,error,created_at,notes,result_seconds";
 const questionColumns = `${videoColumns},answers,questions,preview_at`;
 const changeColumns = `${questionColumns},parent,root,changeable`;
+const qualityColumns = `${changeColumns},quality`;
 
 function videoQuery(userId: string, signal: AbortSignal, columns: string) {
   return client()
@@ -111,7 +115,7 @@ function videoQuery(userId: string, signal: AbortSignal, columns: string) {
 
 // Falls back one set of columns at a time when the database does not have them yet. Without the change columns no change is offered.
 export async function listVideos(userId: string, signal: AbortSignal): Promise<{ videos: Video[]; questions: boolean }> {
-  const columnSets = [changeColumns, questionColumns, videoColumns];
+  const columnSets = [qualityColumns, changeColumns, questionColumns, videoColumns];
   let level = 0;
   let result = await videoQuery(userId, signal, columnSets[level]!);
   while (result.error?.code === "42703" && level < columnSets.length - 1) {
@@ -206,13 +210,15 @@ type SendInput = {
   prompt: string;
   style: string | undefined;
   quality: VideoQuality;
+  // The chat the upload is sent in (its first video's id); the new video joins it. None starts a new chat.
+  chat?: string;
   files: File[];
   signal: AbortSignal;
   onCreated: (id: string) => void;
   onProgress: (progress: number) => void;
 };
 
-export async function sendVideo({ userId, prompt, style, quality, files, signal, onCreated, onProgress }: SendInput): Promise<string> {
+export async function sendVideo({ userId, prompt, style, quality, chat, files, signal, onCreated, onProgress }: SendInput): Promise<string> {
   const mimes = files.map((file) => {
     const mime = mediaType(file);
     if (!mime) throw new Error(videoErrorText("invalid_request"));
@@ -225,6 +231,7 @@ export async function sendVideo({ userId, prompt, style, quality, files, signal,
     prompt,
     style: style ?? null,
     quality,
+    ...(chat ? { chat } : {}),
     files: files.map((file, index) => ({ name: file.name, size: file.size, mime: mimes[index] })),
   }, 30_000));
   onCreated(created.id);

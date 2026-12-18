@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { branchOf, changeBase, chatIdOf, chatsOf, versionNumber } from "../app/_lib/video-chats.ts";
+import { branchOf, changeBase, chatDefaults, chatIdOf, chatsOf, versionNumber } from "../app/_lib/video-chats.ts";
 
 const video = (id, extra = {}) => ({
   id, title: `Title ${id}`, prompt: `prompt ${id}`, status: "done", createdAt: "2026-12-16T10:00:00.000Z",
-  parent: null, root: null, changeable: false, ...extra,
+  parent: null, root: null, changeable: false, style: null, quality: "normal", answers: {}, ...extra,
 });
 
 test("a root and its versions form one chat, oldest first, with the newest version last", () => {
@@ -72,4 +72,38 @@ test("branchOf returns the video and every version made from it, through any dep
   assert.deepEqual(branchOf(videos, "a").sort(), ["a", "b"]);
   assert.deepEqual(branchOf(videos, "r").sort(), ["a", "b", "c", "r"]);
   assert.deepEqual(branchOf(videos, "missing"), ["missing"]);
+});
+
+test("a new upload sent in a chat (root set, no parent) stays in that chat instead of starting a new one", () => {
+  const videos = [
+    video("next", { createdAt: "2026-12-17T09:00:00.000Z", root: "r", changeable: true }),
+    video("v2", { createdAt: "2026-12-17T08:30:00.000Z", parent: "r", root: "r" }),
+    video("r", { createdAt: "2026-12-17T08:00:00.000Z", changeable: true }),
+  ];
+  const chats = chatsOf(videos);
+  assert.equal(chats.length, 1);
+  assert.deepEqual(chats[0].videos.map((item) => item.id), ["r", "v2", "next"]);
+  assert.equal(chats[0].newest.id, "next");
+  assert.equal(changeBase(chats[0].videos, false).id, "next", "the next change starts from the new upload's video");
+  assert.equal(versionNumber({ id: "next" }, chats[0]), 3);
+});
+
+test("deleting a chat's first video also takes the uploads sent in it; deleting a later one does not", () => {
+  const videos = [
+    video("r"), video("a", { parent: "r", root: "r" }), video("u", { root: "r" }), video("uc", { parent: "u", root: "r" }), video("other"),
+  ];
+  assert.deepEqual(branchOf(videos, "r").sort(), ["a", "r", "u", "uc"]);
+  assert.deepEqual(branchOf(videos, "a"), ["a"]);
+  assert.deepEqual(branchOf(videos, "u").sort(), ["u", "uc"]);
+});
+
+test("chatDefaults: the next message keeps the newest style and quality, and the newest upload's first answers", () => {
+  const chat = [
+    video("r", { style: "retro-screen", quality: "high", answers: { goal: "Get customers", look: "Bold and energetic", q1: "Asha" } }),
+    video("v2", { parent: "r", root: "r", style: "retro-screen", quality: "high", answers: {} }),
+  ];
+  assert.deepEqual(chatDefaults(chat), { style: "retro-screen", quality: "high", answers: { goal: "Get customers", look: "Bold and energetic" } });
+  const later = [...chat, video("u", { root: "r", style: null, quality: "medium", answers: { length: "About 15 seconds" } })];
+  assert.deepEqual(chatDefaults(later), { style: null, quality: "medium", answers: { length: "About 15 seconds" } });
+  assert.equal(chatDefaults([]), undefined);
 });

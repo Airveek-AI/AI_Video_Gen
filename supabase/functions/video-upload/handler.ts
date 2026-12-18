@@ -19,7 +19,8 @@ export type Storage = {
 
 // Database calls reject with an Error whose message is the error code (for example "not_found").
 export type Database = {
-  createVideo(userId: string, prompt: string, style: string | null, quality: Quality, files: NewFile[]): Promise<{ id: string; files: PlannedFile[] }>;
+  // chat: the first video of the chat the upload is sent in (it joins that chat), or null for a new chat.
+  createVideo(userId: string, prompt: string, style: string | null, quality: Quality, files: NewFile[], chat: string | null): Promise<{ id: string; files: PlannedFile[] }>;
   saveUpload(fileId: string, uploadId: string): Promise<void>;
   uploadFile(userId: string, videoId: string, position: number): Promise<{ path: string; size: number; uploadId: string | null; status: string } | null>;
   videoFiles(userId: string, videoId: string): Promise<Array<StoredFile & { size: number }>>;
@@ -80,6 +81,11 @@ function qualityOf(value: unknown): Quality {
   invalid();
 }
 
+// The chat an upload is sent in: missing or null (older pages, or a new chat) is none; anything else must be an id.
+function chatOf(value: unknown): string | null {
+  return value === undefined || value === null ? null : uuidOf(value);
+}
+
 function positionOf(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 9) invalid();
   return value;
@@ -137,9 +143,9 @@ async function removeVideo(deps: Dependencies, userId: string, videoId: string, 
 }
 
 async function start(deps: Dependencies, userId: string, body: Record<string, unknown>) {
-  const { prompt, style, quality, files } = body;
+  const { prompt, style, quality, files, chat } = body;
   if (typeof prompt !== "string" || (style !== null && typeof style !== "string") || !Array.isArray(files)) invalid();
-  const video = await deps.db.createVideo(userId, prompt, style as string | null, qualityOf(quality), files.map(fileOf));
+  const video = await deps.db.createVideo(userId, prompt, style as string | null, qualityOf(quality), files.map(fileOf), chatOf(chat));
   const created: StoredFile[] = [];
   try {
     for (const file of video.files) {

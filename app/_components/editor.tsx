@@ -3,10 +3,10 @@
 import { PanelLeft, Zap } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { presets, tutorialUrl, type VideoStyle } from "../_lib/editor-data";
+import { presets, styles, tutorialUrl, type VideoStyle } from "../_lib/editor-data";
 import { fileKey, isMedia } from "../_lib/media";
 import { checkDraft, isActive, MAX_CHANGE, mediaType, videoErrorText, type VideoQuality } from "../_lib/video-rules";
-import { branchOf, changeBase, chatIdOf, chatsOf } from "../_lib/video-chats";
+import { branchOf, changeBase, chatDefaults, chatIdOf, chatsOf } from "../_lib/video-chats";
 import { setAnswer, settleAnswer, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
 import { answerVideo, changeVideo, deleteVideo, sendVideo, type Video } from "../_lib/videos";
 import type { AccountMenuAction } from "./account-menu";
@@ -66,7 +66,10 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   if (accountId && list.status === "ready" && openedFor !== accountId && !touched) {
     setOpenedFor(accountId);
     const active = list.videos.find((video) => isActive(video.status));
-    if (active) setConversation({ owner: accountId, root: chatIdOf(active), turns: [] });
+    if (active) {
+      setConversation({ owner: accountId, root: chatIdOf(active), turns: [] });
+      adoptChat(chatsOf(list.videos).find((chat) => chat.id === chatIdOf(active))?.videos ?? []);
+    }
   }
   // The composer already shows this one; its row would read as an unfinished upload.
   const videos = useMemo(() => list.videos.filter((video) => video.id !== uploadingId), [list.videos, uploadingId]);
@@ -232,12 +235,20 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     focusComposer(true);
   }
 
-  function resetDraft() {
+  function resetDraft({ keepStyle = false } = {}) {
     setPrompt("");
     setActivePreset(undefined);
-    setStyle(undefined);
+    if (!keepStyle) setStyle(undefined);
     setFiles([]);
     setFileError("");
+  }
+
+  // The next message in a chat starts with the chat's style and quality; the creator can change them in the composer.
+  function adoptChat(chatVideos: readonly Video[]) {
+    const defaults = chatDefaults(chatVideos);
+    if (!defaults) return;
+    setStyle(styles.find((item) => item.id === defaults.style));
+    setQuality(defaults.quality);
   }
 
   function startNewVideo() {
@@ -259,6 +270,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     if (!inChat) measureDock();
     if (current?.root !== id) {
       resetDraft();
+      adoptChat(chat.videos);
       setConversation({ owner: accountId, root: id, turns: [] });
     } else {
       document.getElementById(`chat-turn-${chat.newest.id}`)?.scrollIntoView({ block: "nearest" });
@@ -296,7 +308,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     const turn: Turn = {
       id: PENDING_ID, key, prompt: text, style: null, files: [], title: parent.title, status: "queued", step: null, error: null,
       createdAt: new Date().toISOString(), notes: null, resultSeconds: null, originalsRemoved: false, answers: {}, questions: null, previewAt: null,
-      parent: parent.id, root, changeable: false,
+      parent: parent.id, root, changeable: false, quality: parent.quality,
     };
     setTouched(true);
     setPrompt("");
@@ -340,6 +352,9 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     setTouched(true);
     turnCount.current += 1;
     const key = `turn-${turnCount.current}`;
+    // Sent inside an open chat, the new video joins that chat and starts with its answers to the first questions.
+    const chat = inChat ? openRoot : undefined;
+    const inherited = chat ? chatDefaults(shown.filter((item) => item.status !== "uploading"))?.answers ?? {} : {};
     const message = {
       prompt: prompt.trim(),
       style: style?.id ?? null,
@@ -351,8 +366,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       previewFile: files.find((file) => mediaType(file)?.startsWith("video/")),
       title: message.prompt.split("\n")[0]?.slice(0, 80) || message.files[0]?.name || "Untitled video",
       status: "uploading", step: null, error: null, createdAt: new Date().toISOString(),
-      notes: null, resultSeconds: null, originalsRemoved: false, answers: {}, questions: null, previewAt: null,
-      parent: null, root: null, changeable: false,
+      notes: null, resultSeconds: null, originalsRemoved: false, answers: inherited, questions: null, previewAt: null,
+      parent: null, root: chat ?? null, changeable: false, quality,
     };
     if (!inChat) measureDock();
     setFileError("");
@@ -368,7 +383,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     let createdId: string | undefined;
     try {
       await sendVideo({
-        userId: account.id, prompt, style: style?.id, quality, files, signal: controller.signal,
+        userId: account.id, prompt, style: style?.id, quality, chat, files, signal: controller.signal,
         onCreated: (id) => {
           createdId = id;
           setUploadingId(id);
@@ -378,7 +393,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
         onProgress: setUploadProgress,
       });
       changeTurn((item) => ({ ...item, status: "queued" }));
-      resetDraft();
+      resetDraft({ keepStyle: chat !== undefined });
       list.refresh();
       focusComposer();
     } catch (error) {
