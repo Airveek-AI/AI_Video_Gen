@@ -9,6 +9,9 @@ export const presets = [
   { id: "critique-video", title: "Critique video", mobileTitle: "Critique video", prompt: "Review this video and suggest edits to improve it.", icon: MessageSquareText },
 ] as const;
 
+// A built-in style, or a team template (id starts with "t-", with the version it was picked at). An empty poster has no picture.
+export type VideoStyle = { id: string; label: string; poster: string; clip: string; version?: number };
+
 const styleCatalog = [
   ["quick-class", "Quick Class", "01a23bcd-b07b-70e7-9df9-981c180aae4a"],
   ["secret-recipe", "Secret Recipe", "01a23bce-19c5-711b-9bca-0faab38c30db"],
@@ -22,13 +25,12 @@ const styleCatalog = [
   ["desk-how-to", "Desk How-To", "01a23bd1-c6e2-7516-8fd6-f9fc9825512c"],
 ] as const;
 
-export const styles = styleCatalog.map(([id, label, clip]) => ({
+export const styles: VideoStyle[] = styleCatalog.map(([id, label, clip]) => ({
   id,
   label,
   poster: `/styles/${id}.webp`,
   clip: `https://cdn-openedit.veed.io/prompt-templates/${id}/thumbnails/${clip}`,
 }));
-export type VideoStyle = (typeof styles)[number];
 
 export const suggestions = [
   "Cut this interview down to the best 45 seconds",

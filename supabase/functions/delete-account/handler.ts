@@ -43,6 +43,11 @@ export async function removeUserObjects(
   }
 }
 
+// The user's logo is one of three keys, depending on its type; a missing object counts as removed.
+export async function removeUserLogos(userId: string, storage: Pick<RemoveStorage, "deleteObject">) {
+  for (const extension of ["png", "jpg", "webp"]) await storage.deleteObject(`users/${userId}/logo.${extension}`);
+}
+
 export function verifiedSessionId(token: string, userId: string) {
   try {
     const payload = token.split(".")[1];

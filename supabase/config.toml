@@ -22,3 +22,8 @@ verify_jwt = false
 # required for share, unshare, like, unlike and mine.
 [functions.explore]
 verify_jwt = false
+
+# Team only: the bearer token is checked with Auth inside the function, then team membership, before any template data
+# or upload link is given. Unpublish and archive also need the owner or admin role.
+[functions.templates]
+verify_jwt = false

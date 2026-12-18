@@ -1,6 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.120.0";
 import { r2FromEnv } from "../_shared/r2.ts";
-import { accountDeletionHandler, removeUserObjects, type StoredFile } from "./handler.ts";
+import { accountDeletionHandler, removeUserLogos, removeUserObjects, type StoredFile } from "./handler.ts";
 
 const url = Deno.env.get("SUPABASE_URL") ?? "";
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -46,6 +46,7 @@ Deno.serve(accountDeletionHandler({
         return results;
       },
     ], storage);
+    await removeUserLogos(userId, storage);
   },
   async deleteUser(id) {
     const { error } = await admin.auth.admin.deleteUser(id, false);

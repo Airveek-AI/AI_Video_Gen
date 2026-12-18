@@ -44,6 +44,9 @@ function fake(overrides = {}) {
     answer: async (_userId, _videoId, answers) => answers,
     changeVideo: async () => changedId,
     useStyle: async () => {},
+    getSettings: async () => ({ captions: true, logo: false }),
+    setSettings: async (_userId, _chat, settings) => ({ captions: true, ...settings }),
+    setLogo: async () => `users/${user}/logo.png`,
     ...overrides.db,
   };
   const storage = {
@@ -54,6 +57,7 @@ function fake(overrides = {}) {
     abortUpload: async () => {},
     objectSize: async () => null,
     deleteObject: async () => {},
+    signPut: async (path, mime, size) => `https://r2.example/${path}?put=${mime}&size=${size}`,
     signGet: async (path, options = {}) => `https://r2.example/${path}?${new URLSearchParams(options).toString()}`,
     ...overrides.storage,
   };
@@ -121,7 +125,7 @@ test("start plans the files, creates one multipart upload per file and saves eac
   assert.deepEqual(response.body, { id: video, files: [{ position: 0 }, { position: 1 }] });
   assert.deepEqual(log, [
     `userId|${token}`,
-    `createVideo|${user}|Make it|cinematic|high|${JSON.stringify([{ name: "clip.mp4", size: 25 * MiB, mime: "video/mp4" }, { name: "logo.png", size: 1000, mime: "image/png" }])}|`,
+    `createVideo|${user}|Make it|cinematic|high|${JSON.stringify([{ name: "clip.mp4", size: 25 * MiB, mime: "video/mp4" }, { name: "logo.png", size: 1000, mime: "image/png" }])}||`,
     `createUpload|${files[0].path}|video/mp4`,
     `saveUpload|${files[0].id}|up-0`,
     `createUpload|${files[1].path}|image/png`,
@@ -134,10 +138,10 @@ test("start with no quality is normal, and the database gets the quality it was 
   const listed = [{ name: "clip.mp4", size: 25 * MiB, mime: "video/mp4" }];
   const older = fake();
   assert.equal((await call(older.handler, { action: "start", prompt: "Make it", style: "cinematic", files: listed })).status, 200);
-  assert.ok(older.log.includes(`createVideo|${user}|Make it|cinematic|normal|${JSON.stringify(listed)}|`));
+  assert.ok(older.log.includes(`createVideo|${user}|Make it|cinematic|normal|${JSON.stringify(listed)}||`));
   const medium = fake();
   assert.equal((await call(medium.handler, { action: "start", prompt: "Make it", style: "cinematic", quality: "medium", files: listed })).status, 200);
-  assert.ok(medium.log.includes(`createVideo|${user}|Make it|cinematic|medium|${JSON.stringify(listed)}|`));
+  assert.ok(medium.log.includes(`createVideo|${user}|Make it|cinematic|medium|${JSON.stringify(listed)}||`));
 });
 
 test("start sent inside a chat passes the chat to the database, so the new video joins it instead of starting a new chat", async () => {
@@ -145,10 +149,10 @@ test("start sent inside a chat passes the chat to the database, so the new video
   const chat = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
   const inChat = fake();
   assert.equal((await call(inChat.handler, { action: "start", prompt: "Next one", style: "cinematic", quality: "high", chat, files: listed })).status, 200);
-  assert.ok(inChat.log.includes(`createVideo|${user}|Next one|cinematic|high|${JSON.stringify(listed)}|${chat}`));
+  assert.ok(inChat.log.includes(`createVideo|${user}|Next one|cinematic|high|${JSON.stringify(listed)}|${chat}|`));
   const fresh = fake();
   assert.equal((await call(fresh.handler, { action: "start", prompt: "New", style: null, chat: null, files: listed })).status, 200);
-  assert.ok(fresh.log.includes(`createVideo|${user}|New||normal|${JSON.stringify(listed)}|`), "null is a new chat");
+  assert.ok(fresh.log.includes(`createVideo|${user}|New||normal|${JSON.stringify(listed)}||`), "null is a new chat");
   for (const bad of ["not-a-uuid", 5, {}]) {
     const refused = fake();
     const response = await call(refused.handler, { action: "start", prompt: "x", style: null, chat: bad, files: listed });
@@ -611,4 +615,92 @@ test("change passes the database codes on with their statuses, and wakes nothing
   const response = await call(handler, { action: "change", video, text: "Make it red" });
   assert.equal(response.status, 503);
   assert.deepEqual(response.body, { error: "unavailable" });
+});
+
+test("start passes the template version, and refuses one that is not a positive whole number", async () => {
+  const listed = [{ name: "clip.mp4", size: 25 * MiB, mime: "video/mp4" }];
+  const pinned = fake();
+  assert.equal((await call(pinned.handler, { action: "start", prompt: "Make it", style: "t-neon", files: listed, templateVersion: 3 })).status, 200);
+  assert.ok(pinned.log.includes(`createVideo|${user}|Make it|t-neon|normal|${JSON.stringify(listed)}||3`));
+  for (const templateVersion of [0, -1, 1.5, "2"]) {
+    const refused = fake();
+    const response = await call(refused.handler, { action: "start", prompt: "Make it", style: "t-neon", files: listed, templateVersion });
+    assert.deepEqual(response.body, { error: "invalid_request" });
+    assert.ok(!refused.log.some((line) => line.startsWith("createVideo|")));
+  }
+});
+
+test("style_unavailable is a 409 with its own code", async () => {
+  const { handler } = fake({ db: { createVideo: async () => { throw new Error("style_unavailable"); } } });
+  const response = await call(handler, { action: "start", prompt: "Make it", style: "t-gone", files: [{ name: "clip.mp4", size: 5, mime: "video/mp4" }] });
+  assert.equal(response.status, 409);
+  assert.deepEqual(response.body, { error: "style_unavailable" });
+});
+
+test("settings gets with no settings, sets with known boolean switches, and refuses anything else before the database", async () => {
+  const get = fake();
+  assert.deepEqual((await call(get.handler, { action: "settings", chat: video })).body, { settings: { captions: true, logo: false } });
+  assert.deepEqual(get.log, [`userId|${token}`, `getSettings|${user}|${video}`]);
+  const next = fake();
+  await call(next.handler, { action: "settings" });
+  assert.ok(next.log.includes(`getSettings|${user}|`));
+  const set = fake();
+  const response = await call(set.handler, { action: "settings", chat: video, settings: { music: false } });
+  assert.deepEqual(response.body, { settings: { captions: true, music: false } });
+  assert.ok(set.log.includes(`setSettings|${user}|${video}|{"music":false}`));
+  for (const settings of [{}, [], "x", { music: "no" }, { colour: true }, { music: false, captions: true, graphics: true, sfx: true, pictures: true, logo: true, library: true, extra: true }]) {
+    const refused = fake();
+    assert.deepEqual((await call(refused.handler, { action: "settings", chat: video, settings })).body, { error: "invalid_request" });
+    assert.ok(!refused.log.some((line) => line.startsWith("setSettings|")));
+  }
+  const badChat = fake();
+  assert.deepEqual((await call(badChat.handler, { action: "settings", chat: "nope" })).body, { error: "invalid_request" });
+  const missing = fake({ db: { getSettings: async () => { throw new Error("not_found"); } } });
+  assert.equal((await call(missing.handler, { action: "settings", chat: video })).status, 404);
+});
+
+test("logo: sign checks the type and the 5 MB cap and signs a key under the user's folder", async () => {
+  const { handler, log } = fake();
+  const response = await call(handler, { action: "logo", step: "sign", mime: "image/jpeg", size: 5 * MiB });
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, { url: `https://r2.example/users/${user}/logo.jpg?put=image/jpeg&size=${5 * MiB}` });
+  assert.deepEqual(log, [`userId|${token}`, `signPut|users/${user}/logo.jpg|image/jpeg|${5 * MiB}`]);
+  for (const bad of [{ mime: "image/gif", size: 10 }, { mime: "image/png", size: 5 * MiB + 1 }, { mime: "image/png", size: 0 }, { mime: "image/png" }, { size: 10 }]) {
+    const refused = fake();
+    assert.deepEqual((await call(refused.handler, { action: "logo", step: "sign", ...bad })).body, { error: "invalid_request" });
+    assert.ok(!refused.log.some((line) => line.startsWith("signPut|")));
+  }
+  assert.deepEqual((await call(fake().handler, { action: "logo", step: "other", mime: "image/png" })).body, { error: "invalid_request" });
+});
+
+test("logo: finish saves the new key and deletes the old one only when it differs", async () => {
+  const replaced = fake({ db: { setLogo: async () => `users/${user}/logo.png` }, storage: { objectSize: async () => 4000 } });
+  assert.deepEqual((await call(replaced.handler, { action: "logo", step: "finish", mime: "image/webp" })).body, { logo: true });
+  assert.ok(replaced.log.includes(`setLogo|${user}|users/${user}/logo.webp`));
+  assert.ok(replaced.log.includes(`deleteObject|users/${user}/logo.png`));
+  const same = fake({ db: { setLogo: async () => `users/${user}/logo.png` }, storage: { objectSize: async () => 4000 } });
+  await call(same.handler, { action: "logo", step: "finish", mime: "image/png" });
+  assert.ok(!same.log.some((line) => line.startsWith("deleteObject|")));
+  const first = fake({ db: { setLogo: async () => null }, storage: { objectSize: async () => 4000 } });
+  await call(first.handler, { action: "logo", step: "finish", mime: "image/png" });
+  assert.ok(!first.log.some((line) => line.startsWith("deleteObject|")));
+});
+
+test("logo: finish refuses a missing or oversize object and saves nothing; a failed old delete does not fail it", async () => {
+  const missing = fake({ storage: { objectSize: async () => null } });
+  assert.deepEqual((await call(missing.handler, { action: "logo", step: "finish", mime: "image/png" })).body, { error: "upload_incomplete" });
+  const big = fake({ storage: { objectSize: async () => 5 * MiB + 1 } });
+  assert.deepEqual((await call(big.handler, { action: "logo", step: "finish", mime: "image/png" })).body, { error: "invalid_request" });
+  assert.ok(big.log.includes(`deleteObject|users/${user}/logo.png`), "the oversize upload is removed");
+  for (const refused of [missing, big]) assert.ok(!refused.log.some((line) => line.startsWith("setLogo|")));
+  const quiet = fake({ storage: { objectSize: async () => 10, deleteObject: async () => { throw new Error("r2"); } } });
+  const mute = mock.method(console, "error", () => {});
+  assert.deepEqual((await call(quiet.handler, { action: "logo", step: "finish", mime: "image/png" })).body, { logo: true });
+  mute.mock.restore();
+});
+
+test("logo: remove clears the logo and deletes the key the database returns", async () => {
+  const { handler, log } = fake({ db: { setLogo: async () => `users/${user}/logo.webp` } });
+  assert.deepEqual((await call(handler, { action: "logo", step: "remove" })).body, { logo: false });
+  assert.deepEqual(log, [`userId|${token}`, `setLogo|${user}|`, `deleteObject|users/${user}/logo.webp`]);
 });

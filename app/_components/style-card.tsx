@@ -37,14 +37,14 @@ export function StyleCard({ id, item, selected, onChoose }: StyleCardProps) {
         <span className="absolute inset-0 overflow-hidden rounded-2xl">
           {/* Local, already-compressed reference artwork; no image server is needed. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={item.poster} alt="" width={180} height={280} draggable={false} loading="lazy" className="size-full object-cover" />
-          {playing && <video aria-hidden="true" ref={video} src={item.clip} muted={muted} autoPlay loop playsInline className="absolute inset-0 size-full object-cover" poster={item.poster} />}
+          {item.poster ? <img src={item.poster} alt="" width={180} height={280} draggable={false} loading="lazy" className="size-full object-cover" /> : <span className="grid size-full place-items-center bg-linear-to-br from-surface to-line p-3 text-center text-sm font-medium text-muted">{item.label}</span>}
+          {playing && item.clip && <video aria-hidden="true" ref={video} src={item.clip} muted={muted} autoPlay loop playsInline className="absolute inset-0 size-full object-cover" poster={item.poster || undefined} />}
         </span>
         {!selected && <span className="pointer-events-none absolute inset-x-2 bottom-2 flex h-8 translate-y-1 items-center justify-center whitespace-nowrap rounded-full bg-brand px-3 py-2 text-[13px] leading-4 font-medium text-brand-ink opacity-0 transition-[opacity,translate] duration-150 group-hover/style:translate-y-0 group-hover/style:opacity-100 group-active/style:bg-brand-hover group-has-[:focus-visible]/style:translate-y-0 group-has-[:focus-visible]/style:opacity-100 md:pointer-coarse:translate-y-0 md:pointer-coarse:opacity-100 motion-reduce:transition-none">
           Use Style
         </span>}
       </button>
-      {playing && <button id={`${id}-sound`} type="button" onClick={toggleSound} className="absolute top-3 right-3 grid size-8 place-items-center rounded-full bg-black/55 text-white hover:bg-black/80" aria-label={muted ? "Unmute preview" : "Mute preview"}>{muted ? <VolumeX size={14} /> : <Volume2 size={14} />}</button>}
+      {playing && item.clip && <button id={`${id}-sound`} type="button" onClick={toggleSound} className="absolute top-3 right-3 grid size-8 place-items-center rounded-full bg-black/55 text-white hover:bg-black/80" aria-label={muted ? "Unmute preview" : "Mute preview"}>{muted ? <VolumeX size={14} /> : <Volume2 size={14} />}</button>}
     </div>
   );
 }

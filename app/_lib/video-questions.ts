@@ -1,5 +1,8 @@
 // The first questions the creator answers while the file uploads, and the questions the worker asks about the video itself.
-export type FirstKey = "goal" | "look" | "length";
+export type FirstKey = "goal" | "look" | "length" | "captions" | "music";
+// Answers to these save the chat's edit settings, not the video's answers.
+export type SettingQuestionKey = "captions" | "music";
+export const isSettingQuestion = (key: string): key is SettingQuestionKey => key === "captions" || key === "music";
 export type QuestionKey = FirstKey | "q1" | "q2" | "q3";
 export type ServerQuestion = { id: "q1" | "q2" | "q3"; kind: "name" | "choice"; text: string; options: string[]; heard?: string };
 export type AnswerEntry = { value: string; state: "sending" | "saved" | "failed" };
@@ -10,6 +13,8 @@ export const FIRST_QUESTIONS: Record<FirstKey, { text: string; options: string[]
   goal: { text: "What is this video for?", options: ["Get customers", "Invite people to an event", "Teach something", "Grow my brand"] },
   look: { text: "How should it look?", options: ["Clean and professional", "Bold and energetic", "Simple captions only"] },
   length: { text: "How long should it be?", options: ["Keep the best parts", "About 30 seconds", "About 15 seconds"] },
+  captions: { text: "Add captions?", options: ["Yes", "No"] },
+  music: { text: "Add music?", options: ["Yes", "No"] },
 };
 
 // The same rules as requestWishes in the worker: a target length ("the best 45 seconds"), and subtitles only.
@@ -18,11 +23,18 @@ const CAPTIONS_ONLY = /\b(?:only|just)\b[^.]{0,30}\b(?:captions?|subtitles?)\b|\
 const SHORT_FOOTAGE_SECONDS = 20;
 
 // Look is skipped when a style is chosen or only captions are wanted. Length is skipped when the prompt names one or the footage is short.
-export function firstQuestions({ prompt, style, seconds }: { prompt: string; style: string | null; seconds?: number }): FirstKey[] {
+// Captions and music are asked only for a creator with no saved settings yet (askSettings).
+export function firstQuestions({ prompt, style, seconds, askSettings = false }: { prompt: string; style: string | null; seconds?: number; askSettings?: boolean }): FirstKey[] {
   const keys: FirstKey[] = ["goal"];
   if (!style && !CAPTIONS_ONLY.test(prompt.trim())) keys.push("look");
   if (!LENGTH_IN_PROMPT.test(prompt) && !(seconds !== undefined && seconds <= SHORT_FOOTAGE_SECONDS)) keys.push("length");
+  if (askSettings) keys.push("captions", "music");
   return keys;
+}
+
+// "Yes" and "You decide" turn a switch on; a plain no turns it off.
+export function answerIsOn(answer: string): boolean {
+  return !/^\s*(no|nope|off|none|skip)\b|\b(don'?t|do not|without|no need)\b/i.test(answer);
 }
 
 export function setAnswer(store: AnswerStore, turnKey: string, key: QuestionKey, entry: AnswerEntry): AnswerStore {

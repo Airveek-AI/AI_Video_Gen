@@ -114,6 +114,24 @@ export function createR2(config: R2Config) {
       return signed.url.toString();
     },
 
+    // Presigned PUT for one whole object. The content-length and content-type are part of the signature.
+    async signPut(path: string, mime: string, size: number): Promise<string> {
+      const url = new URL(objectUrl(path));
+      url.searchParams.set("X-Amz-Expires", "900");
+      const signed = await new AwsV4Signer({
+        url: url.toString(),
+        method: "PUT",
+        headers: { "content-length": String(size), "content-type": mime },
+        accessKeyId: config.accessKeyId,
+        secretAccessKey: config.secretAccessKey,
+        service: "s3",
+        region: "auto",
+        signQuery: true,
+        allHeaders: true,
+      }).sign();
+      return signed.url.toString();
+    },
+
     async objectSize(path: string): Promise<number | null> {
       const response = await client.fetch(objectUrl(path), { method: "HEAD" });
       if (response.status === 404) return null;

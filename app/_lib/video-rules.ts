@@ -87,8 +87,10 @@ export function videoErrorText(message: string): string {
     case "upload_incomplete": return "The upload didn’t finish. Try again.";
     case "file_too_large": return "This file is too large to upload. Try a smaller one.";
     case "not_changeable": return "This video can’t be changed any more. Upload the clip again to make a new one.";
+    case "style_unavailable": return "This style isn’t available any more. Pick another one.";
     case "video_busy": return "This video is being edited right now. Try again when it’s done.";
     case "storage_full": return "Airveek is full right now. Please try again later.";
+    case "style_unavailable": return "That style isn’t available any more. Pick another style and try again.";
     case "session": return "Your session has ended. Sign in and try again.";
     default: return "Something went wrong. Try again.";
   }

@@ -63,6 +63,8 @@ type VideoConversationProps = {
     questions: boolean;
     answers: AnswerStore;
     onAnswer: (turn: Turn, key: QuestionKey, value: string) => void;
+    // Turns (by key) that also ask the settings questions: captions and music.
+    askSettings?: ReadonlySet<string>;
     onDelete: (id: string) => void;
     // Explore sharing for a finished video; missing while it can't be shared.
     exploreFor?: (turn: Turn) => (ExploreControls & { familyShared: boolean }) | undefined;
@@ -71,7 +73,7 @@ type VideoConversationProps = {
     onContinue: (id: string) => void;
 };
 
-export function VideoConversation({ turns, userId, uploadKey, uploadProgress, questions, answers, onAnswer, onDelete, exploreFor, changeTargetId, onContinue }: VideoConversationProps) {
+export function VideoConversation({ turns, userId, uploadKey, uploadProgress, questions, answers, onAnswer, askSettings, onDelete, exploreFor, changeTargetId, onContinue }: VideoConversationProps) {
     const chats = chatsOf(turns);
     const openChat = chats.find((item) => item.id === chatIdOf(turns[turns.length - 1]!));
     return (
@@ -95,7 +97,7 @@ export function VideoConversation({ turns, userId, uploadKey, uploadProgress, qu
                             {showQuestions && (
                                 <VideoQuestions
                                     video={turn}
-                                    firstKeys={firstQuestions({ prompt: turn.prompt, style: turn.style, seconds: turn.seconds })}
+                                    firstKeys={firstQuestions({ prompt: turn.prompt, style: turn.style, seconds: turn.seconds, askSettings: askSettings?.has(turn.key) })}
                                     local={answers[turn.key] ?? {}}
                                     onAnswer={(key, value) => onAnswer(turn, key, value)}
                                 />

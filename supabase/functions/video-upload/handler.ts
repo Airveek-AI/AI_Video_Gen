@@ -4,6 +4,7 @@ export type NewFile = { name: string; size: number; mime: string };
 export type Quality = "normal" | "medium" | "high";
 export type PlannedFile = { id: string; position: number; path: string; mime: string; size: number };
 export type StoredFile = { path: string; uploadId: string | null };
+export type Settings = Record<string, boolean>;
 export type ListedPart = { partNumber: number; size: number; etag: string };
 
 export type Storage = {
@@ -14,13 +15,14 @@ export type Storage = {
   abortUpload(path: string, uploadId: string): Promise<void>;
   objectSize(path: string): Promise<number | null>;
   deleteObject(path: string): Promise<void>;
+  signPut(path: string, mime: string, size: number): Promise<string>;
   signGet(path: string, options?: { filename?: string; contentType?: string }): Promise<string>;
 };
 
 // Database calls reject with an Error whose message is the error code (for example "not_found").
 export type Database = {
   // chat: the first video of the chat the upload is sent in (it joins that chat), or null for a new chat.
-  createVideo(userId: string, prompt: string, style: string | null, quality: Quality, files: NewFile[], chat: string | null): Promise<{ id: string; files: PlannedFile[] }>;
+  createVideo(userId: string, prompt: string, style: string | null, quality: Quality, files: NewFile[], chat: string | null, templateVersion: number | null): Promise<{ id: string; files: PlannedFile[] }>;
   saveUpload(fileId: string, uploadId: string): Promise<void>;
   uploadFile(userId: string, videoId: string, position: number): Promise<{ path: string; size: number; uploadId: string | null; status: string } | null>;
   videoFiles(userId: string, videoId: string): Promise<Array<StoredFile & { size: number }>>;
@@ -33,6 +35,11 @@ export type Database = {
   answer(userId: string, videoId: string, answers: Record<string, string>): Promise<Record<string, string>>;
   // Starts a change from a finished video the user can still change. Returns the new video's id.
   changeVideo(userId: string, videoId: string, text: string): Promise<string>;
+  // The switches of a chat (any video of it), or of the next new chat when chat is null. Complete settings.
+  getSettings(userId: string, chat: string | null): Promise<Settings>;
+  setSettings(userId: string, chat: string | null, settings: Settings): Promise<Settings>;
+  // Saves the logo key (or null to remove it) and returns the key it replaces, or null.
+  setLogo(userId: string, path: string | null): Promise<string | null>;
   // "Use this style" from Explore: counts one use of the share (nothing when it is gone or the user's own).
   useStyle(userId: string, shareId: string): Promise<void>;
 };
@@ -57,6 +64,7 @@ const statuses = new Map<string, number>([
   ["upload_incomplete", 409],
   ["video_busy", 409],
   ["not_changeable", 409],
+  ["style_unavailable", 409],
 ]);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const maxBodyBytes = 64 * 1024;
@@ -92,6 +100,32 @@ function chatOf(value: unknown): string | null {
 function styleSourceOf(value: unknown): string | null {
   return value === undefined || value === null ? null : uuidOf(value);
 }
+
+// The pinned template version of a new video: missing or null is the live one; anything else is a positive whole number.
+function templateVersionOf(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) invalid();
+  return value;
+}
+
+const settingKeys = new Set(["captions", "graphics", "sfx", "music", "pictures", "logo", "library"]);
+
+// One to seven known switches, all booleans.
+function settingsOf(value: unknown): Settings {
+  if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length < 1 || entries.length > settingKeys.size) invalid();
+  const settings: Settings = {};
+  for (const [key, on] of entries) {
+    if (!settingKeys.has(key) || typeof on !== "boolean") invalid();
+    settings[key] = on;
+  }
+  return settings;
+}
+
+const logoTypes = new Map([["image/png", "png"], ["image/jpeg", "jpg"], ["image/webp", "webp"]]);
+const logoExtensions = new Set(logoTypes.values());
+export const LOGO_MAX_BYTES = 5 * 1024 * 1024;
 
 function positionOf(value: unknown): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 9) invalid();
@@ -153,7 +187,8 @@ async function start(deps: Dependencies, userId: string, body: Record<string, un
   const { prompt, style, quality, files, chat } = body;
   if (typeof prompt !== "string" || (style !== null && typeof style !== "string") || !Array.isArray(files)) invalid();
   const styleSource = styleSourceOf(body.styleSource);
-  const video = await deps.db.createVideo(userId, prompt, style as string | null, qualityOf(quality), files.map(fileOf), chatOf(chat));
+  const templateVersion = templateVersionOf(body.templateVersion);
+  const video = await deps.db.createVideo(userId, prompt, style as string | null, qualityOf(quality), files.map(fileOf), chatOf(chat), templateVersion);
   const created: StoredFile[] = [];
   try {
     for (const file of video.files) {
@@ -257,6 +292,45 @@ async function answer(deps: Dependencies, userId: string, body: Record<string, u
   return { answers: await deps.db.answer(userId, videoId, answersOf(body.answers)) };
 }
 
+// Gets (no settings in the request) or sets the switches of a chat; chat missing or null is the next new chat.
+async function settings(deps: Dependencies, userId: string, body: Record<string, unknown>) {
+  const chat = chatOf(body.chat);
+  if (body.settings === undefined) return { settings: await deps.db.getSettings(userId, chat) };
+  return { settings: await deps.db.setSettings(userId, chat, settingsOf(body.settings)) };
+}
+
+// The logo, in three steps. Sign: mime and size in, one upload link out. Finish: checks the object and saves it, then
+// removes the logo it replaces. Remove: no logo any more. The key is only ever users/<id>/logo.<ext>.
+async function logo(deps: Dependencies, userId: string, body: Record<string, unknown>) {
+  const step = body.step;
+  const keep = async (path: string | null) => {
+    const old = await deps.db.setLogo(userId, path);
+    if (old !== null && old !== path) await deps.storage.deleteObject(old).catch(() => console.error("Old logo cleanup failed"));
+  };
+  if (step === "remove") {
+    await keep(null);
+    return { logo: false };
+  }
+  const extension = typeof body.mime === "string" ? logoTypes.get(body.mime) : undefined;
+  if (!extension || !logoExtensions.has(extension)) invalid();
+  const path = `users/${userId}/logo.${extension}`;
+  if (step === "sign") {
+    const size = body.size;
+    if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 1 || size > LOGO_MAX_BYTES) invalid();
+    return { url: await deps.storage.signPut(path, body.mime as string, size) };
+  }
+  if (step === "finish") {
+    const size = await deps.storage.objectSize(path);
+    if (size === null || size < 1 || size > LOGO_MAX_BYTES) {
+      if (size !== null) await deps.storage.deleteObject(path).catch(() => undefined);
+      throw new Error(size === null ? "upload_incomplete" : "invalid_request");
+    }
+    await keep(path);
+    return { logo: true };
+  }
+  invalid();
+}
+
 export function videoUploadHandler(deps: Dependencies) {
   return async (request: Request) => {
     const origin = request.headers.get("Origin") ?? "";
@@ -309,6 +383,8 @@ export function videoUploadHandler(deps: Dependencies) {
       if (body.action === "finish") return send(200, await finish(deps, userId, body));
       if (body.action === "result") return send(200, await result(deps, userId, body));
       if (body.action === "answer") return send(200, await answer(deps, userId, body));
+      if (body.action === "settings") return send(200, await settings(deps, userId, body));
+      if (body.action === "logo") return send(200, await logo(deps, userId, body));
       if (body.action === "change") return send(200, await change(deps, userId, body));
       if (body.action === "delete") {
         await remove(deps, userId, body);

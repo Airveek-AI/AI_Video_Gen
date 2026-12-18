@@ -212,7 +212,7 @@ export function Composer({
           {style && (
             <span id="applied-style" title={styleSource?.title ? `Style from Explore: ${styleSource.title}` : undefined} className={`flex h-9 min-w-0 ${styleSource?.title ? "max-w-44 md:max-w-80" : "max-w-44"} items-center gap-1.5 rounded-full bg-surface py-1 pr-2 pl-1 text-[13px] leading-4`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={style.poster} alt="" width={24} height={24} className="size-6 shrink-0 rounded-full object-cover" />
+              {style.poster ? <img src={style.poster} alt="" width={24} height={24} className="size-6 shrink-0 rounded-full object-cover" /> : <span aria-hidden="true" className="size-6 shrink-0 rounded-full bg-line" />}
               {styleSource?.title ? <span className="min-w-0 truncate">Style from Explore: {styleSource.title}</span> : <>
                 <span className="sr-only">Style: </span>
                 <span className="min-w-0 truncate">{style.label}</span>

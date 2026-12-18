@@ -1,15 +1,15 @@
 "use client";
 
-import { Compass, PanelLeft, Zap } from "lucide-react";
+import { Compass, PanelLeft, PanelRight, SlidersHorizontal, X, Zap } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { presets, styles, tutorialUrl, type VideoStyle } from "../_lib/editor-data";
 import { dismissNudge, EXPLORE_PATH, EXPLORE_VIDEO_PATH, getExplore, isShareId, myShares, shareVideo, unshareVideo, type ExploreShare } from "../_lib/explore";
 import { fileKey, isMedia } from "../_lib/media";
 import { checkDraft, isActive, MAX_CHANGE, mediaType, videoErrorText, type VideoQuality } from "../_lib/video-rules";
 import { branchOf, canChangeFrom, changeBase, chatDefaults, chatIdOf, chatsOf, versionNumber } from "../_lib/video-chats";
-import { setAnswer, settleAnswer, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
+import { answerIsOn, isSettingQuestion, setAnswer, settleAnswer, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
 import { answerVideo, changeVideo, deleteVideo, sendVideo, type Video } from "../_lib/videos";
 import type { AccountMenuAction } from "./account-menu";
 import { useAccount } from "./account-provider";
@@ -17,17 +17,20 @@ import { AuthModal } from "./auth-modal";
 import { Composer } from "./composer";
 import { CreditsBalance } from "./credits-balance";
 import { Dialog, ModalSurface } from "./dialog";
+import { EditSettingsPanel } from "./edit-settings";
 import { EditorSidebar } from "./editor-sidebar";
 import { ExploreView } from "./explore-view";
 import { ShareDialog, UnshareDialog } from "./share-dialog";
 import { AllStyles, Gallery } from "./style-gallery";
+import { useEditSettings } from "./use-edit-settings";
+import { useTemplates } from "./use-templates";
 import { Tutorial } from "./tutorial";
 import { UpgradeModal } from "./upgrade-modal";
 import { useMobileComposer } from "./use-mobile-composer";
 import { useVideos } from "./use-videos";
 import { PENDING_ID, VideoConversation, type Turn } from "./video-conversation";
 
-type Modal = "styles" | "tutorial" | "login" | "signup" | "sidebar" | "upgrade" | "credits";
+type Modal = "styles" | "tutorial" | "login" | "signup" | "sidebar" | "settings" | "upgrade" | "credits";
 // The chat is open by its root's id, and local turns are the ones this session sent that the list may not have yet.
 type Conversation = { owner: string; root: string | undefined; turns: Turn[] };
 const noTurns: Turn[] = [];
@@ -36,6 +39,16 @@ const withLocal = (live: Video, local?: Turn): Turn => ({ ...live, key: local?.k
 const changeTurnOf = (previous: Conversation | undefined, owner: string, key: string, change: (item: Turn) => Turn): Conversation | undefined =>
   previous?.owner === owner ? { ...previous, turns: previous.turns.map((item) => (item.key === key ? change(item) : item)) } : previous;
 const noShares: ExploreShare[] = [];
+const noKeys: ReadonlySet<string> = new Set();
+// The settings panel opens by itself only on a wide screen, so the chat keeps its room on a small laptop.
+const wideQuery = "(min-width: 90rem)";
+const watchWide = (notify: () => void) => {
+  const query = window.matchMedia(wideQuery);
+  query.addEventListener("change", notify);
+  return () => query.removeEventListener("change", notify);
+};
+const isWide = () => window.matchMedia(wideQuery).matches;
+const neverWide = () => false;
 type StyleSource = { id: string; title: string | null; removed: boolean };
 
 // "Use this style" on Explore opens the editor with `?style_source=<shareId>&style=<styleId>`.
@@ -71,6 +84,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const signedIn = account !== null;
   const accountId = account?.id;
   const list = useVideos(accountId);
+  const templates = useTemplates();
   const [conversation, setConversation] = useState<Conversation>();
   const current = conversation?.owner === accountId ? conversation : undefined;
   const turns = current?.turns ?? noTurns;
@@ -98,6 +112,13 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const videos = useMemo(() => list.videos.filter((video) => video.id !== uploadingId), [list.videos, uploadingId]);
   const chats = useMemo(() => chatsOf(videos), [videos]);
   const openRoot = current?.root;
+  const editSettings = useEditSettings(accountId, openRoot);
+  const saveSettings = editSettings.save;
+  // Turns (by key) that were sent while the creator had no saved settings: they ask about captions and music.
+  const [askSettings, setAskSettings] = useState<ReadonlySet<string>>(noKeys);
+  const wide = useSyncExternalStore(watchWide, isWide, neverWide);
+  const [settingsPref, setSettingsPref] = useState<boolean>();
+  const settingsOpen = settingsPref ?? wide;
   // The open chat shows every version the list has, so new versions appear by themselves. Local turns not in it are shown after.
   const shown = useMemo<Turn[]>(() => {
     const openChat = chats.find((chat) => chat.id === openRoot);
@@ -209,19 +230,21 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
         if (answering.current.has(flight)) continue;
         answering.current.add(flight);
         const { value } = entry;
-        answerVideo(accountId, turn.id, { [key]: value })
+        // Captions and music are settings of the chat: they flip the switches in the panel instead of joining the video's answers.
+        const saving = isSettingQuestion(key) ? saveSettings({ [key]: answerIsOn(value) }, chatIdOf(turn)) : answerVideo(accountId, turn.id, { [key]: value });
+        saving
           .then(() => setAnswers((previous) => settleAnswer(previous, turn.key, key, value, "saved")))
           .catch(() => setAnswers((previous) => settleAnswer(previous, turn.key, key, value, "failed")))
           .finally(() => answering.current.delete(flight));
       }
     }
-  }, [answers, shown, accountId, list.questions]);
+  }, [answers, shown, accountId, list.questions, saveSettings]);
 
   useEffect(() => {
-    if (modal !== "sidebar") return;
+    if (modal !== "sidebar" && modal !== "settings") return;
     const desktop = window.matchMedia("(min-width: 48rem)");
     const dismiss = () => {
-      if (desktop.matches) setModal((current) => current === "sidebar" ? null : current);
+      if (desktop.matches) setModal((current) => current === modal ? null : current);
     };
     dismiss();
     desktop.addEventListener("change", dismiss);
@@ -309,7 +332,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   function adoptChat(chatVideos: readonly Video[]) {
     const defaults = chatDefaults(chatVideos);
     if (!defaults) return;
-    setStyle(styles.find((item) => item.id === defaults.style));
+    setStyle(styles.find((item) => item.id === defaults.style) ?? templates.list.templates.find((item) => item.id === defaults.style));
     setQuality(defaults.quality);
   }
 
@@ -419,6 +442,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     const key = `turn-${turnCount.current}`;
     // Sent inside an open chat, the new video joins that chat and starts with its answers to the first questions.
     const chat = inChat ? openRoot : undefined;
+    if (editSettings.fresh === true) setAskSettings((previous) => new Set(previous).add(key));
     const inherited = chat ? chatDefaults(shown.filter((item) => item.status !== "uploading"))?.answers ?? {} : {};
     const message = {
       prompt: prompt.trim(),
@@ -448,7 +472,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     let createdId: string | undefined;
     try {
       await sendVideo({
-        userId: account.id, prompt, style: style?.id, quality, chat, files, signal: controller.signal,
+        userId: account.id, prompt, style: style?.id, templateVersion: style?.version, quality, chat, files, signal: controller.signal,
         styleSource: style && styleSource && !styleSource.removed ? styleSource.id : undefined,
         onCreated: (id) => {
           createdId = id;
@@ -585,9 +609,14 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
               <span className="[&_svg]:h-[17px] [&_svg]:w-[104px]">{brand}</span>
             </div>
             {inChat && !onExplore && shown[0] && <p id="chat-title" className="hidden min-w-0 max-w-[50%] truncate text-sm md:block">{shown[0].title}</p>}
-            <button id="open-upgrade" type="button" onClick={() => setModal("upgrade")} className="ml-auto inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-[13px]/4 font-normal whitespace-nowrap text-[oklch(0.681_0.162_75.834)] transition-colors hover:bg-amber-100/60">
+            <div className="ml-auto flex items-center gap-1">
+              <button id="open-edit-settings" type="button" aria-label="Edit settings" aria-haspopup="dialog" aria-expanded={modal === "settings"} onClick={() => setModal("settings")} className="grid size-9 place-items-center rounded-full text-stone-500 hover:bg-stone-200 md:hidden">
+                <SlidersHorizontal aria-hidden="true" size={17} />
+              </button>
+            <button id="open-upgrade" type="button" onClick={() => setModal("upgrade")} className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-[13px]/4 font-normal whitespace-nowrap text-[oklch(0.681_0.162_75.834)] transition-colors hover:bg-amber-100/60">
               <Zap aria-hidden="true" size={16} className="fill-amber-400 stroke-amber-400" /> Upgrade
             </button>
+            </div>
           </> : <>
             <Link id="editor-home-link" href="/" aria-label="Back to home" className="[&_svg]:w-[117px]">{brand}</Link>
             <div className="flex items-center gap-2 md:gap-3">
@@ -623,6 +652,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
                 questions={list.questions}
                 answers={answers}
                 onAnswer={answerQuestion}
+                askSettings={askSettings}
                 onDelete={askDelete}
                 exploreFor={exploreFor}
                 changeTargetId={picked?.id}
@@ -646,14 +676,32 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           </div>
           {!inChat && !onExplore && (
             <div className={signedIn ? "pt-10 md:pt-0" : "pt-[46px] md:pt-0"}>
-              <Gallery activePreset={activePreset} onPreset={choosePreset} onViewAll={() => setModal("styles")} selected={style} onSelect={chooseStyle} />
+              <Gallery activePreset={activePreset} onPreset={choosePreset} onViewAll={() => setModal("styles")} selected={style} onSelect={chooseStyle} templates={templates} />
             </div>
           )}
         </div>
         {!signedIn && tutorialOpen && !onExplore && <Tutorial onOpen={() => setModal("tutorial")} onDismiss={() => setTutorialOpen(false)} />}
       </div>
+      {account && !onExplore && (
+        <aside id="edit-settings-sidebar" aria-label="Edit settings" className={`hidden shrink-0 overflow-hidden border-l border-white/65 bg-surface motion-safe:transition-[width] motion-safe:duration-300 md:block ${settingsOpen ? "w-[280px]" : "w-[53px]"}`}>
+          <div className="flex h-full min-h-0 flex-col px-2 py-2">
+            <div className="flex h-9 shrink-0 items-center justify-between">
+              {settingsOpen && <h2 className="pl-2 text-sm font-medium">Edit settings</h2>}
+              <button id="toggle-edit-settings" type="button" aria-label={settingsOpen ? "Hide edit settings" : "Show edit settings"} title={settingsOpen ? "Hide edit settings" : "Show edit settings"} aria-expanded={settingsOpen} aria-controls="edit-settings"
+                onClick={() => setSettingsPref(!settingsOpen)} className="grid size-9 shrink-0 place-items-center rounded-full text-stone-500 transition-colors hover:bg-stone-200">
+                {settingsOpen ? <PanelRight aria-hidden="true" size={16} /> : <SlidersHorizontal aria-hidden="true" size={16} />}
+              </button>
+            </div>
+            {settingsOpen && (
+              <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pt-2 pb-2">
+                <EditSettingsPanel scope="side" state={editSettings} styleLabel={style?.label ?? null} onChooseStyle={() => setModal("styles")} />
+              </div>
+            )}
+          </div>
+        </aside>
+      )}
       <input id="attachment-picker" hidden ref={picker} type="file" multiple accept="video/*,audio/*,image/*" onChange={(event) => { addFiles(event.target.files); event.target.value = ""; }} />
-      {modal === "styles" && <Dialog id="styles-dialog" title="All styles" wide onClose={close}><AllStyles selected={style} onSelect={chooseStyle} /></Dialog>}
+      {modal === "styles" && <Dialog id="styles-dialog" title="All styles" wide onClose={close}><AllStyles selected={style} onSelect={chooseStyle} templates={templates} /></Dialog>}
       {modal === "tutorial" && <Dialog id="tutorial-dialog" title="Watch the editing tutorial" wide onClose={close}><video id="editor-tutorial-video" aria-label="Video editing tutorial" className="w-full rounded-xl bg-black" controls playsInline autoPlay poster="/tutorial.webp" src={tutorialUrl} /><p className="mt-3 text-sm text-muted">2 min tutorial · <a id="editor-tutorial-direct-link" className="underline" href={tutorialUrl}>Open video directly</a></p></Dialog>}
       {deleteTarget && <Dialog id="delete-video-dialog" title="Delete video?" onClose={() => { if (!deleting) setPendingDelete(undefined); }}>
         <p className="text-sm leading-6">{deleteVersions > 0
@@ -672,6 +720,16 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           <h2 id={sidebarTitle} className="sr-only">Sidebar</h2>
           <EditorSidebar scope="mobile-sidebar" brand={brand} email={account.email} name={profile.name} avatar={profile.avatar} onNewVideo={startNewVideo} loggingOut={loggingOut} onAccountAction={(action) => void accountAction(action)} drawer onToggle={dismissDrawer} onProfileOpen={close} newVideoDisabled={uploading} chats={chats} videosStatus={list.status} selectedVideoId={selectedId} onSelectVideo={selectChat} onDeleteVideo={(id) => { close(); askDelete(id); }} onRetryVideos={list.refresh}
             exploreActive={onExplore} onExploreOpen={close} sharedChats={sharedChats} onShareVideo={(id) => { close(); shareChat(id); }} onUnshareVideo={(id) => { close(); askUnshare(id); }} />
+        </ModalSurface>
+      )}
+      {account && modal === "settings" && (
+        <ModalSurface id="edit-settings-sheet" labelledBy="edit-settings-sheet-title" onClose={close}
+          className="fixed inset-x-0 top-auto bottom-0 m-0! max-h-[85dvh] w-full rounded-b-none! rounded-t-2xl p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl md:hidden">
+          <div className="mb-2 flex items-center justify-between gap-4">
+            <h2 id="edit-settings-sheet-title" className="text-sm font-medium">Edit settings</h2>
+            <button id="edit-settings-sheet-close" type="button" aria-label="Close edit settings" autoFocus onClick={close} className="-mr-2 grid size-9 place-items-center rounded-full text-stone-500 hover:bg-stone-200"><X aria-hidden="true" size={16} /></button>
+          </div>
+          <EditSettingsPanel scope="sheet" state={editSettings} styleLabel={style?.label ?? null} onChooseStyle={() => setModal("styles")} />
         </ModalSurface>
       )}
       {shareTarget?.owner === accountId && shareTarget && (

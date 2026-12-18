@@ -161,7 +161,7 @@ async function accessToken(userId: string): Promise<string> {
   return session.access_token;
 }
 
-async function callVideoFunction(userId: string, body: Row, timeoutMs: number): Promise<unknown> {
+export async function callVideoFunction(userId: string, body: Row, timeoutMs: number): Promise<unknown> {
   if (!url || !publishableKey) throw new Error("Uploads are not available on this deployment yet.");
   const token = await accessToken(userId);
   let response: Response;
@@ -209,6 +209,8 @@ type SendInput = {
   userId: string;
   prompt: string;
   style: string | undefined;
+  // The version of the team template the style names (style id "t-…"); the server pins it. None for built-in styles.
+  templateVersion?: number;
   quality: VideoQuality;
   // The chat the upload is sent in (its first video's id); the new video joins it. None starts a new chat.
   chat?: string;
@@ -220,7 +222,7 @@ type SendInput = {
   onProgress: (progress: number) => void;
 };
 
-export async function sendVideo({ userId, prompt, style, quality, chat, styleSource, files, signal, onCreated, onProgress }: SendInput): Promise<string> {
+export async function sendVideo({ userId, prompt, style, templateVersion, quality, chat, styleSource, files, signal, onCreated, onProgress }: SendInput): Promise<string> {
   const mimes = files.map((file) => {
     const mime = mediaType(file);
     if (!mime) throw new Error(videoErrorText("invalid_request"));
@@ -232,6 +234,7 @@ export async function sendVideo({ userId, prompt, style, quality, chat, styleSou
     action: "start",
     prompt,
     style: style ?? null,
+    ...(style && templateVersion !== undefined ? { templateVersion } : {}),
     quality,
     ...(chat ? { chat } : {}),
     ...(styleSource ? { styleSource } : {}),

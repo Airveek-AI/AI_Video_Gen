@@ -37,6 +37,11 @@ function numberOf(value: unknown): number {
   return value;
 }
 
+// Only the boolean switches are passed on.
+function settingsOf(value: unknown): Record<string, boolean> {
+  return Object.fromEntries(Object.entries(rowOf(value)).filter((entry): entry is [string, boolean] => typeof entry[1] === "boolean"));
+}
+
 // Database errors are passed on by message only; the handler maps known codes and turns anything else into 503.
 function rpcError(error: { message: string } | null) {
   if (error) throw new Error(error.message);
@@ -53,11 +58,12 @@ Deno.serve(videoUploadHandler({
     return data.user?.email_confirmed_at && !data.user.is_anonymous ? data.user.id : null;
   },
   db: {
-    async createVideo(userId, prompt, style, quality, files, chat) {
+    async createVideo(userId, prompt, style, quality, files, chat, templateVersion) {
       // p_chat only when there is one, so a database without the chat migration still takes new chats.
       const { data, error } = await admin.rpc("airveek_create_video", {
         p_user: userId, p_prompt: prompt, p_style: style, p_files: files, p_total_cap: capBytes, p_quality: quality,
         ...(chat === null ? {} : { p_chat: chat }),
+        ...(templateVersion === null ? {} : { p_template_version: templateVersion }),
       });
       rpcError(error);
       const video = rowOf(data);
@@ -130,6 +136,21 @@ Deno.serve(videoUploadHandler({
       const { data, error } = await admin.rpc("airveek_change_video", { p_user: userId, p_parent: videoId, p_text: text, p_total_cap: capBytes });
       rpcError(error);
       return textOf(data);
+    },
+    async getSettings(userId, chat) {
+      const { data, error } = await admin.rpc("airveek_get_settings", { p_user: userId, p_chat: chat });
+      rpcError(error);
+      return settingsOf(data);
+    },
+    async setSettings(userId, chat, settings) {
+      const { data, error } = await admin.rpc("airveek_set_chat_settings", { p_user: userId, p_chat: chat, p_settings: settings });
+      rpcError(error);
+      return settingsOf(data);
+    },
+    async setLogo(userId, path) {
+      const { data, error } = await admin.rpc("airveek_set_logo", { p_user: userId, p_path: path });
+      rpcError(error);
+      return data === null ? null : textOf(data);
     },
     async useStyle(userId, shareId) {
       const { error } = await admin.rpc("airveek_explore_use", { p_user: userId, p_share: shareId });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accountDeletionHandler, removeUserFiles, removeUserObjects } from "../supabase/functions/delete-account/handler.ts";
+import { accountDeletionHandler, removeUserFiles, removeUserLogos, removeUserObjects } from "../supabase/functions/delete-account/handler.ts";
 
 const origin = "https://airveek.example";
 const user = "7368b4bc-4c12-4222-882a-6b51622c0b64";
@@ -131,4 +131,10 @@ test("account removal deletes finished results after the uploaded files, paged, 
   assert.ok(!events.some((event) => results.some((row) => event === `abort:${row.path}:null`)));
   assert.ok(events.indexOf(`delete:${results[0].path}`) > events.indexOf(`delete:${files[2].path}`), "files go before results");
   assert.ok(events.includes(`delete:${results[1202].path}`));
+});
+
+test("account removal deletes the user's logo under every extension", async () => {
+  const deleted = [];
+  await removeUserLogos(user, { deleteObject: async (path) => { deleted.push(path); } });
+  assert.deepEqual(deleted, [`users/${user}/logo.png`, `users/${user}/logo.jpg`, `users/${user}/logo.webp`]);
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { firstQuestions, planQuestions, setAnswer, settleAnswer } from "../app/_lib/video-questions.ts";
+import { answerIsOn, firstQuestions, planQuestions, setAnswer, settleAnswer } from "../app/_lib/video-questions.ts";
 
 const all = ["goal", "look", "length"];
 const named = [{ id: "q1", kind: "name", text: "How do you spell your company name?", options: ["Lumora", "Lumorra"], heard: "Lumorra" }];
@@ -132,4 +132,15 @@ test("the video's own questions go before first questions that are still open, a
   assert.deepEqual(items.map((item) => [item.kind, item.row.key]), [["answered", "goal"], ["open", checks[0].id]]);
   const changing = plan({ answers: { goal: "Get customers", look: "Bold and energetic" }, editing: "goal" });
   assert.deepEqual(changing.map((item) => [item.kind, item.row.key]), [["answered", "look"], ["open", "goal"]]);
+});
+
+test("captions and music are asked only when asked for, after the other first questions", () => {
+  assert.deepEqual(firstQuestions({ prompt: "Make a sunset", style: null, askSettings: true }), [...all, "captions", "music"]);
+  assert.deepEqual(firstQuestions({ prompt: "Make a sunset", style: "cinematic", askSettings: true }), ["goal", "length", "captions", "music"]);
+  assert.deepEqual(firstQuestions({ prompt: "Make a sunset", style: null, askSettings: false }), all);
+});
+
+test("a yes or a skip turns a setting on; a plain no turns it off", () => {
+  for (const answer of ["Yes", "", "You decide", "Sure, add them"]) assert.equal(answerIsOn(answer), true, answer);
+  for (const answer of ["No", "no thanks", "Nope", "Don't add music", "without music"]) assert.equal(answerIsOn(answer), false, answer);
 });
