@@ -818,7 +818,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           role="region"
           aria-label="Editor page"
           tabIndex={0}
-          className="relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-none outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-ink pb-[calc(var(--composer-height,113px)+var(--dock-offset)+1rem)] [scrollbar-width:none] md:pb-0 md:[scrollbar-gutter:stable_both-edges] md:[scrollbar-width:auto]"
+          className="relative flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-y-none outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-ink scroll-pb-[calc(var(--composer-height,113px)+1rem)] pb-[calc(var(--composer-height,113px)+var(--dock-offset)+1rem)] [scrollbar-width:none] md:pb-0 md:[scrollbar-gutter:stable_both-edges] md:[scrollbar-width:auto]"
         >
           {exploreView ? (
             <ExploreView view={exploreView} viewer={accountId ?? null} active={active} onNeedLogin={() => setModal("signup")} />

@@ -56,7 +56,7 @@ export function EditTray({ editor, host, onApply, applying }: Props) {
         </button>
       </div>
       {expanded && (
-        <div id="edit-tray-list" className="mt-1 max-h-40 overflow-y-auto border-t border-line pt-1">
+        <div id="edit-tray-list" className="mt-1 max-h-[35vh] overflow-y-auto border-t border-line pt-1">
           <ul className="flex flex-col">
             {tray.map((item, index) => (
               <li key={`${index}:${item.line}`} id={`edit-tray-item-${index + 1}`} className="flex min-h-11 items-center gap-2 pl-3 text-[13px] md:min-h-9">
