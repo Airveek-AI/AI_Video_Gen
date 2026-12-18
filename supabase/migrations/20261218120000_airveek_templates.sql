@@ -930,3 +930,5 @@ commit;
 -- The templates function reads these tables directly and saves the reference upload id.
 grant select on public.airveek_team, public.airveek_template_categories to service_role;
 grant select, update on public.airveek_templates to service_role;
+-- The worker reads these over REST: queued template runs for the wake check, and the template, version and profile for its own-claim path.
+grant select on public.airveek_template_runs, public.airveek_template_versions, public.airveek_profiles to service_role;
