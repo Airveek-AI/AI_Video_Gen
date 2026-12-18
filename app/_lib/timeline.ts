@@ -215,13 +215,36 @@ const clip = (text: string, max: number) => {
   return chars.length <= max ? chars.join("") : `${chars.slice(0, max - 1).join("").trimEnd()}…`;
 };
 
-// A short name for a scene, at most 60 characters: the engine's label, else the first filled text fields.
+const PART_NAMES: Record<string, string> = {
+  "k-button": "Button", "k-calendar": "Calendar", "k-card": "Card", "k-chart": "Chart", "k-chat": "Chat", "k-checklist": "Checklist",
+  "k-counter": "Counter", "k-cursor": "Cursor", "k-document": "Document", "k-notification": "Notification", "k-phone": "Phone",
+  "k-ring": "Progress ring", "k-route": "Map route", "k-search": "Search", "k-tag": "Tag", "k-window": "Window",
+};
+
+// A plain name for an internal part id: "k-counter" -> "Counter", "k-photo-grid" -> "Photo Grid". Other ids pass through.
+export function partName(part: string): string {
+  const id = part.trim();
+  if (PART_NAMES[id]) return PART_NAMES[id];
+  if (!/^k-[a-z0-9-]+$/i.test(id)) return id;
+  return id.slice(2).split("-").filter(Boolean).map((word) => word[0].toUpperCase() + word.slice(1)).join(" ");
+}
+
+// A short name for a scene, at most 60 characters. Never shows an internal id such as k-counter.
 export function labelOf(scene: Pick<Scene, "label" | "texts" | "part">): string {
-  if (scene.label.trim()) return clip(scene.label, MAX_LABEL);
   const filled = (field: string) => scene.texts.find((item) => item.field === field && item.text.trim())?.text ?? "";
   const main = filled("value") || filled("title") || filled("text");
+  const shown = new Set(scene.texts.map((item) => item.text.trim()));
+  const named = (raw: string) => raw.split("·").map((piece) => piece.trim()).filter(Boolean)
+    .map((piece) => piece.replace(/\bk-[a-z0-9-]+\b/gi, (id) => partName(id)))
+    // A bare 0 that is not a value the scene shows is the engine's placeholder.
+    .filter((piece) => !(piece === "0" && !shown.has("0"))).join(" · ");
+  const engine = scene.label.trim();
+  if (scene.part && (!engine || /\bk-[a-z0-9-]+\b/i.test(engine) || engine === scene.part)) {
+    const own = main || [filled("label"), filled("sub")].filter(Boolean).join(" · ");
+    return clip([partName(scene.part), own].filter(Boolean).join(" · "), MAX_LABEL);
+  }
+  if (engine) return clip(named(engine) || engine, MAX_LABEL);
   const parts = main ? [main] : [filled("label"), filled("sub")].filter(Boolean);
-  if (parts.length === 0 && scene.part) return clip(scene.part, MAX_LABEL);
   return clip(parts.join(" · "), MAX_LABEL);
 }
 

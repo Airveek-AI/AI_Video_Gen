@@ -2,7 +2,7 @@
 
 import { X } from "lucide-react";
 import { useState } from "react";
-import { clock, type Scene } from "../_lib/timeline";
+import { clock, labelOf, type Scene } from "../_lib/timeline";
 import { ModalSurface } from "./dialog";
 import { usePhone } from "./timeline-strip";
 import type { ChatEditor } from "./use-chat-editor";
@@ -54,7 +54,7 @@ function Inspector({ editor, scene, onAsk }: { editor: ChatEditor; scene: Scene;
 
   return (
     <div id="scene-inspector" className="flex flex-col gap-4">
-      <h3 className="text-[15px] font-medium">Scene {scene.n} · {clock(scene.t0)}–{clock(scene.t1)}</h3>
+      <h3 className="text-[15px] font-medium">Scene {scene.n}{labelOf(scene) ? ` · ${labelOf(scene)}` : ""} · {clock(scene.t0)}–{clock(scene.t1)}</h3>
       {removing && <p role="status" className="rounded-xl bg-surface px-3 py-2 text-[13px]">This scene will be removed when you apply. Undo it in the tray.</p>}
       {!removing && editable && scene.texts.map((item) => (
         <Field key={`${scene.id}:${item.field}:${editor.tray.find((entry) => entry.op.op === "text" && entry.op.at === scene.words && entry.op.field === item.field)?.line ?? ""}`}
@@ -113,7 +113,7 @@ export function SceneInspector({ editor }: { editor: ChatEditor }) {
                 onClick={() => { if (on && phone) setSheet(true); else editor.selectScene(scene.id); }}
                 className={`flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left text-[13px] ${on ? "border-ink bg-white" : "border-line bg-white hover:bg-surface"}`}
               >
-                <span className="min-w-0 truncate">{scene.n} · {scene.label || scene.type}</span>
+                <span className="min-w-0 truncate">{scene.n} · {labelOf(scene) || scene.type}</span>
                 <span className="shrink-0 text-muted">{clock(scene.t0)}</span>
               </button>
             </li>

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { labelOf, parseRange, parseTimeline, sceneAt, timelineVersionOf, wordAt, wordsIn } from "../app/_lib/timeline.ts";
+import { labelOf, partName, parseRange, parseTimeline, sceneAt, timelineVersionOf, wordAt, wordsIn } from "../app/_lib/timeline.ts";
 
 const raw = () => JSON.parse(readFileSync(new URL("./fixtures/timeline.json", import.meta.url), "utf8"));
 const timeline = () => parseTimeline(raw());
@@ -99,5 +99,13 @@ test("labelOf is at most 60 characters and falls back to the texts and the part 
   assert.equal(Array.from(labelOf(long)).length, 60);
   assert.equal(labelOf({ label: "", part: null, texts: [{ field: "label", text: "Left", min: 0, max: 9 }, { field: "sub", text: "Right", min: 0, max: 9 }] }), "Left · Right");
   assert.equal(labelOf({ label: "", part: null, texts: [{ field: "value", text: "42", min: 0, max: 9 }, { field: "label", text: "Users", min: 0, max: 9 }] }), "42");
-  assert.equal(labelOf({ label: "", part: "k-counter", texts: [] }), "k-counter");
+  assert.equal(labelOf({ label: "", part: "k-counter", texts: [] }), "Counter");
+  assert.equal(labelOf({ label: "k-counter · 0", part: "k-counter", texts: [] }), "Counter");
+  assert.equal(labelOf({ label: "k-counter · 0", part: "k-counter", texts: [{ field: "value", text: "7th", min: 0, max: 9 }] }), "Counter · 7th");
+  assert.equal(labelOf({ label: "k-ring · 0", part: "k-ring", texts: [{ field: "value", text: "0", min: 0, max: 9 }] }), "Progress ring · 0");
+  assert.equal(labelOf({ label: "k-route", part: "k-route", texts: [] }), "Map route");
+  assert.equal(labelOf({ label: "", part: "k-photo-grid", texts: [] }), "Photo Grid");
+  assert.equal(labelOf({ label: "k-tag · 0", part: null, texts: [] }), "Tag");
+  assert.equal(partName("k-notification"), "Notification");
+  for (const id of ["k-button","k-calendar","k-card","k-chart","k-chat","k-checklist","k-cursor","k-document","k-phone","k-search","k-window"]) assert.ok(!/k-/.test(labelOf({ label: "", part: id, texts: [] })));
 });

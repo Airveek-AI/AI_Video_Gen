@@ -740,7 +740,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
         </aside>
       )}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        <header id="editor-header" className="relative z-30 flex h-16 shrink-0 items-center justify-between gap-2 pr-4 pl-[18px] md:px-5">
+        <header id="editor-header" className={`relative z-30 flex h-16 shrink-0 items-center justify-between gap-2 pr-4 pl-[18px] md:px-5${inEditor ? " max-md:hidden" : ""}`}>
           {signedIn ? <>
             <div className="flex items-center gap-2 md:hidden">
               <button id="editor-open-sidebar" type="button" aria-label="Open sidebar" aria-haspopup="dialog" aria-expanded={modal === "sidebar"} aria-controls={modal === "sidebar" ? sidebarId : undefined} onClick={openDrawer} className="-ml-2 grid size-9 place-items-center rounded-full text-stone-500 hover:bg-stone-200">
