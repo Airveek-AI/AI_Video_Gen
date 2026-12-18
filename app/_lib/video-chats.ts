@@ -35,6 +35,26 @@ export function versionNumber(video: Pick<Video, "id">, chat: Pick<Chat, "videos
   return chat.videos.filter((item) => item.status === "done").findIndex((item) => item.id === video.id) + 1;
 }
 
+// Whether a change can start from this version now: it is finished and changeable, and nothing in the chat is in line,
+// being edited or uploading. This matches what the server accepts.
+export function canChangeFrom(chatVideos: readonly Pick<Video, "id" | "status" | "changeable">[], id: string, uploading: boolean): boolean {
+  if (uploading || chatVideos.some((video) => video.status === "queued" || video.status === "processing")) return false;
+  return chatVideos.some((video) => video.id === id && video.status === "done" && video.changeable);
+}
+
+export type VersionRow<T> = { video: T; number: number; request: string };
+
+// Every version of a chat, newest first. Finished versions are numbered from 1 in the order they were made; one that is not finished has no number yet.
+// The request is what the creator asked for; the first version without one reads "First edit".
+export function versionRows<T extends Pick<Video, "id" | "status" | "parent" | "prompt">>(chatVideos: readonly T[]): VersionRow<T>[] {
+  const done = chatVideos.filter((video) => video.status === "done");
+  return chatVideos.filter((video) => video.status !== "uploading").map((video) => ({
+    video,
+    number: done.findIndex((item) => item.id === video.id) + 1,
+    request: video.parent === null && !video.prompt.trim() ? "First edit" : video.prompt.trim() || "Change",
+  })).reverse();
+}
+
 // What the next message in a chat starts with unless the creator changes it: the style and quality of the newest video,
 // and the answers to the first questions from the newest upload that has them (a change has none of its own).
 export type ChatDefaults = { style: string | null; quality: VideoQuality; answers: Record<string, string> };

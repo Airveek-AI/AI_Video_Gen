@@ -8,7 +8,7 @@ import { presets, styles, tutorialUrl, type VideoStyle } from "../_lib/editor-da
 import { dismissNudge, EXPLORE_PATH, EXPLORE_VIDEO_PATH, getExplore, isShareId, myShares, shareVideo, unshareVideo, type ExploreShare } from "../_lib/explore";
 import { fileKey, isMedia } from "../_lib/media";
 import { checkDraft, isActive, MAX_CHANGE, mediaType, videoErrorText, type VideoQuality } from "../_lib/video-rules";
-import { branchOf, changeBase, chatDefaults, chatIdOf, chatsOf } from "../_lib/video-chats";
+import { branchOf, canChangeFrom, changeBase, chatDefaults, chatIdOf, chatsOf, versionNumber } from "../_lib/video-chats";
 import { setAnswer, settleAnswer, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
 import { answerVideo, changeVideo, deleteVideo, sendVideo, type Video } from "../_lib/videos";
 import type { AccountMenuAction } from "./account-menu";
@@ -114,7 +114,13 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   }, [chats, videos, openRoot, turns]);
   const inChat = shown.length > 0;
   const uploading = uploadProgress !== null;
-  const base = changeBase(shown, uploading);
+  // A version the creator picked in the history starts the next change, if it can still be changed; otherwise the newest finished one.
+  const [changeFrom, setChangeFrom] = useState<string>();
+  const newestBase = changeBase(shown, uploading);
+  const picked = changeFrom && changeFrom !== newestBase?.id && canChangeFrom(shown, changeFrom, uploading) ? shown.find((turn) => turn.id === changeFrom) : undefined;
+  const base = picked ?? newestBase;
+  const pickedChat = picked ? chats.find((chat) => chat.id === chatIdOf(picked)) : undefined;
+  const changeTarget = picked && pickedChat ? { label: `v${versionNumber(picked, pickedChat)}`, onClear: () => setChangeFrom(undefined) } : undefined;
   const changing = shown.some((turn) => turn.parent !== null && isActive(turn.status));
   const busy = shown.some((turn) => isActive(turn.status));
   const selectedId = inChat && !onExplore ? openRoot : undefined;
@@ -369,6 +375,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       parent: parent.id, root, changeable: false, quality: parent.quality,
     };
     setTouched(true);
+    setChangeFrom(undefined);
     setPrompt("");
     setActivePreset(undefined);
     setFileError("");
@@ -618,6 +625,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
                 onAnswer={answerQuestion}
                 onDelete={askDelete}
                 exploreFor={exploreFor}
+                changeTargetId={picked?.id}
+                onContinue={(id) => { setChangeFrom(id); focusComposer(); }}
               />
             ) : (
               <h1 id="editor-heading" className={`mx-auto max-w-60 text-center text-[28px] leading-none font-medium tracking-[-0.03em] text-balance md:max-w-none md:text-[32px] md:leading-[1.05] ${signedIn ? "" : "md:whitespace-nowrap"}`}>Create a <em className="font-normal not-italic">video</em> worth posting</h1>
@@ -632,7 +641,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
               onRemoveStyle={() => { setStyle(undefined); setStyleSource(undefined); focusComposer(); }}
               onRemoveFile={(file) => setFiles((items) => items.filter((entry) => fileKey(entry) !== fileKey(file)))}
               uploadProgress={uploadProgress} onCancelUpload={() => uploadController.current?.abort()} onSend={(seconds) => void send(seconds)}
-              conversation={inChat} canChange={base !== undefined} busy={busy ? (changing ? "change" : "video") : null} onChooseStyle={() => setModal("styles")}
+              conversation={inChat} canChange={base !== undefined} changeTarget={changeTarget} busy={busy ? (changing ? "change" : "video") : null} onChooseStyle={() => setModal("styles")}
             />
           </div>
           {!inChat && !onExplore && (

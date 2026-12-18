@@ -107,3 +107,26 @@ test("chatDefaults: the next message keeps the newest style and quality, and the
   assert.deepEqual(chatDefaults(later), { style: null, quality: "medium", answers: { length: "About 15 seconds" } });
   assert.equal(chatDefaults([]), undefined);
 });
+
+test("version rows list newest first, number finished versions from 1 and name the first edit", async () => {
+  const { versionRows } = await import("../app/_lib/video-chats.ts");
+  const list = [
+    video("r", { prompt: "" }),
+    video("a", { parent: "r", root: "r", prompt: "Make it shorter", changeable: true }),
+    video("b", { parent: "a", root: "r", prompt: "Fix name", status: "failed" }),
+    video("c", { parent: "a", root: "r", prompt: "Blue", status: "uploading" }),
+  ];
+  const rows = versionRows(list);
+  assert.deepEqual(rows.map((row) => [row.video.id, row.number]), [["b", 0], ["a", 2], ["r", 1]]);
+  assert.equal(rows[2].request, "First edit");
+  assert.equal(rows[1].request, "Make it shorter");
+});
+
+test("a version can be continued only when finished, changeable and nothing is being made", async () => {
+  const { canChangeFrom } = await import("../app/_lib/video-chats.ts");
+  const list = [video("r", { changeable: true }), video("a", { changeable: false, parent: "r", root: "r" })];
+  assert.equal(canChangeFrom(list, "r", false), true);
+  assert.equal(canChangeFrom(list, "a", false), false);
+  assert.equal(canChangeFrom(list, "r", true), false);
+  assert.equal(canChangeFrom([...list, video("n", { status: "processing" })], "r", false), false);
+});

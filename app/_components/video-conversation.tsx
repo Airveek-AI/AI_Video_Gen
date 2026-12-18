@@ -5,6 +5,7 @@ import { styles } from "../_lib/editor-data";
 import { chatIdOf, chatsOf, versionNumber } from "../_lib/video-chats";
 import { firstQuestions, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
 import type { Video } from "../_lib/videos";
+import { VersionHistory } from "./version-history";
 import { VideoProgress } from "./video-progress";
 import { VideoQuestions } from "./video-questions";
 import { VideoView, type ExploreControls } from "./video-view";
@@ -65,13 +66,18 @@ type VideoConversationProps = {
     onDelete: (id: string) => void;
     // Explore sharing for a finished video; missing while it can't be shared.
     exploreFor?: (turn: Turn) => (ExploreControls & { familyShared: boolean }) | undefined;
+    // Version history: the version the next change starts from when picked, and picking one.
+    changeTargetId?: string;
+    onContinue: (id: string) => void;
 };
 
-export function VideoConversation({ turns, userId, uploadKey, uploadProgress, questions, answers, onAnswer, onDelete, exploreFor }: VideoConversationProps) {
+export function VideoConversation({ turns, userId, uploadKey, uploadProgress, questions, answers, onAnswer, onDelete, exploreFor, changeTargetId, onContinue }: VideoConversationProps) {
     const chats = chatsOf(turns);
+    const openChat = chats.find((item) => item.id === chatIdOf(turns[turns.length - 1]!));
     return (
         <section id="video-conversation" aria-labelledby="chat-heading" className="motion-safe:animate-[chat-enter_260ms_ease-out_both]">
             <h1 id="chat-heading" className="sr-only">Video conversation</h1>
+            {openChat && <VersionHistory chatVideos={openChat.videos} userId={userId} uploading={uploadProgress !== null} targetId={changeTargetId} onContinue={onContinue} />}
             <ol aria-label="Messages" className="flex flex-col gap-10">
                 {turns.map((turn) => {
                     const uploadingNow = turn.key === uploadKey;

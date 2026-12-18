@@ -25,6 +25,8 @@ type ComposerProps = {
   // The open chat has a version that text alone can change; what is being made in it now.
   canChange: boolean;
   busy: "change" | "video" | null;
+  // The version the next change starts from, when it is not the newest.
+  changeTarget?: { label: string; onClear: () => void };
   onChooseStyle: () => void;
   uploadProgress: number | null;
   onCancelUpload: () => void;
@@ -47,7 +49,7 @@ function resizePrompt(field: HTMLTextAreaElement) {
 export function Composer({
   prompt, setPrompt, style, styleSource, quality, onQuality, files, fileError, input, onChooseFiles,
   onDropFiles, onRemoveStyle, onRemoveFile, onSend, uploadProgress, onCancelUpload,
-  conversation, canChange, busy, onChooseStyle,
+  conversation, canChange, busy, onChooseStyle, changeTarget,
 }: ComposerProps) {
   const [suggestion, setSuggestion] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -143,6 +145,12 @@ export function Composer({
             <button key={starter.label} type="button" className="h-9 shrink-0 rounded-full border border-line bg-white px-4 text-[13px] whitespace-nowrap hover:bg-surface" onClick={() => startWith(starter.text)}>{starter.label}</button>
           ))}
         </div>
+      )}
+      {changeMode && changeTarget && (
+        <p id="change-target-chip" className="mb-3 flex h-9 w-fit max-w-full items-center gap-1.5 rounded-full bg-surface py-1 pr-2 pl-3.5 text-[13px]">
+          <span className="truncate">Changing {changeTarget.label}</span>
+          <button id="change-target-clear" type="button" aria-label="Change the newest version instead" className="relative grid size-5 shrink-0 place-items-center rounded-full text-muted after:absolute after:-inset-1 hover:text-ink" onClick={changeTarget.onClear}><X aria-hidden="true" size={12} /></button>
+        </p>
       )}
       <form
         id="prompt-form"
