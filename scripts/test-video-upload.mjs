@@ -120,7 +120,7 @@ test("start plans the files, creates one multipart upload per file and saves eac
   assert.deepEqual(response.body, { id: video, files: [{ position: 0 }, { position: 1 }] });
   assert.deepEqual(log, [
     `userId|${token}`,
-    `createVideo|${user}|Make it|cinematic|high|${JSON.stringify([{ name: "clip.mp4", size: 25 * MiB, mime: "video/mp4" }, { name: "logo.png", size: 1000, mime: "image/png" }])}`,
+    `createVideo|${user}|Make it|cinematic|high|${JSON.stringify([{ name: "clip.mp4", size: 25 * MiB, mime: "video/mp4" }, { name: "logo.png", size: 1000, mime: "image/png" }])}|`,
     `createUpload|${files[0].path}|video/mp4`,
     `saveUpload|${files[0].id}|up-0`,
     `createUpload|${files[1].path}|image/png`,
@@ -133,10 +133,27 @@ test("start with no quality is normal, and the database gets the quality it was 
   const listed = [{ name: "clip.mp4", size: 25 * MiB, mime: "video/mp4" }];
   const older = fake();
   assert.equal((await call(older.handler, { action: "start", prompt: "Make it", style: "cinematic", files: listed })).status, 200);
-  assert.ok(older.log.includes(`createVideo|${user}|Make it|cinematic|normal|${JSON.stringify(listed)}`));
+  assert.ok(older.log.includes(`createVideo|${user}|Make it|cinematic|normal|${JSON.stringify(listed)}|`));
   const medium = fake();
   assert.equal((await call(medium.handler, { action: "start", prompt: "Make it", style: "cinematic", quality: "medium", files: listed })).status, 200);
-  assert.ok(medium.log.includes(`createVideo|${user}|Make it|cinematic|medium|${JSON.stringify(listed)}`));
+  assert.ok(medium.log.includes(`createVideo|${user}|Make it|cinematic|medium|${JSON.stringify(listed)}|`));
+});
+
+test("start sent inside a chat passes the chat to the database, so the new video joins it instead of starting a new chat", async () => {
+  const listed = [{ name: "clip.mp4", size: 25 * MiB, mime: "video/mp4" }];
+  const chat = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+  const inChat = fake();
+  assert.equal((await call(inChat.handler, { action: "start", prompt: "Next one", style: "cinematic", quality: "high", chat, files: listed })).status, 200);
+  assert.ok(inChat.log.includes(`createVideo|${user}|Next one|cinematic|high|${JSON.stringify(listed)}|${chat}`));
+  const fresh = fake();
+  assert.equal((await call(fresh.handler, { action: "start", prompt: "New", style: null, chat: null, files: listed })).status, 200);
+  assert.ok(fresh.log.includes(`createVideo|${user}|New||normal|${JSON.stringify(listed)}|`), "null is a new chat");
+  for (const bad of ["not-a-uuid", 5, {}]) {
+    const refused = fake();
+    const response = await call(refused.handler, { action: "start", prompt: "x", style: null, chat: bad, files: listed });
+    assert.deepEqual(response.body, { error: "invalid_request" });
+    assert.ok(!refused.log.some((line) => line.startsWith("createVideo|")));
+  }
 });
 
 test("start rejects malformed input before any database call", async () => {

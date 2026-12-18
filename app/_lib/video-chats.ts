@@ -1,8 +1,9 @@
+import type { VideoQuality } from "./video-rules";
 import type { Video } from "./videos";
 
 export type Chat = { id: string; title: string; videos: Video[]; newest: Video };
 
-// A chat is the first version and every version made from it. Its id is the root's id.
+// A chat is the first version, every version made from it, and every new upload sent in it. Its id is the root's id.
 export function chatIdOf(video: Pick<Video, "id" | "root">): string {
   return video.root ?? video.id;
 }
@@ -34,14 +35,29 @@ export function versionNumber(video: Pick<Video, "id">, chat: Pick<Chat, "videos
   return chat.videos.filter((item) => item.status === "done").findIndex((item) => item.id === video.id) + 1;
 }
 
-// The video and every version made from it, directly or through other versions.
-export function branchOf(videos: readonly Pick<Video, "id" | "parent">[], id: string): string[] {
+// What the next message in a chat starts with unless the creator changes it: the style and quality of the newest video,
+// and the answers to the first questions from the newest upload that has them (a change has none of its own).
+export type ChatDefaults = { style: string | null; quality: VideoQuality; answers: Record<string, string> };
+const FIRST_KEYS = ["goal", "look", "length"];
+
+export function chatDefaults(chatVideos: readonly Pick<Video, "style" | "quality" | "parent" | "answers">[]): ChatDefaults | undefined {
+  const newest = chatVideos.at(-1);
+  if (!newest) return undefined;
+  const answered = chatVideos.findLast((video) => video.parent === null && FIRST_KEYS.some((key) => key in video.answers));
+  const answers = Object.fromEntries(FIRST_KEYS.filter((key) => answered && key in answered.answers).map((key) => [key, answered!.answers[key]!]));
+  return { style: newest.style, quality: newest.quality, answers };
+}
+
+// The video and every version made from it, directly or through other versions. For a chat's first video, also every
+// upload sent in the chat: deleting it deletes the whole chat.
+export function branchOf(videos: readonly Pick<Video, "id" | "parent" | "root">[], id: string): string[] {
   const ids = new Set([id]);
   let grew = true;
   while (grew) {
     grew = false;
     for (const video of videos) {
-      if (video.parent !== null && ids.has(video.parent) && !ids.has(video.id)) {
+      const linked = (video.parent !== null && ids.has(video.parent)) || (video.root !== null && ids.has(video.root));
+      if (linked && !ids.has(video.id)) {
         ids.add(video.id);
         grew = true;
       }
