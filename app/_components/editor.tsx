@@ -10,10 +10,11 @@ import { dismissNudge, EXPLORE_PATH, EXPLORE_VIDEO_PATH, getExplore, isShareId, 
 import { TEAM_TEMPLATES_PATH } from "../_lib/team-templates";
 import { fileKey, isMedia } from "../_lib/media";
 import { checkDraft, isActive, MAX_CHANGE, mediaType, videoErrorText, type VideoQuality } from "../_lib/video-rules";
-import { branchOf, canChangeFrom, changeBase, chatDefaults, chatIdOf, chatsOf, versionNumber } from "../_lib/video-chats";
+import { branchOf, canChangeFrom, changeBase, chatDefaults, chatIdOf, chatsOf, versionNumber, versionRows } from "../_lib/video-chats";
 import { answerIsOn, isSettingQuestion, setAnswer, settleAnswer, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
 import { answerVideo, changeVideo, deleteVideo, sendVideo, warmEngine, type Video } from "../_lib/videos";
-import { isWholeFilm, specOf, targetLabel, type ChangeSpec } from "../_lib/edit-tray";
+import { isWholeFilm, targetLabel, type ChangeSpec, type ChangeSpecV2 } from "../_lib/edit-tray";
+import { foldTyped, specOf } from "../_lib/notes";
 import { changeProgressOf } from "../_lib/video-progress";
 import type { AccountMenuAction } from "./account-menu";
 import { useAccount } from "./account-provider";
@@ -229,6 +230,11 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const editorProgress = !activeTurn ? undefined
     : activeTurn.status === "queued" ? `Making ${nextLabel} · Waiting for the editor to be free`
     : `Making ${nextLabel}${activeTurn.step ? ` · ${activeTurn.step}` : ""} · about ${secondsLeft} s left`;
+  const editorVersions = useMemo(() => {
+    if (!base) return [];
+    const mine = shown.filter((turn) => chatIdOf(turn) === chatIdOf(base));
+    return versionRows(mine).filter((row) => row.video.status === "done").map((row) => ({ video: row.video, number: row.number }));
+  }, [shown, base]);
   const labelOfId = (id: string) => {
     const video = shown.find((turn) => turn.id === id);
     const chat = video ? chats.find((item) => item.id === chatIdOf(video)) : undefined;
@@ -246,8 +252,9 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const [applying, setApplying] = useState(false);
   const editorTimeline = editor.timeline;
   const editorReady = inEditor && editor.status === "ready" && !editor.readOnly;
-  const chipLabel = editorReady && editor.target && editorTimeline ? targetLabel(editor.target, editorTimeline) : null;
-  const editorTray = editor.tray;
+  const noteNumber = editor.selectedNote ? editor.notes.findIndex((note) => note.id === editor.selectedNote) + 1 : 0;
+  const chipLabel = !editorReady ? null : noteNumber > 0 ? `Note ${noteNumber}` : editor.target && editorTimeline ? targetLabel(editor.target, editorTimeline) : null;
+  const editorTray = editor.notes;
   const editorSelection = editor.selection;
   const editorTarget = editor.target;
 
@@ -292,7 +299,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     const parent = shown.find((turn) => turn.id === editor.base?.id);
     if (!parent) return;
     const text = prompt.trim();
-    const made = specOf(editorTimeline.plan, editorTray, text ? { text, target: editorTarget } : null, editorTimeline);
+    const folded = foldTyped(editor.notes, editor.selectedNote, text ? { text, target: editorTarget } : null);
+    const made = specOf(editorTimeline.plan, folded.notes, folded.ask);
     if (!made.spec) {
       setFileError(made.error);
       return;
@@ -301,7 +309,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     const sent = await sendChange(parent, made.text, made.spec);
     setApplying(false);
     if (sent) {
-      editor.markApplied(text ? { text, target: editorTarget } : null);
+      editor.markApplied(folded.ask, folded.notes);
       editor.clear();
       editor.clearSelection();
     }
@@ -547,7 +555,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   // A change makes a new version of the newest finished one. The turn shows at once and goes if the server refuses it.
   // With a spec (the chat editor), `text` is the history line and the creator's own words are `spec.ask`.
   // Returns true when the server took it.
-  async function sendChange(parent: Turn, text: string, spec?: ChangeSpec): Promise<boolean> {
+  async function sendChange(parent: Turn, text: string, spec?: ChangeSpec | ChangeSpecV2): Promise<boolean> {
     if (!account || !text) return false;
     if (Array.from(text).length > MAX_CHANGE) {
       setFileError("Keep your change to 1,000 characters or less.");
@@ -559,7 +567,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     const key = `turn-${turnCount.current}`;
     const turn: Turn = {
       id: PENDING_ID, key, prompt: text, style: null, files: [], title: parent.title, status: "queued", step: null, error: null,
-      createdAt: new Date().toISOString(), notes: null, resultSeconds: null, originalsRemoved: false, answers: {}, questions: null, feelQuestion: null, previewAt: null,
+      createdAt: new Date().toISOString(), notes: null, resultSeconds: null, originalsRemoved: false, answers: {}, questions: null, feelQuestion: null, previewAt: null, report: null,
       parent: parent.id, root, changeable: false, quality: parent.quality,
     };
     setTouched(true);
@@ -579,7 +587,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       return true;
     } catch (failure) {
       setConversation((previous) => previous?.owner === owner ? { ...previous, turns: previous.turns.filter((item) => item.key !== key) } : previous);
-      setPrompt(spec ? spec.ask?.text ?? "" : text);
+      setPrompt(spec ? (spec.v === 2 ? spec.notes.find((note) => note.id === "n0")?.text : spec.ask?.text) ?? "" : text);
       const message = failure instanceof Error ? failure.message : videoErrorText("");
       setFileError(message);
       // The version changed under the selection: forget it and load the timeline again. The tray stays until the base moves on.
@@ -632,7 +640,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       previewFile: files.find((file) => mediaType(file)?.startsWith("video/")),
       title: message.prompt.split("\n")[0]?.slice(0, 80) || message.files[0]?.name || "Untitled video",
       status: "uploading", step: null, error: null, createdAt: new Date().toISOString(),
-      notes: null, resultSeconds: null, originalsRemoved: false, answers: inherited, questions: null, feelQuestion: null, previewAt: null,
+      notes: null, resultSeconds: null, originalsRemoved: false, answers: inherited, questions: null, feelQuestion: null, previewAt: null, report: null,
       parent: null, root: chat ?? null, changeable: false, quality,
     };
     if (!inChat) measureDock();
@@ -826,7 +834,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
               <ChatEditor editor={editor} progress={editorProgress} notice={editor.guide === "making" ? undefined : failedChange?.error ?? undefined} announce={announce}
                 next={nextLabel} percent={changePercent} failure={failedChange ? failedChange.error ?? "Please try again." : undefined}
                 ask={askAI} onOpenSettings={openEditSettings} onOpenVersion={openEditor} fromLabel={editor.applied ? labelOfId(editor.applied.from) : "the earlier version"}
-                trayHost={trayHost} onApply={() => void applyEdits()} applying={applying} />
+                trayHost={trayHost} onApply={() => void applyEdits()} applying={applying} versions={editorVersions} />
             ) : inChat && accountId ? (
               <VideoConversation
                 turns={shown}
@@ -859,8 +867,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
               onRemoveFile={(file) => setFiles((items) => items.filter((entry) => fileKey(entry) !== fileKey(file)))}
               uploadProgress={uploadProgress} onCancelUpload={() => uploadController.current?.abort()} onSend={(seconds) => void send(seconds)}
               conversation={inChat} canChange={base !== undefined} changeTarget={changeTarget}
-              selection={chipLabel ? { label: chipLabel, kind: editor.target?.kind, onClear: () => editor.clearSelection() } : undefined} inEditor={inEditor}
-              applyCount={editorReady ? editorTray.length : 0} busy={busy ? (changing ? "change" : "video") : null} onChooseStyle={() => setModal("styles")}
+              selection={chipLabel ? { label: chipLabel, kind: noteNumber > 0 ? undefined : editor.target?.kind, onClear: () => (noteNumber > 0 ? editor.clearNote() : editor.clearSelection()) } : undefined} inEditor={inEditor}
+              busy={busy ? (changing ? "change" : "video") : null} onChooseStyle={() => setModal("styles")}
             />
           </div>
           {!inChat && !offHome && (

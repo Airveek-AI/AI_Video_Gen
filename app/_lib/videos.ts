@@ -1,8 +1,9 @@
-import type { ChangeSpec } from "./edit-tray";
+import type { ChangeSpec, ChangeSpecV2 } from "./edit-tray";
 import { getEmailAuth } from "./email-auth";
 import { uploadParts } from "./part-upload";
 import { parseFeelQuestion, type FeelQuestion } from "./video-feel";
 import type { ServerQuestion } from "./video-questions";
+import { parseReport, type ChangeReport } from "./notes";
 import { parseTimeline, timelineVersionOf, TIMELINE_VERSION, type Timeline } from "./timeline";
 import { EDIT_INVALID_TEXT, mediaType, parseSeconds, qualities, TIMELINE_LOAD_TEXT, TIMELINE_RELOAD_TEXT, videoErrorText, type VideoQuality, type VideoStatus } from "./video-rules";
 
@@ -31,6 +32,8 @@ export type Video = {
   changeable: boolean;
   // How strong the planning is; normal when the database does not say.
   quality: VideoQuality;
+  // What the engine says about each note of a change (and the version's name); null on a first video, an older version or when it was not written.
+  report: ChangeReport | null;
 };
 
 // `proxy` (the light preview) and `frames` (one picture per graphic) are only there for versions made with them.
@@ -101,6 +104,7 @@ function parseVideo(value: unknown): Video {
     root: typeof value.root === "string" ? value.root : null,
     changeable: value.changeable === true,
     quality: qualities.find((item) => item.id === value.quality)?.id ?? "normal",
+    report: parseReport(value.change_report),
   };
 }
 
@@ -109,6 +113,7 @@ const questionColumns = `${videoColumns},answers,questions,preview_at`;
 const changeColumns = `${questionColumns},parent,root,changeable`;
 const qualityColumns = `${changeColumns},quality`;
 const feelColumns = `${qualityColumns},feel_question`;
+const reportColumns = `${feelColumns},change_report`;
 
 function videoQuery(userId: string, signal: AbortSignal, columns: string) {
   return client()
@@ -123,7 +128,7 @@ function videoQuery(userId: string, signal: AbortSignal, columns: string) {
 
 // Falls back one set of columns at a time when the database does not have them yet. Without the change columns no change is offered.
 export async function listVideos(userId: string, signal: AbortSignal): Promise<{ videos: Video[]; questions: boolean }> {
-  const columnSets = [feelColumns, qualityColumns, changeColumns, questionColumns, videoColumns];
+  const columnSets = [reportColumns, feelColumns, qualityColumns, changeColumns, questionColumns, videoColumns];
   let level = 0;
   let result = await videoQuery(userId, signal, columnSets[level]!);
   while (result.error?.code === "42703" && level < columnSets.length - 1) {
@@ -169,7 +174,7 @@ export async function loadTimeline(userId: string, id: string, signal: AbortSign
 
 // Makes a new version of a finished video in its chat. Returns the id of the new version.
 // `spec` carries the quick edits and the selected target; without it the change works as before.
-export async function changeVideo(userId: string, parentId: string, text: string, spec?: ChangeSpec): Promise<string> {
+export async function changeVideo(userId: string, parentId: string, text: string, spec?: ChangeSpec | ChangeSpecV2): Promise<string> {
   let data: unknown;
   try {
     data = await callVideoFunction(userId, { action: "change", video: parentId, text, ...(spec ? { spec } : {}) }, 30_000);

@@ -14,7 +14,14 @@ export type DirectOp =
   | { op: "cut"; words: string }
   | { op: "restore"; words: string }
   | { op: "music"; mood: Mood | null; level: Level | null }
-  | { op: "captions"; position: "low" | "middle" | null };
+  | { op: "captions"; position: "low" | "middle" | null }
+  // A placed sound effect, named by its cue id ("x523" = the cue at 5.23 s of the base version).
+  | { op: "sfx"; at: string; do: "remove" | "swap" | "quieter" }
+  // A new sound effect on a spoken word.
+  | { op: "sfx_add"; word: number; kind: "pop" | "whoosh" | "click" | "ding" }
+  // The creator's own picture or clip on those words (phase C), and the saved brand kit (phase C).
+  | { op: "media"; words: string; asset: string }
+  | { op: "brand" };
 export type Target = {
   kind: "scene" | "words" | "moment" | "element";
   words: string;
@@ -25,13 +32,28 @@ export type Target = {
 };
 export type Ask = { text: string; target: Target | null };
 export type ChangeSpec = { v: 1; base: string; ops: DirectOp[]; ask: Ask | null };
+// Editor v3: every edit is a note. A quick edit carries its ops (each says which note it came from); an AI note has none.
+export const NOTE_KINDS = ["captions", "text", "zoom", "cut", "music", "sfx", "picture", "other"] as const;
+export type NoteKind = (typeof NOTE_KINDS)[number];
+export type SpecNote = {
+  id: string; text: string; kind: NoteKind; kindBy: "rules" | "user";
+  target: Target | null; spot: { x: number; y: number } | null; asset: string | null; ai: boolean;
+};
+export type ChangeSpecV2 = { v: 2; base: string; ops: (DirectOp & { note: string })[]; notes: SpecNote[]; ask: null };
 // `line` is the tray row; `note` is the shorter piece used in the history line.
 export type TrayItem = { op: DirectOp; line: string; note: string };
 
 export const MAX_ITEMS = 20;
 export const MAX_HISTORY = 1000;
 export const MAX_ASK = 1000;
-export const MAX_SPEC_BYTES = 8192;
+// A version 1 spec keeps the engine's 8192 bytes; a version 2 spec (notes) may be 10240.
+export const MAX_SPEC_V1_BYTES = 8192;
+export const MAX_SPEC_BYTES = 10240;
+export const MAX_NOTES = 20;
+export const MAX_AI_NOTES = 10;
+export const MAX_NOTE_TEXT = 280;
+// The chat box's whole-video ask is note "n0"; it keeps the 1000 characters it always had.
+export const MAX_NOTE_ASK = 1000;
 export const MAX_VALUE = 90;
 export const MAX_FIX = 60;
 export const MAX_SHORT_RANGE = 3;
@@ -43,6 +65,11 @@ const FIELD = /^(title|kicker|sub|value|label|text|by|line|button|cta|items\.[0-
 const BAD_TEXT = /[\u0000-\u001f\u007f<>]/;
 const PLAN = /^[0-9a-f]{16}$/;
 const RANGE = /^\d{1,5}(-\d{1,5})?$/;
+const SFX_AT = /^x\d{1,7}$/;
+const SFX_KINDS = ["pop", "whoosh", "click", "ding"];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const NOTE_ID = /^n\d{1,2}$/;
+const NOTE_BAD = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
 type Row = Record<string, unknown>;
 const isRecord = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -76,6 +103,10 @@ export function opProblem(op: unknown): string | null {
     case "music": return sameKeys(op, ["op", "mood", "level"]) && (op.mood === null || MOODS.includes(op.mood as string))
       && (op.level === null || op.level === "low" || op.level === "medium" || op.level === "high") ? null : bad;
     case "captions": return sameKeys(op, ["op", "position"]) && (op.position === null || op.position === "low" || op.position === "middle") ? null : bad;
+    case "sfx": return sameKeys(op, ["op", "at", "do"]) && typeof op.at === "string" && SFX_AT.test(op.at) && (op.do === "remove" || op.do === "swap" || op.do === "quieter") ? null : bad;
+    case "sfx_add": return sameKeys(op, ["op", "word", "kind"]) && Number.isInteger(op.word) && (op.word as number) >= 0 && (op.word as number) <= 99999 && SFX_KINDS.includes(op.kind as string) ? null : bad;
+    case "media": return sameKeys(op, ["op", "words", "asset"]) && rangeOk(op.words, MAX_CUT_WORDS) && typeof op.asset === "string" && UUID.test(op.asset) ? null : bad;
+    case "brand": return sameKeys(op, ["op"]) ? null : bad;
     default: return bad;
   }
 }
@@ -93,9 +124,45 @@ function targetProblem(target: unknown): string | null {
   return null;
 }
 
-// The whole spec, as the Edge Function checks it. Null when it would be accepted.
+const SPEC_BAD = "That edit can’t be applied. Reload the page and try again.";
+
+function specV2Problem(spec: Row): string | null {
+  if (!sameKeys(spec, ["v", "base", "ops", "notes", "ask"]) || spec.ask !== null || typeof spec.base !== "string" || !PLAN.test(spec.base)) return SPEC_BAD;
+  const { ops, notes } = spec;
+  if (!Array.isArray(ops) || ops.length > MAX_ITEMS || !Array.isArray(notes) || notes.length < 1 || notes.length > MAX_NOTES) return SPEC_BAD;
+  const ids = new Set<string>();
+  let ai = 0;
+  for (const note of notes) {
+    if (!isRecord(note) || !sameKeys(note, ["id", "text", "kind", "kindBy", "target", "spot", "asset", "ai"])) return SPEC_BAD;
+    if (typeof note.id !== "string" || !NOTE_ID.test(note.id) || ids.has(note.id)) return SPEC_BAD;
+    ids.add(note.id);
+    if (typeof note.text !== "string" || NOTE_BAD.test(note.text)) return SPEC_BAD;
+    const length = count(note.text.trim());
+    if (length < 1 || length > (note.id === "n0" ? MAX_NOTE_ASK : MAX_NOTE_TEXT)) return SPEC_BAD;
+    if (!NOTE_KINDS.includes(note.kind as NoteKind) || (note.kindBy !== "rules" && note.kindBy !== "user") || targetProblem(note.target) !== null) return SPEC_BAD;
+    const spot = note.spot;
+    if (spot !== null && (!isRecord(spot) || !sameKeys(spot, ["x", "y"]) || typeof spot.x !== "number" || typeof spot.y !== "number"
+      || !(spot.x >= 0 && spot.x <= 1080 && spot.y >= 0 && spot.y <= 1920))) return SPEC_BAD;
+    if (note.asset !== null && (typeof note.asset !== "string" || !UUID.test(note.asset))) return SPEC_BAD;
+    if (typeof note.ai !== "boolean") return SPEC_BAD;
+    if (note.ai) ai += 1;
+  }
+  if (ai > MAX_AI_NOTES) return SPEC_BAD;
+  const withOps = new Set<string>();
+  for (const op of ops) {
+    if (!isRecord(op) || typeof op.note !== "string" || !ids.has(op.note)) return SPEC_BAD;
+    const { note, ...rest } = op;
+    if (opProblem(rest) !== null || rest.op === "restyle") return SPEC_BAD;
+    withOps.add(note);
+  }
+  for (const note of notes as Row[]) if (note.ai === false && !withOps.has(note.id as string)) return SPEC_BAD;
+  return new TextEncoder().encode(JSON.stringify(spec)).length > MAX_SPEC_BYTES ? SPEC_BAD : null;
+}
+
+// The whole spec (v1 or v2), as the Edge Function checks it. Null when it would be accepted.
 export function specProblem(spec: unknown): string | null {
-  const bad = "That edit can’t be applied. Reload the page and try again.";
+  const bad = SPEC_BAD;
+  if (isRecord(spec) && spec.v === 2) return specV2Problem(spec);
   if (!isRecord(spec) || !sameKeys(spec, ["v", "base", "ops", "ask"]) || spec.v !== 1 || typeof spec.base !== "string" || !PLAN.test(spec.base)) return bad;
   if (!Array.isArray(spec.ops) || spec.ops.length > MAX_ITEMS || spec.ops.some((op) => opProblem(op) !== null)) return bad;
   if (spec.ask !== null) {
@@ -104,7 +171,7 @@ export function specProblem(spec: unknown): string | null {
     if (length < 1 || length > MAX_ASK || targetProblem(spec.ask.target) !== null) return bad;
   }
   if (spec.ops.length === 0 && spec.ask === null) return bad;
-  return new TextEncoder().encode(JSON.stringify(spec)).length > MAX_SPEC_BYTES ? bad : null;
+  return new TextEncoder().encode(JSON.stringify(spec)).length > MAX_SPEC_V1_BYTES ? bad : null;
 }
 
 // Quotes a few words for a line; long text is cut.
@@ -151,6 +218,10 @@ function itemOf(op: DirectOp, timeline: Timeline): TrayItem {
       op, line: `Music: ${op.mood ?? "auto"}${op.level ? `, ${op.level}` : ""}`, note: `music ${op.mood ?? "auto"}${op.level ? ` ${op.level}` : ""}`,
     };
     case "captions": return { op, line: `Captions: ${op.position ?? "default"} position`, note: `captions ${op.position ?? "default"}` };
+    case "sfx": return { op, line: `Sound ${op.do}`, note: `sound ${op.do}` };
+    case "sfx_add": return { op, line: `Add a ${op.kind} sound`, note: `add ${op.kind} sound` };
+    case "media": return { op, line: "Your picture here", note: "your picture" };
+    case "brand": return { op, line: "Brand kit", note: "brand kit" };
   }
 }
 
@@ -252,6 +323,26 @@ export function addOp(items: readonly TrayItem[], op: DirectOp, timeline: Timeli
     case "captions":
       drop((other) => other.op === "captions");
       break;
+    case "sfx": {
+      if (timeline.settings?.sfx === false) return refuse("Sound effects are off in Edit settings.");
+      if (!timeline.sfx?.some((cue) => cue.id === op.at)) return refuse("That sound effect is gone in this version.");
+      drop((other) => other.op === "sfx" && other.at === op.at);
+      break;
+    }
+    case "sfx_add":
+      if (timeline.settings?.sfx === false) return refuse("Sound effects are off in Edit settings.");
+      if (wordsIn(timeline, op.word, op.word).length === 0) return refuse("That word isn’t in this version.");
+      drop((other) => other.op === "sfx_add" && other.word === op.word);
+      break;
+    case "media": {
+      const range = parseRange(op.words) as { a: number; b: number };
+      if (wordsIn(timeline, range.a, range.b).length === 0) return refuse("Those words aren’t in this version.");
+      drop((other) => other.op === "media" && other.words === op.words);
+      break;
+    }
+    case "brand":
+      drop((other) => other.op === "brand");
+      break;
   }
 
   const merged = add ? [...next, add] : next;
@@ -264,7 +355,7 @@ export function addOp(items: readonly TrayItem[], op: DirectOp, timeline: Timeli
 export const opsOf = (items: readonly TrayItem[]): DirectOp[] => items.map((item) => item.op);
 
 // Cut, restore, zoom and captions re-render the whole film; the rest only a window.
-export const isWholeFilm = (op: DirectOp) => op.op === "cut" || op.op === "restore" || op.op === "zoom" || op.op === "captions";
+export const isWholeFilm = (op: DirectOp) => op.op === "cut" || op.op === "restore" || op.op === "zoom" || op.op === "captions" || op.op === "brand";
 
 export function timeHint(items: readonly TrayItem[]): string {
   if (items.length === 0) return "";

@@ -109,3 +109,25 @@ test("labelOf is at most 60 characters and falls back to the texts and the part 
   assert.equal(partName("k-notification"), "Notification");
   for (const id of ["k-button","k-calendar","k-card","k-chart","k-chat","k-checklist","k-cursor","k-document","k-phone","k-search","k-window"]) assert.ok(!/k-/.test(labelOf({ label: "", part: id, texts: [] })));
 });
+
+test("sfx: missing gives null, a good list parses, a bad item or more than 80 give null", () => {
+  assert.equal(timeline().sfx, null);
+  const withSfx = raw();
+  withSfx.sfx = [{ id: "x523", name: "Soft pop", t: 5.23, dur: 0.4, kind: "pop" }, { id: "x1000", name: "Bell chime", t: 10, dur: 1.2, kind: "ding" }];
+  assert.deepEqual(parseTimeline(withSfx).sfx.map((cue) => cue.id), ["x523", "x1000"]);
+  const bad = (patch) => { const value = raw(); value.sfx = [{ id: "x523", name: "Soft pop", t: 5.23, dur: 0.4, kind: "pop", ...patch }]; return parseTimeline(value).sfx; };
+  assert.equal(bad({ t: 14 }), null);
+  assert.equal(bad({ dur: 0.01 }), null);
+  assert.equal(bad({ dur: 6 }), null);
+  assert.equal(bad({ kind: "boom" }), null);
+  assert.equal(bad({ id: "523" }), null);
+  assert.equal(bad({ name: "x".repeat(21) }), null);
+  const many = raw();
+  many.sfx = Array.from({ length: 80 }, (_, i) => ({ id: `x${i}`, name: "Pop", t: 1, dur: 0.2, kind: "pop" }));
+  assert.equal(parseTimeline(many).sfx.length, 80);
+  many.sfx.push({ id: "x99", name: "Pop", t: 1, dur: 0.2, kind: "pop" });
+  assert.equal(parseTimeline(many).sfx, null);
+  const notList = raw(); notList.sfx = "x";
+  assert.equal(parseTimeline(notList).sfx, null);
+  assert.ok(parseTimeline(notList), "a bad sfx list never blocks editing");
+});

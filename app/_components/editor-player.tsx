@@ -4,9 +4,11 @@ import { Pause, Play, RotateCcw, RotateCw, Volume2 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { clock as clockText, sceneAt } from "../_lib/timeline";
 import { PlayerOutline } from "./player-outline";
+import { PlayerPins } from "./player-pins";
+import { ToolToggle } from "./tool-toggle";
 import { useEditorTime, type ChatEditor } from "./use-chat-editor";
 
-const roundButton = "grid size-10 max-md:size-9 shrink-0 place-items-center rounded-full text-ink hover:bg-surface disabled:text-muted";
+const roundButton = "grid size-10 max-md:size-11 shrink-0 place-items-center rounded-full text-ink hover:bg-surface disabled:text-muted";
 // Laptop: as wide as the editor's first row allows at 9:16 (its height minus the 3rem controls row), never more than 42% of its width.
 // Phone: pinned, 232px tall (about 28dvh).
 const frame = "relative aspect-[9/16] shrink-0 overflow-hidden rounded-2xl bg-surface max-md:h-[28dvh] md:w-[min(calc((100cqh_-_3rem)_*_0.5625),42cqw)]";
@@ -26,7 +28,7 @@ function Time({ editor }: { editor: ChatEditor }) {
   const time = useEditorTime(editor);
   const total = editor.timeline?.duration ?? editor.base?.resultSeconds ?? 0;
   return (
-    <p id="editor-time" role="timer" aria-label="Playback time" className="min-w-[5.5rem] shrink-0 text-center text-[13px] tabular-nums text-muted">
+    <p id="editor-time" role="timer" aria-label="Playback time" className="min-w-[5.5rem] shrink-0 text-center text-[13px] tabular-nums text-muted max-md:min-w-0 max-md:text-[12px]">
       {clockText(time)} / {clockText(total)}
     </p>
   );
@@ -62,10 +64,10 @@ function Placeholder({ editor }: { editor: ChatEditor }) {
 }
 
 // `note` is said on the video while a change is being made, e.g. "Playing v1 · v2 on its way".
-type Props = { editor: ChatEditor; note?: string };
+type Props = { editor: ChatEditor; note?: string; next: string };
 
 // The editor's own player: one native video (the light preview when there is one), no native controls, and a playhead the timeline can follow.
-export function EditorPlayer({ editor, note }: Props) {
+export function EditorPlayer({ editor, note, next }: Props) {
   const { player, src, light, base, videoRef, startAt, consumeStart, seek } = editor;
   const [failedLink, setFailedLink] = useState<string | null>(null);
   // The link of the version being left stays in the element while the next one loads, so the element is never replaced.
@@ -199,7 +201,7 @@ export function EditorPlayer({ editor, note }: Props) {
   const step = (seconds: number) => editor.seek(Math.max(0, editor.clock.get() + seconds));
 
   return (
-    <div id="editor-player" className="flex min-w-0 flex-col items-center gap-2 max-md:gap-0.5">
+    <div id="editor-player" className="flex min-w-0 flex-col items-center gap-2 max-md:flex-row max-md:gap-3">
       <div className={frame}>
         {ready ? (
           <>
@@ -212,7 +214,7 @@ export function EditorPlayer({ editor, note }: Props) {
               playsInline
               aria-label={base?.title ?? "Video"}
               className={`relative size-full cursor-pointer object-contain ${loaded ? "bg-black" : "bg-transparent"}`}
-              onClick={editor.toggle}
+              onClick={editor.tool === "comment" && editor.status === "ready" ? undefined : editor.toggle}
               onError={onError}
               onLoadedData={() => setLoadedSrc(shown)}
               onLoadedMetadata={(event) => {
@@ -222,6 +224,7 @@ export function EditorPlayer({ editor, note }: Props) {
               }}
             />
             <PlayerOutline editor={editor} />
+            <PlayerPins editor={editor} next={next} />
             {note && <p id="player-note" className={`${badge} bg-black/70`}>{note}</p>}
             {!note && <ChangeBadge editor={editor} />}
             {slow && <p role="status" className="absolute inset-x-2 bottom-2 z-10 rounded-lg bg-black/70 px-2.5 py-1.5 text-center text-[12px] leading-4 text-white">Your connection is slow. The preview is still loading.</p>}
@@ -266,13 +269,16 @@ export function EditorPlayer({ editor, note }: Props) {
           </div>
         )}
       </div>
-      <div className="flex h-10 shrink-0 items-center max-md:h-9 justify-center gap-1">
-        <button id="editor-step-back" type="button" aria-label="Back 1 second" title="Back 1 second" className={roundButton} disabled={!ready} onClick={() => step(-1)}><RotateCcw aria-hidden="true" size={18} /></button>
-        <button id="editor-play" type="button" aria-label={editor.playing ? "Pause" : "Play"} title={editor.playing ? "Pause" : "Play"} className={`${roundButton} bg-brand text-brand-ink hover:bg-brand-hover`} disabled={!ready} onClick={editor.toggle}>
-          {editor.playing ? <Pause aria-hidden="true" size={20} /> : <Play aria-hidden="true" size={20} />}
-        </button>
-        <button id="editor-step-forward" type="button" aria-label="Forward 1 second" title="Forward 1 second" className={roundButton} disabled={!ready} onClick={() => step(1)}><RotateCw aria-hidden="true" size={18} /></button>
-        <Time editor={editor} />
+      <div className="flex shrink-0 items-center justify-center gap-2 max-md:flex-col max-md:gap-1 md:h-11">
+        {editor.status === "ready" && <div className="max-md:order-last max-md:mt-1"><ToolToggle editor={editor} /></div>}
+        <div className="flex items-center justify-center gap-1 max-md:flex-col">
+          <button id="editor-step-back" type="button" aria-label="Back 1 second" title="Back 1 second" className={roundButton} disabled={!ready} onClick={() => step(-1)}><RotateCcw aria-hidden="true" size={18} /></button>
+          <button id="editor-play" type="button" aria-label={editor.playing ? "Pause" : "Play"} title={editor.playing ? "Pause" : "Play"} className={`${roundButton} bg-brand text-brand-ink hover:bg-brand-hover`} disabled={!ready} onClick={editor.toggle}>
+            {editor.playing ? <Pause aria-hidden="true" size={20} /> : <Play aria-hidden="true" size={20} />}
+          </button>
+          <button id="editor-step-forward" type="button" aria-label="Forward 1 second" title="Forward 1 second" className={roundButton} disabled={!ready} onClick={() => step(1)}><RotateCw aria-hidden="true" size={18} /></button>
+          <Time editor={editor} />
+        </div>
       </div>
     </div>
   );

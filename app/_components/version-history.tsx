@@ -1,5 +1,6 @@
 import { ChevronDown, Download, History, Pencil, Play, Undo2 } from "lucide-react";
 import { useState } from "react";
+import { versionTitle } from "../_lib/notes";
 import { canChangeFrom, versionRows } from "../_lib/video-chats";
 import { getResult, type Video } from "../_lib/videos";
 
@@ -58,7 +59,7 @@ export function VersionHistory({ chatVideos, userId, uploading, targetId, onCont
             <li key={video.id} className="flex flex-col gap-2 px-3.5 py-3 md:flex-row md:items-center md:gap-3">
               <div className="flex min-w-0 flex-1 flex-col">
                 <p className="flex items-baseline gap-2 text-[13px] text-muted">
-                  <span className="font-medium text-ink">{number > 0 ? `v${number}` : "New"}</span>
+                  <span className="font-medium text-ink">{number > 0 ? versionTitle(`v${number}`, video) : "New"}</span>
                   <time dateTime={video.createdAt}>{timeFormat.format(new Date(video.createdAt))}</time>
                   {video.status !== "done" && <span>{statusText[video.status]}</span>}
                 </p>

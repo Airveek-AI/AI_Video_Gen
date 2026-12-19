@@ -7,6 +7,8 @@ export type MenuItem = {
 };
 type MenuProps = {
   id: string; label: string; title?: string; align?: "start" | "end"; trigger: ReactNode; triggerClass: string; items: MenuItem[]; disabled?: boolean;
+  // The id of the button; `${id}-trigger` when not given.
+  triggerId?: string;
 };
 
 const width = 220;
@@ -16,7 +18,7 @@ const hintRowHeight = 52;
 const titleHeight = 28;
 const frame = 14;
 
-export function Menu({ id, label, title, align = "start", trigger, triggerClass, items, disabled }: MenuProps) {
+export function Menu({ id, label, title, align = "start", trigger, triggerClass, items, disabled, triggerId }: MenuProps) {
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -103,7 +105,7 @@ export function Menu({ id, label, title, align = "start", trigger, triggerClass,
   return (
     <>
       <button
-        ref={button} id={`${id}-trigger`} type="button" aria-label={label} title={label} aria-haspopup="menu" aria-controls={menuId}
+        ref={button} id={triggerId ?? `${id}-trigger`} type="button" aria-label={label} title={label} aria-haspopup="menu" aria-controls={menuId}
         aria-expanded={open} popoverTarget={menuId} disabled={disabled}
         onKeyDown={(event) => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;

@@ -2,6 +2,7 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 import { editTime } from "../_lib/edit-guide";
+import { ELEMENT_NAMES, hitTest, isPin } from "../_lib/notes";
 import { sceneAt, type Box } from "../_lib/timeline";
 import type { ChatEditor } from "./use-chat-editor";
 
@@ -15,9 +16,19 @@ const CAPTION_W = 1000;
 type Outline = { key: string; box: Box; label: string; short: string; pending: boolean };
 
 // What to outline at time `t`: a graphic or caption with a waiting change (orange), else the one the creator picked (lime).
-function outlineAt(editor: Pick<ChatEditor, "timeline" | "tray" | "selection" | "playing">, t: number): Outline | null {
-  const { timeline, tray, selection } = editor;
+function outlineAt(editor: Pick<ChatEditor, "timeline" | "tray" | "selection" | "playing" | "draft" | "notes" | "selectedNote">, t: number): Outline | null {
+  const { timeline, tray, selection, draft, notes, selectedNote } = editor;
   if (!timeline) return null;
+
+  // A pin being written, or the pin of the selected note: the thing it points at, named like the "On:" line ("Caption" for captions).
+  const pinned = draft ? draft.at : notes.find((note) => note.id === selectedNote)?.at ?? null;
+  if (isPin(pinned) && Math.abs(t - pinned.t) <= 0.5) {
+    const hit = draft && draft.hit && isPin(draft.at) ? draft.hit : hitTest(timeline, pinned.t, pinned.x, pinned.y);
+    if (hit.box) {
+      const name = hit.element === "captions" ? "Caption" : ELEMENT_NAMES[hit.element];
+      return { key: `pin:${hit.element}:${hit.scene?.id ?? ""}:${Math.round(hit.box.y)}`, box: hit.box, label: name, short: name, pending: false };
+    }
+  }
 
   const scene = sceneAt(timeline, t);
   if (scene?.box) {
@@ -45,11 +56,11 @@ function outlineAt(editor: Pick<ChatEditor, "timeline" | "tray" | "selection" | 
 
 // A box drawn over the paused video. It is only a hint, so it never takes a tap and it hides while the video plays.
 export function PlayerOutline({ editor }: { editor: ChatEditor }) {
-  const { timeline, tray, selection, playing, clock } = editor;
-  const read = useCallback(() => (playing ? "" : outlineAt({ timeline, tray, selection, playing }, clock.get())?.key ?? ""), [timeline, tray, selection, playing, clock]);
+  const { timeline, tray, selection, playing, clock, draft, notes, selectedNote } = editor;
+  const read = useCallback(() => (playing ? "" : outlineAt({ timeline, tray, selection, playing, draft, notes, selectedNote }, clock.get())?.key ?? ""), [timeline, tray, selection, playing, clock, draft, notes, selectedNote]);
   const key = useSyncExternalStore(clock.subscribe, read, () => "");
   if (!key) return null;
-  const outline = outlineAt({ timeline, tray, selection, playing }, clock.get());
+  const outline = outlineAt({ timeline, tray, selection, playing, draft, notes, selectedNote }, clock.get());
   if (!outline) return null;
   const { box } = outline;
   const tone = outline.pending ? "border-amber-500 text-white" : "border-brand text-brand-ink";

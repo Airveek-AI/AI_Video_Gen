@@ -1,0 +1,26 @@
+{
+ "v": 1,
+ "name": "Title pops",
+ "notes": [
+  {
+   "id": "n1",
+   "status": "applied",
+   "why": "",
+   "kind": "text"
+  },
+  {
+   "id": "n2",
+   "status": "partly",
+   "why": "Made the music calmer, but kept the same song.",
+   "kind": "music"
+  },
+  {
+   "id": "n3",
+   "status": "skipped",
+   "why": "There’s no picture of the venue to use.",
+   "kind": "picture"
+  }
+ ],
+ "extra": "Also tightened the pause at 0:12.",
+ "other": 1
+}

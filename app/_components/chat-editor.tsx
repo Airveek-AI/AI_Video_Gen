@@ -4,6 +4,8 @@ import { ArrowLeft } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { pathOfScene } from "../_lib/edit-guide";
 import { clock as clockText } from "../_lib/timeline";
+import { versionTitle } from "../_lib/notes";
+import type { VersionEntry } from "./versions-panel";
 import { EditGuide } from "./edit-guide";
 import { EditorPlayer } from "./editor-player";
 import { EditTray } from "./edit-tray";
@@ -31,6 +33,8 @@ type Props = {
   trayHost: HTMLElement | null;
   onApply: () => void;
   applying: boolean;
+  // Every finished version of this chat, newest first (the Versions tab).
+  versions: VersionEntry[];
 };
 
 function Skeleton() {
@@ -74,7 +78,7 @@ const watchOnline = (notify: () => void) => {
 };
 const useOffline = () => useSyncExternalStore(watchOnline, () => !navigator.onLine, () => false);
 
-export function ChatEditor({ editor, progress, notice, announce, next, percent, failure, ask, onOpenSettings, onOpenVersion, fromLabel, trayHost, onApply, applying }: Props) {
+export function ChatEditor({ editor, progress, notice, announce, next, percent, failure, ask, onOpenSettings, onOpenVersion, fromLabel, trayHost, onApply, applying, versions }: Props) {
   const { status, timeline, readOnlyReason, busy } = editor;
   const phone = usePhone();
   const offline = useOffline();
@@ -84,7 +88,7 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
       if (typing(event.target) || event.defaultPrevented || document.querySelector("dialog[open]")) return;
       const meta = event.metaKey || event.ctrlKey;
       if (meta && event.key.toLowerCase() === "z" && !event.shiftKey) {
-        if (editor.tray.length === 0) return;
+        if (editor.notes.length === 0) return;
         event.preventDefault();
         editor.undo();
       } else if (meta || event.altKey) {
@@ -106,15 +110,23 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
           editor.go(pathOfScene(scene));
           editor.selectScene(scene.id);
         }
+      } else if (event.key.toLowerCase() === "v" && !event.shiftKey && status === "ready") {
+        editor.setTool("select");
+      } else if (event.key.toLowerCase() === "c" && !event.shiftKey && status === "ready") {
+        editor.setTool("comment");
+      } else if (event.key === "Escape" && editor.draft) {
+        editor.cancelDraft();
+      } else if (event.key === "Escape" && editor.selectedNote) {
+        editor.clearNote();
       } else if (event.key === "Escape" && editor.selection) {
         editor.clearSelection();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [editor, timeline]);
+  }, [editor, timeline, status]);
 
-  const statusText = offline ? "You’re offline. Your changes are saved on this device." : busy ? progress ?? "Making your new version" : "";
+  const statusText = offline ? "You’re offline. Your notes are saved on this device." : busy ? progress ?? "Making your new version" : "";
   const showTimeline = timeline !== null && (status === "ready" || status === "readonly");
   const note = busy ? `Playing ${editor.label} · ${next} on its way` : undefined;
 
@@ -137,7 +149,7 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
       )}
       {status === "loading" && <Skeleton />}
       {timeline && status === "ready" && (
-        <EditGuide tools={{ editor, ask, onOpenSettings }} next={next} percent={percent} failure={failure} onOpenVersion={onOpenVersion} fromLabel={fromLabel} />
+        <EditGuide tools={{ editor, ask, onOpenSettings }} next={next} percent={percent} failure={failure} onOpenVersion={onOpenVersion} fromLabel={fromLabel} versions={versions} />
       )}
     </div>
   );
@@ -150,7 +162,7 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
           <ArrowLeft aria-hidden="true" size={15} /><span className="max-md:sr-only">Back to chat</span>
         </button>
         <p className="min-w-0 truncate text-[15px] font-medium">
-          Editing {editor.label}{timeline ? ` · ${clockText(timeline.duration)}` : ""}
+          Editing {editor.base ? versionTitle(editor.label, editor.base) : editor.label}{timeline ? ` · ${clockText(timeline.duration)}` : ""}
         </p>
         <p id="editor-status" role="status" className="ml-auto flex min-w-0 items-center gap-2 truncate text-[13px] text-muted">
           {busy && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-brand-ink motion-safe:animate-pulse" />}
@@ -162,7 +174,7 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
 
       {phone ? (
         <>
-          <div className="flex shrink-0 justify-center"><EditorPlayer editor={editor} note={note} /></div>
+          <div className="flex shrink-0 justify-center"><EditorPlayer editor={editor} note={note} next={next} /></div>
           {timelineNode && <div className="shrink-0">{timelineNode}</div>}
           {panelNode}
         </>
@@ -171,7 +183,7 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
           {/* Row 1: the player (as tall as the row allows, never cut) and the guide, which scrolls by itself. */}
           <div id="editor-row" className="relative min-h-0 flex-1 [container-type:size]">
             <div className="grid size-full min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-4">
-              <div className="min-h-0"><EditorPlayer editor={editor} note={note} /></div>
+              <div className="min-h-0"><EditorPlayer editor={editor} note={note} next={next} /></div>
               {panelNode}
             </div>
           </div>

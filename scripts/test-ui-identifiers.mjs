@@ -9,7 +9,10 @@ const keyIds = ["video-editor", "sidebar", "composer", "send-prompt", "profile-s
 // The editing guide (editor UX v2): its steps and the controls that matter. Other ids are built per item (`graphic-{id}`, `timeline-pin-{n}`).
 keyIds.push(
   "edit-guide", "guide-back", "guide-title", "guide-add", "guide-captions", "guide-graphics", "guide-cut", "guide-music", "guide-zoom", "guide-ask",
-  "guide-changes", "guide-making", "guide-ready", "guide-next-change", "guide-settings-link", "graphic-detail", "graphic-play", "graphic-more", "graphic-remove",
+  "guide-making", "guide-next-change", "guide-settings-link", "graphic-detail", "graphic-play", "graphic-more", "graphic-remove",
+  "editor-tabs-v3", "tool-toggle", "tool-select", "tool-comment", "note-title", "note-text", "note-add", "note-cancel", "notes-empty", "notes-helper-open",
+  "notes-helper-back", "note-quick", "note-quick-off", "notes-result", "notes-past", "timeline-lane-sfx", "sfx-detail", "sfx-play", "sfx-remove", "sfx-swap", "sfx-quieter", "sfx-add",
+  "player-comment-hint", "versions-panel", "notes-list",
   "word-picker", "word-fix-input", "player-outline", "player-play-change", "timeline-lane-labels", "timeline-selection", "edit-tray", "apply-edits", "edit-callout",
 );
 const kebabCase = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;

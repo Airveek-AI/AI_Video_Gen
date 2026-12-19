@@ -9,7 +9,11 @@ export type Settings = Record<string, boolean>;
 export type ChatSettings = Settings | (Settings & { feel_label: string | null });
 export type DirectOp = Record<string, unknown> & { op: string };
 export type Target = Record<string, unknown>;
-export type ChangeSpec = { v: 1; base: string; ops: DirectOp[]; ask: null | { text: string; target: Target | null } };
+export type ChangeSpecV1 = { v: 1; base: string; ops: DirectOp[]; ask: null | { text: string; target: Target | null } };
+export type SpecNote = { id: string; text: string; kind: string; kindBy: string; target: Target | null; spot: { x: number; y: number } | null; asset: string | null; ai: boolean };
+// Editor v3: every edit is a note; a quick edit's ops each name their note.
+export type ChangeSpecV2 = { v: 2; base: string; ops: Array<DirectOp & { note: string }>; notes: SpecNote[]; ask: null };
+export type ChangeSpec = ChangeSpecV1 | ChangeSpecV2;
 export type ListedPart = { partNumber: number; size: number; etag: string };
 
 export type Storage = {
@@ -330,7 +334,14 @@ const rangeText = /^(\d{1,5})(?:-(\d{1,5}))?$/;
 const fieldName = /^(title|kicker|sub|value|label|text|by|line|button|cta|items\.[0-3]\.(text|sub)|(left|right)\.(text|label))$/;
 const badText = /[\u0000-\u001f\u007f<>]/;
 const planId = /^[0-9a-f]{16}$/;
+// The engine's cap for a version 1 spec stays 8192; a version 2 spec (notes) may be 10240.
 export const MAX_SPEC_BYTES = 8192;
+export const MAX_SPEC_V2_BYTES = 10240;
+const sfxAt = /^x\d{1,7}$/;
+const noteId = /^n\d{1,2}$/;
+const noteBad = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+const noteKinds = ["captions", "text", "zoom", "cut", "music", "sfx", "picture", "other"];
+const uuidText = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -373,6 +384,12 @@ function opOk(op: unknown): boolean {
       && (op.mood === null || op.mood === "calm" || op.mood === "upbeat" || op.mood === "focus" || op.mood === "warm" || op.mood === "auto")
       && (op.level === null || op.level === "low" || op.level === "medium" || op.level === "high");
     case "captions": return exactKeys(op, ["op", "position"]) && (op.position === null || op.position === "low" || op.position === "middle");
+    case "sfx": return exactKeys(op, ["op", "at", "do"]) && typeof op.at === "string" && sfxAt.test(op.at) && (op.do === "remove" || op.do === "swap" || op.do === "quieter");
+    case "sfx_add": return exactKeys(op, ["op", "word", "kind"]) && Number.isInteger(op.word) && (op.word as number) >= 0 && (op.word as number) <= 99999
+      && (op.kind === "pop" || op.kind === "whoosh" || op.kind === "click" || op.kind === "ding");
+    case "media": return exactKeys(op, ["op", "words", "asset"]) && rangeOk(op.words, 400) && typeof op.asset === "string" && uuidText.test(op.asset);
+    case "brand": return exactKeys(op, ["op"]);
+    // "restyle" only goes through its own action, never through a change.
     default: return false;
   }
 }
@@ -391,10 +408,8 @@ function targetOk(target: unknown): boolean {
   return true;
 }
 
-// The change spec of section 3.3, shape only: refused whole when anything is off, never repaired.
-export function changeSpecOf(value: unknown): ChangeSpec {
-  if (!isRecord(value) || !exactKeys(value, ["v", "base", "ops", "ask"])) invalid();
-  if (value.v !== 1 || typeof value.base !== "string" || !planId.test(value.base)) invalid();
+function specV1(value: Record<string, unknown>): ChangeSpec {
+  if (!exactKeys(value, ["v", "base", "ops", "ask"]) || typeof value.base !== "string" || !planId.test(value.base)) invalid();
   const { ops, ask } = value;
   if (!Array.isArray(ops) || ops.length > 20 || !ops.every(opOk)) invalid();
   if (ask !== null) {
@@ -403,8 +418,49 @@ export function changeSpecOf(value: unknown): ChangeSpec {
     if (length < 1 || length > 1000 || !targetOk(ask.target)) invalid();
   }
   if (ops.length === 0 && ask === null) invalid();
-  if (new TextEncoder().encode(JSON.stringify(value)).length > MAX_SPEC_BYTES) invalid();
   return value as ChangeSpec;
+}
+
+// Editor v3 notes: at most 20 notes, at most 10 for the AI, 1-280 characters each (the chat box's "n0" keeps 1000).
+function specV2(value: Record<string, unknown>): ChangeSpec {
+  if (!exactKeys(value, ["v", "base", "ops", "notes", "ask"]) || value.ask !== null || typeof value.base !== "string" || !planId.test(value.base)) invalid();
+  const { ops, notes } = value;
+  if (!Array.isArray(ops) || ops.length > 20 || !Array.isArray(notes) || notes.length < 1 || notes.length > 20) invalid();
+  const ids = new Set<string>();
+  let ai = 0;
+  for (const note of notes as unknown[]) {
+    if (!isRecord(note) || !exactKeys(note, ["id", "text", "kind", "kindBy", "target", "spot", "asset", "ai"])) invalid();
+    if (typeof note.id !== "string" || !noteId.test(note.id) || ids.has(note.id)) invalid();
+    ids.add(note.id);
+    if (typeof note.text !== "string" || noteBad.test(note.text)) invalid();
+    const length = [...note.text.trim()].length;
+    if (length < 1 || length > (note.id === "n0" ? 1000 : 280)) invalid();
+    if (typeof note.kind !== "string" || !noteKinds.includes(note.kind) || (note.kindBy !== "rules" && note.kindBy !== "user") || !targetOk(note.target)) invalid();
+    const spot = note.spot;
+    if (spot !== null && (!isRecord(spot) || !exactKeys(spot, ["x", "y"]) || typeof spot.x !== "number" || typeof spot.y !== "number"
+      || !(spot.x >= 0 && spot.x <= 1080 && spot.y >= 0 && spot.y <= 1920))) invalid();
+    if (note.asset !== null && (typeof note.asset !== "string" || !uuidText.test(note.asset))) invalid();
+    if (typeof note.ai !== "boolean") invalid();
+    if (note.ai) ai += 1;
+  }
+  if (ai > 10) invalid();
+  const withOps = new Set<string>();
+  for (const op of ops as unknown[]) {
+    if (!isRecord(op) || typeof op.note !== "string" || !ids.has(op.note)) invalid();
+    const { note, ...rest } = op;
+    if (!opOk(rest)) invalid();
+    withOps.add(note as string);
+  }
+  for (const note of notes as Array<Record<string, unknown>>) if (note.ai === false && !withOps.has(note.id as string)) invalid();
+  return value as ChangeSpec;
+}
+
+// The change spec of section 4.2 (version 1 from older tabs, version 2 from the notes editor), shape only: refused whole when anything is off, never repaired.
+export function changeSpecOf(value: unknown): ChangeSpec {
+  if (!isRecord(value) || (value.v !== 1 && value.v !== 2)) invalid();
+  const spec = value.v === 1 ? specV1(value) : specV2(value);
+  if (new TextEncoder().encode(JSON.stringify(value)).length > (value.v === 1 ? MAX_SPEC_BYTES : MAX_SPEC_V2_BYTES)) invalid();
+  return spec;
 }
 
 // The creator's answers to the first questions and to the questions from the video itself.

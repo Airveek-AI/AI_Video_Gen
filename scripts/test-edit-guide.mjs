@@ -131,6 +131,8 @@ test("trayLine: the wording of each row and the time", () => {
 test("the guide's paths: back goes one step up, and a change opens its own step", () => {
   assert.equal(parentOf("text.w14-22"), "text");
   assert.equal(parentOf("captions.fix"), "captions");
+  assert.equal(parentOf("notes"), "notes");
+  assert.equal(parentOf("home"), "home");
   assert.equal(parentOf("cut.words"), "cut");
   assert.equal(parentOf("music"), "home");
   assert.equal(parentOf("home"), "home");

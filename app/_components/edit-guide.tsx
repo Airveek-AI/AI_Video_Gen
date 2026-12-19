@@ -3,14 +3,16 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { GuideAsk } from "./guide-ask";
 import { GuideCaptions } from "./guide-captions";
-import { GuideChanges } from "./guide-changes";
 import { GuideCut } from "./guide-cut";
 import { GuideGraphics } from "./guide-graphics";
 import { GuideHome } from "./guide-home";
-import { GuideMaking } from "./guide-making";
+import { ArrowLeft } from "lucide-react";
+import { NoteEditor } from "./note-editor";
+import { NotesList, NotesMaking, NotesResults } from "./notes-panel";
+import { SfxDetail } from "./sfx-detail";
+import { VersionsPanel, type VersionEntry } from "./versions-panel";
 import { GuideMusic } from "./guide-music";
 import type { GuideTools } from "./guide-parts";
-import { GuideReady } from "./guide-ready";
 import { GuideZoom } from "./guide-zoom";
 
 type Props = {
@@ -22,48 +24,71 @@ type Props = {
   failure?: string;
   onOpenVersion: (id: string) => void;
   fromLabel: string;
+  // Every finished version of this chat, newest first, for the Versions tab.
+  versions: VersionEntry[];
 };
 
 // The panel beside the video. It asks one question first ("What do you want to change?"), then shows only the step for the answer.
-export function EditGuide({ tools, next, percent, failure, onOpenVersion, fromLabel }: Props) {
+export function EditGuide({ tools, next, percent, failure, onOpenVersion, fromLabel, versions }: Props) {
   const { editor } = tools;
   const path = editor.guide;
   let view: ReactNode;
   let name: string;
 
-  if (editor.busy) {
+  const notesView = (
+    <>
+      <NoteEditor editor={editor} />
+      <SfxDetail editor={editor} />
+      <NotesList editor={editor} next={next} onOpenHelper={() => editor.go("home")} />
+    </>
+  );
+  const helper = (inner: ReactNode) => (
+    <div id="notes-helper" className="flex min-w-0 flex-col gap-3">
+      {path === "home" && (
+        <button id="notes-helper-back" type="button" onClick={() => editor.go("notes")} className="inline-flex h-11 items-center gap-1.5 self-start rounded-full border border-line bg-white px-3.5 text-[13px] font-medium hover:bg-surface md:h-10">
+          <ArrowLeft aria-hidden="true" size={14} />Back to notes
+        </button>
+      )}
+      {inner}
+    </div>
+  );
+
+  if (editor.tab === "versions" && !editor.busy && editor.base) {
+    name = "versions";
+    view = <VersionsPanel versions={versions} baseId={editor.base.id} onOpenVersion={onOpenVersion} onPlayBase={() => editor.timeline && editor.playRange(0, editor.timeline.duration)} />;
+  } else if (editor.busy) {
     name = "making";
-    view = <GuideMaking editor={editor} next={next} percent={percent} />;
+    view = <NotesMaking editor={editor} next={next} percent={percent} />;
   } else if (path === "making" && failure !== undefined) {
     name = "failed";
-    view = <GuideMaking editor={editor} next={next} percent={percent} failure={failure} />;
+    view = <NotesMaking editor={editor} next={next} percent={percent} failure={failure} />;
   } else if (path === "ready" && editor.fresh) {
     name = "ready";
-    view = <GuideReady editor={editor} onOpenVersion={onOpenVersion} fromLabel={fromLabel} />;
-  } else if (path === "changes") {
-    name = "changes";
-    view = <GuideChanges {...tools} />;
+    view = <NotesResults editor={editor} next={next} onOpenVersion={onOpenVersion} fromLabel={fromLabel} />;
   } else if (path === "captions" || path.startsWith("captions.")) {
     name = path;
-    view = <GuideCaptions tools={tools} path={path} />;
+    view = helper(<GuideCaptions tools={tools} path={path} />);
   } else if (path === "text" || path.startsWith("text.")) {
     name = path;
-    view = <GuideGraphics tools={tools} id={path.startsWith("text.") ? path.slice(5) : null} />;
+    view = helper(<GuideGraphics tools={tools} id={path.startsWith("text.") ? path.slice(5) : null} />);
   } else if (path === "cut" || path.startsWith("cut.")) {
     name = path;
-    view = <GuideCut tools={tools} path={path} />;
+    view = helper(<GuideCut tools={tools} path={path} />);
   } else if (path === "music") {
     name = path;
-    view = <GuideMusic editor={editor} onOpenSettings={tools.onOpenSettings} />;
+    view = helper(<GuideMusic editor={editor} onOpenSettings={tools.onOpenSettings} />);
   } else if (path === "zoom") {
     name = path;
-    view = <GuideZoom editor={editor} />;
+    view = helper(<GuideZoom editor={editor} />);
   } else if (path === "ask") {
     name = path;
-    view = <GuideAsk editor={editor} ask={tools.ask} />;
-  } else {
+    view = helper(<GuideAsk editor={editor} ask={tools.ask} />);
+  } else if (path === "home") {
     name = "home";
-    view = <GuideHome editor={editor} />;
+    view = helper(<GuideHome editor={editor} />);
+  } else {
+    name = editor.draft ? "draft" : "notes";
+    view = notesView;
   }
 
   // A new step takes the focus (its heading), so a screen reader says where it is. Not on the first one.
@@ -76,10 +101,36 @@ export function EditGuide({ tools, next, percent, failure, onOpenVersion, fromLa
     document.getElementById("guide-title")?.focus({ preventScroll: true });
   }, [name]);
 
+  // While a version is made, and on its results, the count is the notes that went into it (the new version has none waiting yet).
+  const sentCount = editor.applied ? editor.applied.notes.length + (editor.applied.ask?.text.trim() ? 1 : 0) : 0;
+  const noteCount = name === "making" || name === "failed" || name === "ready" ? sentCount : editor.notes.length;
+  const tabs = [
+    { id: "notes", label: `Notes (${noteCount})` },
+    { id: "versions", label: `Versions (${versions.length})` },
+  ] as const;
+  const moveTab = (event: React.KeyboardEvent) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const to = editor.tab === "notes" ? "versions" : "notes";
+    editor.setTab(to);
+    document.getElementById(`tab-${to}`)?.focus();
+  };
+
   return (
-    <div id="edit-guide" data-guide-scroll="" className="min-h-0 min-w-0 flex-1 scroll-pb-28 overflow-y-auto overscroll-contain pr-1">
-      <p className="sr-only" aria-live="polite">{name === "home" ? "What do you want to change?" : ""}</p>
-      {view}
+    <div id="edit-guide" data-guide-scroll="" className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 scroll-pb-28 scroll-pt-14 overflow-y-auto overscroll-contain pr-1">
+      <div id="editor-tabs-v3" role="tablist" aria-label="Notes and versions" onKeyDown={moveTab} className="sticky top-0 z-10 flex shrink-0 gap-1 bg-canvas pb-1">
+        {tabs.map((tab) => (
+          <button
+            key={tab.id} id={`tab-${tab.id}`} type="button" role="tab" aria-selected={editor.tab === tab.id} aria-controls="edit-guide-panel" tabIndex={editor.tab === tab.id ? 0 : -1}
+            onClick={() => editor.setTab(tab.id)}
+            className={`inline-flex h-11 items-center rounded-full px-4 text-[14px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-brand-ink md:h-10 ${editor.tab === tab.id ? "bg-ink text-white" : "text-muted hover:bg-surface hover:text-ink"}`}
+          >{tab.label}</button>
+        ))}
+      </div>
+      <div id="edit-guide-panel" role="tabpanel" aria-label={editor.tab === "notes" ? "Notes" : "Versions"} className="flex min-w-0 flex-col gap-3">
+        <p className="sr-only" aria-live="polite">{name === "home" ? "What do you want to change?" : ""}</p>
+        {view}
+      </div>
     </div>
   );
 }

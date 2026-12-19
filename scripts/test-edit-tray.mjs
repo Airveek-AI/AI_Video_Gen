@@ -188,7 +188,7 @@ test("specProblem mirrors the Edge validator on bad shapes", () => {
   assert.ok(specProblem({ ...ok, ops: [], ask: { text: "a", target: { kind: "scene", words: "1" } } }));
   const wide = Array.from({ length: 20 }, () => ({ op: "text", at: "1", field: "title", value: "漢".repeat(90) }));
   assert.equal(specProblem({ ...ok, ops: wide }), null);
-  assert.ok(specProblem({ ...ok, ops: wide, ask: { text: "漢".repeat(1000), target: null } }), "over 8192 bytes");
+  assert.ok(specProblem({ ...ok, ops: wide, ask: { text: "漢".repeat(1000), target: null } }), "a v1 spec keeps the engine's limit of 8192 bytes");
   assert.ok(opProblem({ op: "nope" }));
 });
 
@@ -207,4 +207,34 @@ test("the tray survives a reload only for the same plan, and drops bad or stale 
   assert.equal(storage.map.has(trayKey("v1")), false);
   assert.doesNotThrow(() => saveTray("v1", tl.plan, items, { getItem() { throw new Error("x"); }, setItem() { throw new Error("x"); }, removeItem() { throw new Error("x"); } }));
   assert.deepEqual(loadTray("v1", tl, null), []);
+});
+
+const tlSfx = parseTimeline(JSON.parse(readFileSync(new URL("./fixtures/timeline-sfx.json", import.meta.url), "utf8")));
+
+test("sound effect ops: shape, cue must exist, the latest on a cue wins, sfx_add on a word", () => {
+  assert.equal(opProblem({ op: "sfx", at: "x523", do: "remove" }), null);
+  assert.equal(opProblem({ op: "sfx", at: "x523", do: "swap" }), null);
+  assert.equal(opProblem({ op: "sfx", at: "x523", do: "quieter" }), null);
+  assert.ok(opProblem({ op: "sfx", at: "523", do: "remove" }));
+  assert.ok(opProblem({ op: "sfx", at: "x523", do: "louder" }));
+  assert.equal(opProblem({ op: "sfx_add", word: 8, kind: "whoosh" }), null);
+  assert.ok(opProblem({ op: "sfx_add", word: 8, kind: "rise" }));
+  assert.ok(opProblem({ op: "sfx_add", word: -1, kind: "pop" }));
+  assert.equal(opProblem({ op: "media", words: "1-3", asset: "0b9c63e4-3f8e-4b5b-9d3b-6a8e3b0f6f11" }), null);
+  assert.ok(opProblem({ op: "media", words: "1-3", asset: "nope" }));
+  assert.equal(opProblem({ op: "brand" }), null);
+  assert.ok(opProblem({ op: "brand", extra: 1 }));
+  assert.ok(opProblem({ op: "restyle", style: "t-x" }));
+  const put = (items, op) => { const result = addOp(items, op, tlSfx); assert.equal(result.error, null); return result.items; };
+  let items = put([], { op: "sfx", at: "x523", do: "quieter" });
+  items = put(items, { op: "sfx", at: "x523", do: "remove" });
+  assert.deepEqual(opsOf(items), [{ op: "sfx", at: "x523", do: "remove" }]);
+  assert.match(addOp([], { op: "sfx", at: "x999", do: "remove" }, tlSfx).error, /gone/);
+  assert.match(addOp([], { op: "sfx", at: "x523", do: "remove" }, tl).error, /gone/);
+  assert.match(addOp([], { op: "sfx", at: "x523", do: "remove" }, { ...tlSfx, settings: { ...tlSfx.settings, sfx: false } }).error, /off/);
+  items = put(items, { op: "sfx_add", word: 8, kind: "pop" });
+  items = put(items, { op: "sfx_add", word: 8, kind: "ding" });
+  assert.deepEqual(opsOf(items).map((op) => op.kind ?? op.do), ["remove", "ding"]);
+  assert.match(addOp([], { op: "sfx_add", word: 900, kind: "pop" }, tlSfx).error, /word/);
+  assert.equal(timeHint(items), "about 30 s");
 });

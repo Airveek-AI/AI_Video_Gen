@@ -13,6 +13,9 @@ export type Word = { i: number; to?: number; text: string; t0: number; t1: numbe
 export type Cut = { id: string; words: string; text: string; at: number; reason: string };
 export type Zoom = { word: number; type: "punch" | "push"; t: number };
 export type Mood = "calm" | "upbeat" | "focus" | "warm";
+export type SfxKind = "pop" | "whoosh" | "click" | "ding" | "rise" | "hit" | "other";
+// One placed sound effect. `id` is "x" + centiseconds of `t`, so a note can name it ("x523").
+export type SfxCue = { id: string; name: string; t: number; dur: number; kind: SfxKind };
 export type Timeline = {
   v: 1;
   plan: string;
@@ -35,6 +38,8 @@ export type Timeline = {
   // The light preview copy and the one-tile-per-scene picture, when the engine made them. Missing on older versions.
   proxy: { w: number; h: number; bytes: number } | null;
   frames: { w: number; h: number; at: number[] } | null;
+  // The placed sound effects. Null on versions made before the engine listed them (the lane is then hidden).
+  sfx: SfxCue[] | null;
 };
 
 export const TIMELINE_VERSION = 1;
@@ -164,6 +169,21 @@ function parseFrames(value: unknown, scenes: number): Timeline["frames"] {
   return { w: value.w, h: value.h, at: value.at as number[] };
 }
 
+const SFX_KINDS = ["pop", "whoosh", "click", "ding", "rise", "hit", "other"];
+export const MAX_SFX = 80;
+
+// A missing key, a bad item or too many items give null: the lane is hidden, editing goes on.
+function parseSfx(value: unknown, duration: number): Timeline["sfx"] {
+  if (!Array.isArray(value) || value.length > MAX_SFX) return null;
+  const out: SfxCue[] = [];
+  for (const item of value) {
+    if (!isRecord(item) || !isStr(item.id) || !/^x\d{1,7}$/.test(item.id) || !isStr(item.name) || item.name.length > 20 || !isTime(item.t) || item.t > duration
+      || typeof item.dur !== "number" || !(item.dur >= 0.05 && item.dur <= 5) || !isStr(item.kind) || !SFX_KINDS.includes(item.kind)) return null;
+    out.push({ id: item.id, name: item.name, t: item.t, dur: item.dur, kind: item.kind as SfxKind });
+  }
+  return out;
+}
+
 // The schema version of a raw value, or null when it is not a timeline object. Lets the caller tell "newer schema" from "broken".
 export function timelineVersionOf(value: unknown): number | null {
   return isRecord(value) && typeof value.v === "number" ? value.v : null;
@@ -200,6 +220,7 @@ export function parseTimeline(value: unknown): Timeline | null {
     strip: parseStrip(value.strip),
     proxy: parseProxy(value.proxy),
     frames: parseFrames(value.frames, scenes.length),
+    sfx: parseSfx(value.sfx, value.duration),
   };
 }
 

@@ -809,7 +809,7 @@ const badSpecs = [
   spec([], { text: "ok", target: { ...target, element: "video" } }),
   spec([], { text: "ok", target: { ...target, other: 1 } }),
   spec([], { text: "ok", target: { kind: "scene", t0: 0, t1: 1 } }),
-  spec([], { text: "x".repeat(8300), target: null }),
+  spec([], { text: "x".repeat(1001), target: null }),
 ];
 
 test("changeSpecOf accepts good shapes and refuses bad ones, the same way the web client does", () => {
@@ -824,23 +824,82 @@ test("changeSpecOf accepts good shapes and refuses bad ones, the same way the we
   }
 });
 
-test("changeSpecOf allows exactly 8192 bytes and refuses 8193", () => {
+test("changeSpecOf: a v1 spec is at most 8192 bytes (exactly 8192 passes, 8193 does not)", () => {
   const bytes = (value) => new TextEncoder().encode(JSON.stringify(value)).length;
   const sized = (target) => {
-    const value = spec(Array.from({ length: 20 }, () => ({ op: "text", at: "1", field: "title", value: "😀".repeat(90) })));
+    const value = spec(Array.from({ length: 20 }, () => ({ op: "text", at: "1", field: "title", value: "😀".repeat(70) })), { text: "😀".repeat(1000), target: null });
     assert.ok(bytes(value) > target);
-    // Shrink the last value one byte at a time (ASCII) after trimming whole emoji.
-    const last = value.ops[19];
-    let emoji = 90;
-    while (bytes(value) - target >= 4) last.value = "😀".repeat(--emoji);
-    while (bytes(value) > target) last.value = last.value.slice(0, -1);
-    while (bytes(value) < target) last.value += "x";
+    // Shrink the ask one byte at a time (ASCII) after trimming whole emoji.
+    let emoji = 1000;
+    while (bytes(value) - target >= 4) value.ask.text = "😀".repeat(--emoji);
+    while (bytes(value) > target) value.ask.text = value.ask.text.slice(0, -1);
+    while (bytes(value) < target) value.ask.text += "x";
     return value;
   };
   assert.equal(bytes(sized(8192)), 8192);
   assert.deepEqual(changeSpecOf(sized(8192)).ops.length, 20);
   assert.equal(bytes(sized(8193)), 8193);
   assert.throws(() => changeSpecOf(sized(8193)), { message: "invalid_request" });
+});
+
+const note = (id, extra = {}) => ({ id, text: "Make it smaller", kind: "text", kindBy: "rules", target, spot: { x: 540, y: 1100 }, asset: null, ai: true, ...extra });
+const spec2 = (ops, notes, extra = {}) => ({ v: 2, base, ops, notes, ask: null, ...extra });
+const asset = "0b9c63e4-3f8e-4b5b-9d3b-6a8e3b0f6f11";
+const goodSpecs2 = [
+  spec2([], [note("n1")]),
+  spec2([], [note("n0", { text: "x".repeat(1000), target: null, spot: null })]),
+  spec2([{ op: "text", at: "15-22", field: "title", value: "Hello", note: "n1" }], [note("n1", { ai: false })]),
+  spec2([{ op: "sfx", at: "x523", do: "remove", note: "n2" }, { op: "sfx_add", word: 8, kind: "ding", note: "n3" }], [note("n2", { ai: false, kind: "sfx" }), note("n3", { ai: false, kind: "sfx", spot: null })]),
+  spec2([{ op: "media", words: "1-3", asset, note: "n1" }, { op: "brand", note: "n1" }], [note("n1", { ai: false, kind: "picture", asset })]),
+  spec2([{ op: "cut", words: "1-4", note: "n1" }], [note("n1", { ai: true, text: "cut this and tighten it" })]),
+  spec2([], Array.from({ length: 10 }, (_, i) => note(`n${i + 1}`, { text: "a".repeat(280) }))),
+  spec2(Array.from({ length: 10 }, (_, i) => ({ op: "zoom", word: i, type: "push", note: `n${i + 11}` })), [
+    ...Array.from({ length: 10 }, (_, i) => note(`n${i + 1}`)), ...Array.from({ length: 10 }, (_, i) => note(`n${i + 11}`, { ai: false })),
+  ]),
+];
+const badSpecs2 = [
+  spec2([], []),
+  spec2([], [note("n1")], { ask: { text: "x", target: null } }),
+  spec2([], [note("n1")], { extra: 1 }),
+  spec2([], [note("n1"), note("n1")]),
+  spec2([], [note("n01x")]),
+  spec2([], [note("n100")]),
+  spec2([], [note("n1", { text: "" })]),
+  spec2([], [note("n1", { text: "x".repeat(281) })]),
+  spec2([], [note("n0", { text: "x".repeat(1001) })]),
+  spec2([], [note("n1", { text: "a\u0000b" })]),
+  spec2([], [note("n1", { kind: "nope" })]),
+  spec2([], [note("n1", { kindBy: "model" })]),
+  spec2([], [note("n1", { spot: { x: 1081, y: 5 } })]),
+  spec2([], [note("n1", { spot: { x: 5 } })]),
+  spec2([], [note("n1", { asset: "not-a-uuid" })]),
+  spec2([], [note("n1", { ai: "yes" })]),
+  spec2([], [{ ...note("n1"), extra: 1 }]),
+  spec2([], [note("n1", { target: { ...target, kind: "page" } })]),
+  spec2([{ op: "cut", words: "1-4", note: "n9" }], [note("n1")]),
+  spec2([{ op: "cut", words: "1-4" }], [note("n1")]),
+  spec2([{ op: "cut", words: "1-4", note: "n1", extra: 1 }], [note("n1")]),
+  spec2([{ op: "sfx", at: "523", do: "remove", note: "n1" }], [note("n1", { ai: false })]),
+  spec2([{ op: "sfx", at: "x523", do: "louder", note: "n1" }], [note("n1", { ai: false })]),
+  spec2([{ op: "sfx_add", word: 1, kind: "rise", note: "n1" }], [note("n1", { ai: false })]),
+  spec2([{ op: "media", words: "1-3", asset: "nope", note: "n1" }], [note("n1", { ai: false })]),
+  spec2([{ op: "restyle", style: "t-x", note: "n1" }], [note("n1", { ai: false })]),
+  spec2([], [note("n1", { ai: false })]),
+  spec2([], Array.from({ length: 11 }, (_, i) => note(`n${i + 1}`))),
+  spec2([], Array.from({ length: 21 }, (_, i) => note(`n${i + 1}`, { ai: i < 10 }))),
+  spec2(Array.from({ length: 21 }, (_, i) => ({ op: "zoom", word: i, type: "push", note: "n1" })), [note("n1")]),
+];
+
+test("changeSpecOf takes notes (v2) the same way the web client does, and refuses restyle in a change", () => {
+  for (const value of goodSpecs2) {
+    assert.deepEqual(changeSpecOf(value), value, JSON.stringify(value));
+    assert.equal(specProblem(value), null, JSON.stringify(value));
+  }
+  for (const value of badSpecs2) {
+    assert.throws(() => changeSpecOf(value), { message: "invalid_request" }, JSON.stringify(value));
+    assert.notEqual(specProblem(value), null, JSON.stringify(value));
+  }
+  assert.throws(() => changeSpecOf({ ...goodSpecs2[0], v: 3 }), { message: "invalid_request" });
 });
 
 function changeHarness(db = {}, wake = true) {

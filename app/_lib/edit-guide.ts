@@ -1,20 +1,23 @@
 // The words, cards and time maths of the editing guide. Pure: no browser, no network.
 // Every name here is what the viewer sees ("Text on screen", "Captions"), never an engine word ("scene", "op", "layout").
 import type { Ask, DirectOp, Target, TrayItem } from "./edit-tray.ts";
+import type { Note } from "./notes.ts";
 import { clock, labelOf, parseRange, partName, wordsIn, type Scene, type Timeline } from "./timeline.ts";
 
+// "notes" is the Notes list (the default); "home" and every step after it is the helper ("Pick from a list").
 export type GuidePath =
-  | "home" | "captions" | "captions.fix" | "captions.highlight" | "captions.position"
+  | "notes" | "home" | "captions" | "captions.fix" | "captions.highlight" | "captions.position"
   | "text" | `text.${string}`
   | "cut" | "cut.words" | "cut.graphic" | "cut.restore"
-  | "music" | "zoom" | "ask" | "changes" | "making" | "ready";
+  | "music" | "zoom" | "ask" | "making" | "ready";
 
 export type Lane = "captions" | "text" | "music";
 export type CardId = "captions" | "text" | "cut" | "music" | "zoom" | "ask";
 export type GuideCard = { id: CardId; title: string; line: string; lanes: Lane[]; off?: boolean };
 export type Range = { t0: number; t1: number };
 // What was sent at Apply: the changes, the typed ask, where each change sat in the old version, and which version it was.
-export type Applied = { ops: DirectOp[]; ask: Ask | null; ranges: (Range | null)[]; from: string; lines: TrayLine[] };
+// `notes` are the notes that were sent (each with the time it sat at); `ask` is the chat box's whole-video ask, if any.
+export type Applied = { ops: DirectOp[]; ask: Ask | null; ranges: (Range | null)[]; from: string; lines: TrayLine[]; notes: Note[] };
 
 export const LEAD_SECONDS = 1.5;
 
@@ -121,8 +124,18 @@ export function editTime(op: DirectOp, timeline: Timeline): Range | null {
       return cut ? { t0: Math.max(0, cut.at - 0.5), t1: cut.at + 0.5 } : null;
     }
     case "zoom": return rangeOfWords(timeline, op.word, op.word);
+    case "sfx": {
+      const cue = timeline.sfx?.find((item) => item.id === op.at);
+      return cue ? { t0: cue.t, t1: cue.t + cue.dur } : null;
+    }
+    case "sfx_add": return rangeOfWords(timeline, op.word, op.word);
+    case "media": {
+      const range = parseRange(op.words);
+      return range ? rangeOfWords(timeline, range.a, range.b) : null;
+    }
     case "music":
-    case "captions": return null;
+    case "captions":
+    case "brand": return null;
   }
 }
 
@@ -137,7 +150,7 @@ function merge(ranges: Range[], gap = 0.05): Range[] {
   return out;
 }
 
-export const mergeRanges = (ranges: readonly (Range | null)[]): Range[] => merge(ranges.filter((range): range is Range => range !== null).map((range) => ({ ...range })));
+export const mergeRanges = (ranges: readonly (Range | null)[], gap = 0.05): Range[] => merge(ranges.filter((range): range is Range => range !== null).map((range) => ({ ...range })), gap);
 
 const sameTexts = (x: Scene, y: Scene) => x.texts.length === y.texts.length && x.texts.every((item, at) => item.field === y.texts[at]!.field && item.text === y.texts[at]!.text);
 
@@ -212,8 +225,23 @@ export function changedRanges(before: Timeline, after: Timeline, applied: Pick<A
         put(first && last ? { t0: first.t0, t1: last.t1 } : null);
         break;
       }
+      case "sfx": {
+        // A removed cue is gone from the new version: its old spot (from its id) is what to play.
+        const t = Number(op.at.slice(1)) / 100;
+        put(Number.isFinite(t) ? { t0: Math.max(0, t - 0.5), t1: t + 1 } : null);
+        break;
+      }
+      case "sfx_add":
+        put(rangeOfWords(after, op.word, op.word));
+        break;
+      case "media": {
+        const range = parseRange(op.words);
+        put(range ? rangeOfWords(after, range.a, range.b) : null);
+        break;
+      }
       case "music":
       case "captions":
+      case "brand":
         whole = true;
         break;
     }
@@ -280,6 +308,13 @@ export function trayLine(item: Pick<TrayItem, "op">, timeline: Timeline, n: numb
       return { n, at, text: `Music · ${parts.length ? parts.join(" and ") : "chosen for you"}` };
     }
     case "captions": return { n, at, text: `Captions · ${op.position === "low" ? "lower" : op.position === "middle" ? "middle" : "as the style sets it"}` };
+    case "sfx": {
+      const name = timeline.sfx?.find((cue) => cue.id === op.at)?.name ?? "sound";
+      return { n, at, text: `Sound effect · ${op.do === "remove" ? "Remove" : op.do === "swap" ? "Swap" : "Quieter"} ${quote(name)}` };
+    }
+    case "sfx_add": return { n, at, text: `Sound effect · Add a ${op.kind} on ${quote(wordsText(timeline, String(op.word)))}` };
+    case "media": return { n, at, text: `Picture · your own on ${quote(wordsText(timeline, op.words), 40)}` };
+    case "brand": return { n, at, text: "Brand kit · your colours and fonts" };
   }
 }
 
@@ -287,7 +322,7 @@ export function trayLine(item: Pick<TrayItem, "op">, timeline: Timeline, n: numb
 
 // The step one tap back from `path`. Home stays home.
 export function parentOf(path: GuidePath): GuidePath {
-  if (path === "home") return "home";
+  if (path === "home" || path === "notes") return path;
   if (path.startsWith("text.")) return "text";
   if (path.startsWith("captions.")) return "captions";
   if (path.startsWith("cut.")) return "cut";
@@ -310,6 +345,10 @@ export function pathOfOp(op: DirectOp, timeline: Timeline): GuidePath {
     case "cut": return "cut.words";
     case "restore": return "cut.restore";
     case "music": return "music";
+    case "sfx":
+    case "sfx_add":
+    case "media":
+    case "brand": return "notes";
   }
 }
 

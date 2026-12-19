@@ -2,8 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { addOp, clearTray, loadTray, saveTray, targetLabel, type Ask, type DirectOp, type Target, type TrayItem } from "../_lib/edit-tray";
-import { changedRanges, editTime, parentOf, pathOfOp, playFrom, trayLine, type Applied, type GuidePath, type Lane, type Range } from "../_lib/edit-guide";
+import { targetLabel, type Ask, type DirectOp, type NoteKind, type Target, type TrayItem } from "../_lib/edit-tray";
+import { changedRanges, mergeRanges, parentOf, playFrom, type Applied, type GuidePath, type Lane, type Range } from "../_lib/edit-guide";
+import {
+  addNote, isPin, loadNotes, noteFromOp, pinAt, rangeOfNote, retargetNote, saveNotes, targetOf, trayOf,
+  type Hit, type Note, type NoteAt,
+} from "../_lib/notes";
 import { clock as clockText, parseRange, sceneAt, wordsIn, type Scene, type Timeline } from "../_lib/timeline";
 import { TIMELINE_LOAD_TEXT } from "../_lib/video-rules";
 import { getResult, loadTimeline, type Video } from "../_lib/videos";
@@ -21,6 +25,12 @@ export type ReadOnlyReason = "high" | "busy" | "expired" | "missing";
 export type EditorStatus = "closed" | "loading" | "ready" | "readonly" | "empty" | "error";
 // The selected transcript words a..b (both included; a merged word covers i..to, as in `Word`), and where they came from.
 export type Selection = { a: number; b: number; kind: "scene" | "words"; scene: string | null };
+
+// "select" is the editor as before; "comment" (the default) drops a note where the creator clicks the video or drags the timeline.
+export type Tool = "select" | "comment";
+// The note being written: where it is, what was under the pin, a tag the timeline preset, and the note it rewrites (if any).
+export type Draft = { at: NoteAt; hit: Hit | null; preset: NoteKind | null; editing: string | null };
+export type EditorTab = "notes" | "versions";
 
 export type ChatEditor = {
   /** The version being edited, or null while the editor is closed. Every other field refers to this version. */
@@ -61,15 +71,45 @@ export type ChatEditor = {
   target: Target | null;
   /** The scene the selection belongs to or that sits under the playhead when a selection is a word range; null if none. */
   selectedScene: Scene | null;
-  /** The quick edits waiting to be applied. At most 20. Kept in localStorage per version. */
+  /** The notes waiting to be applied. At most 20. Kept in localStorage per version. */
+  notes: Note[];
+  /** The quick edits of those notes, as rows, for the guide steps that look at what is waiting. */
   tray: TrayItem[];
-  /** Adds an edit to the tray, merging by the plan's rules. Returns an error text, or null when it was added. */
+  /** The tool under the player: Select or Comment. Remembered on this device. */
+  tool: Tool;
+  setTool: (tool: Tool) => void;
+  /** True when a note can be added: the editor is ready and no version is being made. */
+  canNote: boolean;
+  /** The note being written, or null. */
+  draft: Draft | null;
+  /** A click on the video at (x, y) in 1080 by 1920 frame units: pauses, drops a pin and opens the draft. */
+  pinVideo: (x: number, y: number) => void;
+  /** Opens a draft for a range or a moment of the timeline; `preset` is a tag the lane gives it. */
+  startDraft: (at: NoteAt, preset?: NoteKind | null) => void;
+  cancelDraft: () => void;
+  /** Saves the draft as a note (or rewrites the one being edited). Returns a plain reason when it is refused, else null. */
+  saveDraft: (input: { text: string; kind: NoteKind; kindBy: "rules" | "user"; asset: string | null; ops: DirectOp[]; quickOff: boolean }) => string | null;
+  /** Opens a note to rewrite it. */
+  editNote: (id: string) => void;
+  removeNote: (id: string) => void;
+  /** The note the creator picked in the list or on a pin, or null. */
+  selectedNote: string | null;
+  /** Seeks to the note, pauses and shows its pin or band. */
+  jumpNote: (id: string) => void;
+  clearNote: () => void;
+  /** Brings a note that was only partly done into the next version's list, mapped to its new time. */
+  retryNote: (id: string) => string | null;
+  tab: EditorTab;
+  setTab: (tab: EditorTab) => void;
+  /** The sound effect panel: a cue id, null for "add a sound here", or closed. */
+  sfxPanel: { id: string | null } | null;
+  openSfx: (id: string | null) => void;
+  closeSfx: () => void;
+  /** Adds an edit as a guided note, merging by the plan's rules. Returns an error text, or null when it was added. */
   add: (op: DirectOp) => string | null;
-  /** Removes tray item `index` (0-based). */
-  remove: (index: number) => void;
-  /** Removes the newest tray item. */
+  /** Removes the newest note. */
   undo: () => void;
-  /** Empties the tray, in memory and in storage. Call it when the base moves on or after Apply. */
+  /** Empties the notes, in memory and in storage. Call it when the base moves on or after Apply. */
   clear: () => void;
   /** True while the video plays. */
   playing: boolean;
@@ -91,16 +131,14 @@ export type ChatEditor = {
   setGlow: (lanes: Lane[]) => void;
   /** Adds several edits at once, all or none. Returns the plain reason when one is refused. */
   addAll: (ops: DirectOp[]) => string | null;
-  /** Opens tray item `index`: the step that holds it, pre-filled, with the playhead on it. */
-  jump: (index: number) => void;
-  /** At Apply: remembers what was sent and where it sat, and shows the making step. Call it before the tray is cleared. */
-  markApplied: (ask: Ask | null) => void;
-  /** After a failed change: puts the sent edits back into the tray. */
+  /** At Apply: remembers what was sent and where it sat, and shows the making step. Call it before the notes are cleared. */
+  markApplied: (ask: Ask | null, sentNotes?: Note[]) => void;
+  /** After a failed change: puts the sent notes back. */
   restoreApplied: () => void;
   /** What was last sent from this chat editor, or null. */
   applied: Applied | null;
   /** The new version landed: its changed parts (null until its timeline is here, or when this is not a version just made).
-   *  `rows[i]` is where the i-th sent change sits in the new version (null: the whole film or not found). */
+   *  `rows[i]` is where the i-th sent note sits in the new version (null: the whole film or not found); the chat box's ask, if any, is last. */
   fresh: { ranges: Range[]; whole: boolean; rows: (Range | null)[] } | null;
   /** The new version is now the one being edited. Call it just before the editor moves to it. */
   landed: (id: string) => void;
@@ -157,14 +195,36 @@ function createTimeStore() {
   };
 }
 
-type Loaded = { id: string; round: number; timeline: Timeline | null; strip: string | null; tray: TrayItem[]; failed: string | null };
+type Loaded = { id: string; round: number; timeline: Timeline | null; strip: string | null; notes: Note[]; failed: string | null };
 type Links = { id: string; round: number; watch: string | null; proxy: string | null; frames: string | null; failed: boolean };
 type Where = { id: string | null; path: GuidePath };
 type Sent = Applied & { before: Timeline };
 type Pick_ = { id: string; sel: Selection | null };
+type Keyed<T> = { id: string; value: T };
+
+// The tool is remembered per device. A blocked localStorage still remembers it until the page is closed.
+const TOOL_KEY = "airveek-tool";
+const toolListeners = new Set<() => void>();
+let memoryTool: Tool | null = null;
+const readTool = (): Tool => {
+  if (memoryTool) return memoryTool;
+  try { return localStorage.getItem(TOOL_KEY) === "select" ? "select" : "comment"; } catch { return "comment"; }
+};
+function writeTool(tool: Tool) {
+  memoryTool = tool;
+  try { localStorage.setItem(TOOL_KEY, tool); } catch { /* remembered until the page closes */ }
+  toolListeners.forEach((notify) => notify());
+}
+const watchTool = (notify: () => void) => {
+  toolListeners.add(notify);
+  return () => { toolListeners.delete(notify); };
+};
+const storage = (): Pick<Storage, "getItem" | "setItem" | "removeItem"> | null => {
+  try { return typeof localStorage === "undefined" ? null : localStorage; } catch { return null; }
+};
 
 const LINK_LIFETIME_MS = 50 * 60 * 1000;
-const noTray: TrayItem[] = [];
+const noNotes: Note[] = [];
 const noLanes: Lane[] = [];
 
 type Input = { userId: string | undefined; videos: readonly Video[]; busy: boolean; label: (video: Video) => string };
@@ -181,9 +241,14 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   const [linkRound, setLinkRound] = useState(0);
   const [pick, setPick] = useState<Pick_ | null>(null);
   const [playing, setPlaying] = useState(false);
-  const [where, setWhere] = useState<Where>({ id: null, path: "home" });
+  const [where, setWhere] = useState<Where>({ id: null, path: "notes" });
   const [glow, setGlow] = useState<Lane[]>(noLanes);
   const [sent, setSent] = useState<Sent | null>(null);
+  const tool = useSyncExternalStore(watchTool, readTool, (): Tool => "comment");
+  const [draftState, setDraftState] = useState<Keyed<Draft> | null>(null);
+  const [noteState, setNoteState] = useState<Keyed<string> | null>(null);
+  const [tab, setTab] = useState<EditorTab>("notes");
+  const [sfxState, setSfxState] = useState<Keyed<{ id: string | null }> | null>(null);
   const [landedId, setLandedId] = useState<string | null>(null);
   const [startedFor, setStartedFor] = useState<string | null>(null);
   const [fullFor, setFullFor] = useState<string | null>(null);
@@ -191,16 +256,16 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   const ref = useRef<HTMLVideoElement | null>(null);
   const [clock] = useState(() => createTimeStore());
 
-  // The timeline, its strip picture and the saved tray of this version.
+  // The timeline, its strip picture and the saved notes of this version.
   useEffect(() => {
     if (!userId || !baseId) return;
     const controller = new AbortController();
     loadTimeline(userId, baseId, controller.signal).then(({ timeline, strip }) => {
-      const tray = timeline ? loadTray(baseId, timeline) : noTray;
-      setLoaded({ id: baseId, round, timeline, strip, tray, failed: null });
+      const notes = timeline ? loadNotes(baseId, timeline, storage()) : noNotes;
+      setLoaded({ id: baseId, round, timeline, strip, notes, failed: null });
     }, (failure: unknown) => {
       if (controller.signal.aborted) return;
-      setLoaded({ id: baseId, round, timeline: null, strip: null, tray: noTray, failed: failure instanceof Error ? failure.message : TIMELINE_LOAD_TEXT });
+      setLoaded({ id: baseId, round, timeline: null, strip: null, notes: noNotes, failed: failure instanceof Error ? failure.message : TIMELINE_LOAD_TEXT });
     });
     return () => controller.abort();
   }, [userId, baseId, round]);
@@ -230,14 +295,15 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
 
   const current = loaded && loaded.id === baseId && loaded.round === round ? loaded : null;
   const timeline = current?.timeline ?? null;
-  const tray = current?.tray ?? noTray;
+  const notes = current?.notes ?? noNotes;
+  const tray = useMemo(() => trayOf(notes), [notes]);
   const strip = current?.strip ?? null;
   const mine = links && links.id === baseId ? links : null;
   const watch = mine?.watch ?? null;
   const light = Boolean(mine?.proxy) && fullFor !== baseId;
   const src = mine ? (light ? mine.proxy : mine.watch) : null;
   const frames = mine?.frames ?? null;
-  const path: GuidePath = where.id === baseId ? where.path : "home";
+  const path: GuidePath = where.id === baseId ? where.path : "notes";
   const selection = pick && pick.id === baseId ? pick.sel : null;
 
   let status: EditorStatus = "closed";
@@ -342,28 +408,111 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
 
   const clearSelection = useCallback(() => setPick(null), []);
 
-  const setTray = useCallback((next: TrayItem[]) => {
+  const setNotes = useCallback((next: Note[]) => {
     if (!baseId || !timeline) return;
-    setLoaded((previous) => (previous && previous.id === baseId ? { ...previous, tray: next } : previous));
-    if (next.length === 0) clearTray(baseId);
-    else saveTray(baseId, timeline.plan, next);
+    setLoaded((previous) => (previous && previous.id === baseId ? { ...previous, notes: next } : previous));
+    saveNotes(baseId, timeline.plan, next, storage());
   }, [baseId, timeline]);
 
+  const canNote = status === "ready" && !busy;
+  const draft = draftState && draftState.id === baseId ? draftState.value : null;
+  const selectedNote = noteState && noteState.id === baseId && notes.some((note) => note.id === noteState.value) ? noteState.value : null;
+  const sfxPanel = sfxState && sfxState.id === baseId ? sfxState.value : null;
+
+  // Guided edits (the helper) come in as notes: quick edits with a tag and a place. They show in the list at once.
   const addAll = useCallback((ops: DirectOp[]): string | null => {
     if (!timeline || readOnly) return "This version can’t be edited right now.";
-    let items = tray;
+    let list: Note[] = notes;
     for (const op of ops) {
-      const result = addOp(items, op, timeline);
+      const result = addNote(list, noteFromOp(op, timeline), timeline);
       if (result.error !== null) return result.error;
-      items = result.items;
+      list = result.notes;
     }
-    setTray(items);
+    setNotes(list);
+    if (baseId && path !== "notes") setWhere({ id: baseId, path: "notes" });
     return null;
-  }, [timeline, readOnly, tray, setTray]);
+  }, [timeline, readOnly, notes, setNotes, baseId, path]);
   const add = useCallback((op: DirectOp): string | null => addAll([op]), [addAll]);
-  const remove = useCallback((index: number) => setTray(tray.filter((_, at) => at !== index)), [tray, setTray]);
-  const undo = useCallback(() => setTray(tray.slice(0, -1)), [tray, setTray]);
-  const clear = useCallback(() => setTray([]), [setTray]);
+  const undo = useCallback(() => setNotes(notes.slice(0, -1)), [notes, setNotes]);
+  const clear = useCallback(() => setNotes([]), [setNotes]);
+
+  const setDraft = useCallback((value: Draft | null) => {
+    if (!baseId) return;
+    setDraftState(value ? { id: baseId, value } : null);
+    if (value) {
+      setTab("notes");
+      setWhere((previous) => (previous.id === baseId && previous.path === "notes" ? previous : { id: baseId, path: "notes" }));
+    }
+  }, [baseId]);
+  const cancelDraft = useCallback(() => setDraftState(null), []);
+  const startDraft = useCallback((at: NoteAt, preset: NoteKind | null = null) => {
+    if (!canNote) return;
+    setNoteState(null);
+    setDraft({ at, hit: null, preset, editing: null });
+  }, [canNote, setDraft]);
+  const pinVideo = useCallback((x: number, y: number) => {
+    if (!canNote || !timeline) return;
+    const video = ref.current;
+    video?.pause();
+    const t = Math.max(0, Math.min(timeline.duration, video ? video.currentTime : clock.get()));
+    stopAt.current = null;
+    clock.set(t);
+    const pinned = pinAt(timeline, t, x, y);
+    setNoteState(null);
+    setDraft({ at: pinned.at, hit: pinned.hit, preset: null, editing: null });
+  }, [canNote, timeline, clock, setDraft]);
+
+  const selectNote = useCallback((id: string | null) => {
+    if (baseId && id) setNoteState({ id: baseId, value: id });
+    else setNoteState(null);
+  }, [baseId]);
+  const saveDraft = useCallback<ChatEditor["saveDraft"]>((input) => {
+    if (!draft || !timeline || readOnly) return "This version can’t be edited right now.";
+    const result = addNote(notes, { ...input, at: draft.at, target: targetOf(timeline, draft.at) }, timeline, draft.editing ?? undefined);
+    if (result.error !== null) return result.error;
+    const made = draft.editing ? result.notes.find((note) => note.id === draft.editing) : result.notes.find((note) => !notes.some((old) => old.id === note.id));
+    setNotes(result.notes);
+    setDraftState(null);
+    selectNote(made?.id ?? null);
+    return null;
+  }, [draft, timeline, readOnly, notes, setNotes, selectNote]);
+
+  const jumpNote = useCallback((id: string) => {
+    const note = notes.find((item) => item.id === id);
+    if (!note || !timeline) return;
+    selectNote(id);
+    stopAt.current = null;
+    ref.current?.pause();
+    const t = note.at === null ? null : isPin(note.at) ? note.at.t : note.at.t0;
+    if (t !== null) seek(t);
+  }, [notes, timeline, selectNote, seek]);
+  const editNote = useCallback((id: string) => {
+    const note = notes.find((item) => item.id === id);
+    if (!note || !timeline || readOnly) return;
+    jumpNote(id);
+    setDraft({ at: note.at ?? { t0: 0, t1: 0, lane: null }, hit: null, preset: note.kindBy === "user" ? note.kind : null, editing: id });
+  }, [notes, timeline, readOnly, jumpNote, setDraft]);
+  const removeNote = useCallback((id: string) => {
+    setNotes(notes.filter((note) => note.id !== id));
+    if (draft?.editing === id) setDraftState(null);
+  }, [notes, setNotes, draft]);
+  const retryNote = useCallback((id: string): string | null => {
+    const old = sent?.notes.find((note) => note.id === id);
+    if (!old || !timeline || !sent) return "That note isn’t here any more.";
+    const result = addNote(notes, retargetNote(old, sent.before, timeline), timeline);
+    if (result.error !== null) return result.error;
+    setNotes(result.notes);
+    setTab("notes");
+    if (baseId) setWhere({ id: baseId, path: "notes" });
+    return null;
+  }, [sent, timeline, notes, setNotes, baseId]);
+  const openSfx = useCallback((id: string | null) => {
+    if (baseId) setSfxState({ id: baseId, value: { id } });
+    setTab("notes");
+    // The sound panel lives with the notes: leave the results or the helper (a version being made keeps its own screen).
+    setWhere((previous) => (previous.id !== baseId || previous.path === "notes" || previous.path === "making" ? previous : { id: baseId, path: "notes" }));
+  }, [baseId]);
+  const closeSfx = useCallback(() => setSfxState(null), []);
 
   const open = useCallback((id: string) => {
     setOpenId(id);
@@ -377,7 +526,7 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   const close = useCallback(() => {
     setOpenId(null);
     forgetSent();
-    setWhere({ id: null, path: "home" });
+    setWhere({ id: null, path: "notes" });
     if (pushed.current) {
       pushed.current = false;
       router.back();
@@ -403,44 +552,23 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     renewLink: () => setLinkRound((value) => value + 1),
   }), [clock]);
 
-  const jump = useCallback((index: number) => {
-    const item = tray[index];
-    if (!item || !timeline) return;
-    const time = editTime(item.op, timeline);
-    if (readOnly) {
-      if (time) seek(time.t0);
-      return;
-    }
-    const op = item.op;
-    setWhere({ id: baseId, path: pathOfOp(op, timeline) });
-    if (op.op === "text" || op.op === "layout" || op.op === "remove_scene") {
-      const scene = timeline.scenes.find((one) => one.words === op.at);
-      if (scene) pickScene(scene.id);
-      else setPick(null);
-    } else if (op.op === "fix" || op.op === "highlight" || op.op === "cut") {
-      const range = parseRange(op.words);
-      if (!range || !pickWords(range.a, range.b)) setPick(null);
-    } else if (op.op === "zoom") {
-      if (!pickWords(op.word, op.word)) setPick(null);
-    } else {
-      setPick(null);
-    }
-    if (time) seek(time.t0);
-  }, [tray, timeline, readOnly, baseId, seek, pickScene, pickWords]);
-
-  const markApplied = useCallback((ask: Ask | null) => {
+  const markApplied = useCallback((ask: Ask | null, sentNotes?: Note[]) => {
     if (!baseId || !timeline) return;
-    const lines = tray.map((item, index) => trayLine(item, timeline, index + 1));
+    const list = sentNotes ?? notes;
+    const lines = list.map((note, index) => ({ n: index + 1, at: note.at ? clockText(isPin(note.at) ? note.at.t : note.at.t0) : "All", text: note.text }));
     if (ask && ask.text.trim()) lines.push({ n: lines.length + 1, at: ask.target ? clockText(ask.target.t0) : "All", text: `Ask AI · ${ask.target ? `${targetLabel(ask.target, timeline)}: ` : ""}“${Array.from(ask.text.trim()).slice(0, 60).join("")}”` });
-    setSent({ ops: tray.map((item) => item.op), ask, ranges: tray.map((item) => editTime(item.op, timeline)), from: baseId, lines, before: timeline });
+    const ranges = list.map((note) => rangeOfNote(note, timeline));
+    if (ask && ask.text.trim()) ranges.push(ask.target ? { t0: ask.target.t0, t1: ask.target.t1 } : null);
+    setSent({ ops: list.flatMap((note) => note.ops), ask, ranges, from: baseId, lines, notes: list, before: timeline });
     setLandedId(null);
     setWhere({ id: baseId, path: "making" });
-  }, [baseId, timeline, tray]);
+    setTab("notes");
+  }, [baseId, timeline, notes]);
   const restoreApplied = useCallback(() => {
-    if (!sent || sent.from !== baseId) return;
-    addAll(sent.ops);
-    go("changes");
-  }, [sent, baseId, addAll, go]);
+    if (!sent || sent.from !== baseId || !baseId) return;
+    setNotes(sent.notes);
+    setWhere({ id: baseId, path: "notes" });
+  }, [sent, baseId, setNotes]);
   const landed = useCallback((id: string) => {
     setLandedId(id);
     setWhere({ id, path: "ready" });
@@ -449,22 +577,30 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
 
   const fresh = useMemo(() => {
     if (!sent || !timeline || !landedId || landedId !== baseId || sent.from === baseId) return null;
-    const found = changedRanges(sent.before, timeline, sent);
-    const rows = sent.ops.map((op) => {
-      const one = changedRanges(sent.before, timeline, { ops: [op], ask: null });
-      return one === "whole" ? null : one[0] ?? null;
-    });
-    return found === "whole" ? { ranges: [], whole: true, rows } : { ranges: found, whole: false, rows };
+    // One row per sent note, then the chat box's ask: where it sits in the new version.
+    const rowOf = (ops: DirectOp[], ask: Ask | null): Range | null => {
+      const found = changedRanges(sent.before, timeline, { ops, ask });
+      return found === "whole" ? null : found[0] ?? null;
+    };
+    const rows = sent.notes.map((note) => (note.ops.length > 0 ? rowOf(note.ops, null) : rowOf([], { text: note.text, target: note.target })));
+    if (sent.ask && sent.ask.text.trim()) rows.push(rowOf([], sent.ask));
+    const found = changedRanges(sent.before, timeline, { ops: sent.ops, ask: null });
+    const aiRanges = rows.filter((row): row is Range => row !== null);
+    const ranges = mergeRanges([...(found === "whole" ? [] : found), ...aiRanges], 0.5);
+    const whole = ranges.length === 0 && (found === "whole" || rows.some((row) => row === null));
+    return { ranges, whole, rows };
   }, [sent, timeline, landedId, baseId]);
   const startAt = fresh && src && startedFor !== baseId ? playFrom(fresh.whole ? "whole" : fresh.ranges) : null;
   const consumeStart = useCallback(() => setStartedFor(baseId), [baseId]);
   const fallBackToFull = useCallback(() => setFullFor(baseId), [baseId]);
-  const applied: Applied | null = sent ? { ops: sent.ops, ask: sent.ask, ranges: sent.ranges, from: sent.from, lines: sent.lines } : null;
+  const applied: Applied | null = sent ? { ops: sent.ops, ask: sent.ask, ranges: sent.ranges, from: sent.from, lines: sent.lines, notes: sent.notes } : null;
 
   return {
-    src, light, frames, linkFailed: Boolean(mine?.failed), fallBackToFull, playRange, guide: path, go, back, glow, setGlow, addAll, jump, markApplied, restoreApplied, applied, fresh, landed, startAt, consumeStart,
+    src, light, frames, linkFailed: Boolean(mine?.failed), fallBackToFull, playRange, guide: path, go, back, glow, setGlow, addAll, markApplied, restoreApplied, applied, fresh, landed, startAt, consumeStart,
     base, label: base ? label(base) : "", status, readOnlyReason: shownReason, readOnly, busy, error: current?.failed ?? "",
-    timeline, strip, watch, selection, target, selectedScene, tray, add, remove, undo, clear,
+    timeline, strip, watch, selection, target, selectedScene, notes, tray, add, undo, clear,
+    tool, setTool: writeTool, canNote, draft, pinVideo, startDraft, cancelDraft, saveDraft, editNote, removeNote, selectedNote, jumpNote, clearNote: () => selectNote(null), retryNote,
+    tab, setTab, sfxPanel, openSfx, closeSfx,
     playing, clock, seek, toggle, pause, selectWords, selectScene, clearSelection,
     open, close, openId, syncId, videoRef: ref, player,
     retry: () => setRound((value) => value + 1),

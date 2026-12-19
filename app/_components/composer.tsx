@@ -27,12 +27,10 @@ type ComposerProps = {
   busy: "change" | "video" | null;
   // The version the next change starts from, when it is not the newest.
   changeTarget?: { label: string; onClear: () => void };
-  // The chat editor: what the creator selected (the chip) and how many quick edits wait in the tray
-  // (the send button then reads "Apply N edits"). In the editor the box is compact and has no starters:
+  // The chat editor: what the creator selected (the chip). In the editor the box is compact and has no starters:
   // the word and scene actions in the panels are the one place for them.
   inEditor?: boolean;
   selection?: { label: string; kind?: "scene" | "words" | "moment" | "element"; onClear: () => void };
-  applyCount?: number;
   onChooseStyle: () => void;
   uploadProgress: number | null;
   onCancelUpload: () => void;
@@ -55,14 +53,15 @@ function resizePrompt(field: HTMLTextAreaElement) {
 export function Composer({
   prompt, setPrompt, style, styleSource, quality, onQuality, files, fileError, input, onChooseFiles,
   onDropFiles, onRemoveStyle, onRemoveFile, onSend, uploadProgress, onCancelUpload,
-  conversation, canChange, busy, onChooseStyle, changeTarget, inEditor = false, selection, applyCount = 0,
+  conversation, canChange, busy, onChooseStyle, changeTarget, inEditor = false, selection,
 }: ComposerProps) {
   const [suggestion, setSuggestion] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [mobile, setMobile] = useState(false);
   const examples = mobile ? mobileSuggestions : suggestions;
   const hasDraft = Boolean(prompt.trim() || style || files.length);
-  const hasContent = hasDraft || applyCount > 0;
+  // Apply lives in the notes bar; this button only sends what is typed.
+  const hasContent = hasDraft;
   const [checking, setChecking] = useState(false);
   // Nothing in the draft may change while it is being checked or uploaded.
   const locked = uploadProgress !== null || checking;
@@ -72,8 +71,9 @@ export function Composer({
   const changeMode = canChange && files.length === 0;
   const editorPlaceholder = !inEditor || !changeMode ? null
     : busy ? "You can type your next change now…"
+    : selection && !selection.kind ? "Add to this note, or ask AI…"
     : selection ? `Or ask AI to change this ${selection.kind === "words" ? "caption" : selection.kind === "scene" ? "text on screen" : "part"}…`
-    : applyCount > 0 ? "Add more, or ask AI for any change…" : "Or ask AI for any change…";
+    : "Or ask AI for any change to the whole video…";
   const placeholder = uploadProgress !== null ? "Uploading your video…" : editorPlaceholder ? editorPlaceholder : conversation
     ? busy && files.length === 0 ? (busy === "change" ? "Making your change…" : "Making your video…") : changeMode ? (selection ? "Ask AI to change this part…" : "Ask for a change…") : files.length > 0 ? "Describe your new video, or just hit send" : "Attach a clip to make a new video"
     : style ? "Describe your video, or just hit send" : examples[suggestion % examples.length];
@@ -259,7 +259,7 @@ export function Composer({
               <Square aria-hidden="true" size={12} className="fill-white text-white" />
             </button>
           ) : (
-            <button id="send-prompt" type="submit" className={`${changeMode ? "ml-auto " : ""}grid h-9 ${applyCount > 0 && !hasDraft ? "min-w-9" : "size-9"} shrink-0 place-items-center rounded-full bg-brand text-brand-ink enabled:hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-surface disabled:text-[#a1a09b]`} disabled={!hasContent || locked || (busy !== null && files.length === 0)} aria-label={applyCount > 0 && !hasDraft ? `Apply ${applyCount} ${applyCount === 1 ? "change" : "changes"}` : "Send"}>{applyCount > 0 && !hasDraft ? <span className="px-3 text-[13px] font-medium">Apply {applyCount} {applyCount === 1 ? "change" : "changes"}</span> : <ArrowUp aria-hidden="true" size={18} />}</button>
+            <button id="send-prompt" type="submit" className={`${changeMode ? "ml-auto " : ""}grid h-9 size-9 shrink-0 place-items-center rounded-full bg-brand text-brand-ink enabled:hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-surface disabled:text-[#a1a09b]`} disabled={!hasContent || locked || (busy !== null && files.length === 0)} aria-label="Send"><ArrowUp aria-hidden="true" size={18} /></button>
           )}
         </div>
       </form>

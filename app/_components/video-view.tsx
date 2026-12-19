@@ -2,6 +2,7 @@ import { Check, CircleAlert, Copy, Download, Globe, Pencil, Trash2 } from "lucid
 import Link from "next/link";
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { exploreVideoHref } from "../_lib/explore";
+import { versionTitle } from "../_lib/notes";
 import { timeText } from "../_lib/video-rules";
 import { getResult, type Video } from "../_lib/videos";
 
@@ -217,7 +218,7 @@ export function VideoView({ video, userId, onDelete, version, explore, onEdit }:
         <p role="status" className="text-[15px] leading-7">This upload didn’t finish. Delete it and send your video again.</p>
       )}
 
-      {video.status === "done" && version !== undefined && <p className="mt-4 text-[13px] text-muted">Version {version}</p>}
+      {video.status === "done" && version !== undefined && <p className="mt-4 text-[13px] text-muted">{versionTitle(`v${version}`, video)}</p>}
       {video.status === "done" ? <ResultPlayer video={video} userId={userId} onDelete={onDelete} explore={explore} onEdit={onEdit} callout={version === 1} /> : <VideoActions video={video} onDelete={onDelete} />}
     </article>
   );
