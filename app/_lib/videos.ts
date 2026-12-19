@@ -1,6 +1,7 @@
 import type { ChangeSpec } from "./edit-tray";
 import { getEmailAuth } from "./email-auth";
 import { uploadParts } from "./part-upload";
+import { parseFeelQuestion, type FeelQuestion } from "./video-feel";
 import type { ServerQuestion } from "./video-questions";
 import { parseTimeline, timelineVersionOf, TIMELINE_VERSION, type Timeline } from "./timeline";
 import { EDIT_INVALID_TEXT, mediaType, parseSeconds, qualities, TIMELINE_LOAD_TEXT, TIMELINE_RELOAD_TEXT, videoErrorText, type VideoQuality, type VideoStatus } from "./video-rules";
@@ -20,6 +21,8 @@ export type Video = {
   files: { name: string; size: number }[];
   answers: Record<string, string>;
   questions: ServerQuestion[] | null;
+  // The feel question of a vague request (feel-first brief); null when none was asked or the database has no column yet.
+  feelQuestion: FeelQuestion | null;
   // Changes whenever the draft picture changes; the picture itself is read separately.
   previewAt: string | null;
   // The version this one was made from, the first version of its chat, and whether it can be changed in the chat.
@@ -91,6 +94,7 @@ function parseVideo(value: unknown): Video {
     // Missing when the database has not got the question columns yet (the list falls back to the old columns).
     answers: parseAnswers(value.answers),
     questions: parseQuestions(value.questions),
+    feelQuestion: parseFeelQuestion(value.feel_question),
     previewAt: typeof value.preview_at === "string" ? value.preview_at : null,
     parent: typeof value.parent === "string" ? value.parent : null,
     root: typeof value.root === "string" ? value.root : null,
@@ -103,6 +107,7 @@ const videoColumns = "id,title,prompt,style,status,step,error,created_at,notes,r
 const questionColumns = `${videoColumns},answers,questions,preview_at`;
 const changeColumns = `${questionColumns},parent,root,changeable`;
 const qualityColumns = `${changeColumns},quality`;
+const feelColumns = `${qualityColumns},feel_question`;
 
 function videoQuery(userId: string, signal: AbortSignal, columns: string) {
   return client()
@@ -117,7 +122,7 @@ function videoQuery(userId: string, signal: AbortSignal, columns: string) {
 
 // Falls back one set of columns at a time when the database does not have them yet. Without the change columns no change is offered.
 export async function listVideos(userId: string, signal: AbortSignal): Promise<{ videos: Video[]; questions: boolean }> {
-  const columnSets = [qualityColumns, changeColumns, questionColumns, videoColumns];
+  const columnSets = [feelColumns, qualityColumns, changeColumns, questionColumns, videoColumns];
   let level = 0;
   let result = await videoQuery(userId, signal, columnSets[level]!);
   while (result.error?.code === "42703" && level < columnSets.length - 1) {

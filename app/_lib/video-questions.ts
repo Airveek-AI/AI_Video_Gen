@@ -3,7 +3,8 @@ export type FirstKey = "goal" | "look" | "length" | "captions" | "music";
 // Answers to these save the chat's edit settings, not the video's answers.
 export type SettingQuestionKey = "captions" | "music";
 export const isSettingQuestion = (key: string): key is SettingQuestionKey => key === "captions" || key === "music";
-export type QuestionKey = FirstKey | "q1" | "q2" | "q3";
+// feel: the answer to the feel question (app/_lib/video-feel.ts), saved with the video's answers.
+export type QuestionKey = FirstKey | "q1" | "q2" | "q3" | "feel";
 export type ServerQuestion = { id: "q1" | "q2" | "q3"; kind: "name" | "choice"; text: string; options: string[]; heard?: string };
 export type AnswerEntry = { value: string; state: "sending" | "saved" | "failed" };
 // Answers the creator gave in this session, per turn. A value of '' means "You decide".

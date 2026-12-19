@@ -77,6 +77,7 @@ export const CHANGE_TIME_LEFT = "Less than a minute left";
 const CHANGE_STEPS: ReadonlyArray<{ text: string; stage: number; percent: number }> = [
   { text: "Getting your last version", stage: 0, percent: 15 },
   { text: "Reading your change", stage: 0, percent: 30 },
+  { text: "Waiting for your answer", stage: 0, percent: 35 },
   { text: "AI is planning your change", stage: 0, percent: 40 },
   { text: "Changing your video", stage: 1, percent: 55 },
   { text: "Rendering your change", stage: 2, percent: 75 },
