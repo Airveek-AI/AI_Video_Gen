@@ -447,7 +447,7 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     if (!current) status = "loading";
     else if (current.failed) status = "error";
     else if (!base.changeable && baseDone) { status = "readonly"; readOnlyReason = "expired"; }
-    else if (base.quality === "high" || timeline?.editable === false) { status = "readonly"; readOnlyReason = "high"; }
+    else if (timeline?.editable === false) { status = "readonly"; readOnlyReason = "high"; }
     else if (!timeline) { status = "empty"; readOnlyReason = "missing"; }
     else status = "ready";
   }
