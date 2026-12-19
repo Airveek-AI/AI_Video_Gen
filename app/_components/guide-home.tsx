@@ -1,0 +1,68 @@
+"use client";
+
+import { ChevronRight, Music2, Scissors, Sparkles, Subtitles, Type, ZoomIn } from "lucide-react";
+import type { ReactNode } from "react";
+import { cardsFor, type CardId, type GuidePath } from "../_lib/edit-guide";
+import { Title } from "./guide-parts";
+import { usePhone } from "./timeline-strip";
+import type { ChatEditor } from "./use-chat-editor";
+
+const icons: Record<CardId, ReactNode> = {
+  captions: <Subtitles aria-hidden="true" size={18} />,
+  text: <Type aria-hidden="true" size={18} />,
+  cut: <Scissors aria-hidden="true" size={18} />,
+  music: <Music2 aria-hidden="true" size={18} />,
+  zoom: <ZoomIn aria-hidden="true" size={18} />,
+  ask: <Sparkles aria-hidden="true" size={18} />,
+};
+const paths: Record<CardId, GuidePath> = { captions: "captions", text: "text", cut: "cut", music: "music", zoom: "zoom", ask: "ask" };
+
+// The first question: six plain cards, each one opening only its own next step. Pointing at one lights its lane on the timeline.
+// `waitingFor` (e.g. "v2") dims the cards while that version is being made.
+export function GuideHome({ editor, waitingFor }: { editor: ChatEditor; waitingFor?: string }) {
+  const dimmed = waitingFor !== undefined;
+  const phone = usePhone();
+  const { timeline } = editor;
+  if (!timeline) return null;
+  const cards = cardsFor(timeline);
+  return (
+    <section id="edit-guide-home" aria-label="What do you want to change?" className={`flex min-w-0 flex-col gap-3 ${dimmed ? "opacity-45" : ""}`}>
+      <div>
+        <Title plain={dimmed}>What do you want to change?</Title>
+        {dimmed ? (
+          <p className="mt-1 text-[13px] leading-5 text-muted">You can make more changes when {waitingFor} is ready.</p>
+        ) : (
+          <p className="mt-2 text-[15px] leading-6 text-muted max-md:hidden">Pick one. We’ll show you only what you need.</p>
+        )}
+      </div>
+      <div className="grid grid-cols-2 gap-2 md:gap-3">
+        {cards.map((card) => (
+          <button
+            key={card.id}
+            id={`guide-card-${card.id}`}
+            type="button"
+            disabled={dimmed}
+            onClick={() => { editor.setGlow([]); editor.go(paths[card.id]); }}
+            onPointerEnter={() => editor.setGlow(card.lanes)}
+            onPointerLeave={() => editor.setGlow([])}
+            onFocus={() => editor.setGlow(card.lanes)}
+            onBlur={() => editor.setGlow([])}
+            className="flex min-h-14 min-w-0 items-center gap-3 rounded-xl border border-line bg-white p-3 text-left enabled:hover:border-stone-400 enabled:focus-visible:border-ink md:min-h-[4.5rem] md:p-3.5"
+          >
+            <span className={`grid size-9 shrink-0 place-items-center rounded-lg md:size-10 ${"bg-surface text-ink"}`}>{icons[card.id]}</span>
+            <span className="min-w-0">
+              <span className="block text-[15px] leading-5 font-medium">{card.title}</span>
+              <span className="block text-[13px] leading-4 text-muted max-md:line-clamp-2 md:leading-5">{card.line}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+      {!dimmed && (
+        <p className="flex items-center gap-1 text-[13px] leading-5 text-muted">
+          <ChevronRight aria-hidden="true" size={14} className="shrink-0" />
+          {phone ? "Or tap a block on the timeline above." : "Or click any block on the timeline below."}
+        </p>
+      )}
+    </section>
+  );
+}

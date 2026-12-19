@@ -33,7 +33,8 @@ export type Video = {
   quality: VideoQuality;
 };
 
-export type VideoResult = { watch: string; download: string };
+// `proxy` (the light preview) and `frames` (one picture per graphic) are only there for versions made with them.
+export type VideoResult = { watch: string; download: string; proxy: string | null; frames: string | null };
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
@@ -344,10 +345,20 @@ function safeUrl(value: unknown): string {
   throw new Error(videoErrorText(""));
 }
 
+// An optional link: anything missing or unsafe is simply not there, so the editor falls back to the full file.
+function optionalUrl(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  try {
+    return safeUrl(value);
+  } catch {
+    return null;
+  }
+}
+
 export async function getResult(userId: string, id: string): Promise<VideoResult> {
   const data = await callVideoFunction(userId, { action: "result", video: id }, 30_000);
   if (!isRecord(data)) throw new Error(videoErrorText(""));
-  return { watch: safeUrl(data.watch), download: safeUrl(data.download) };
+  return { watch: safeUrl(data.watch), download: safeUrl(data.download), proxy: optionalUrl(data.proxy), frames: optionalUrl(data.frames) };
 }
 
 export async function deleteVideo(userId: string, id: string): Promise<void> {

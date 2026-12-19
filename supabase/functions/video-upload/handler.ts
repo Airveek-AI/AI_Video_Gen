@@ -35,7 +35,8 @@ export type Database = {
   beginDelete(userId: string, videoId: string): Promise<StoredFile[]>;
   finishDelete(userId: string, videoId: string): Promise<void>;
   // Null unless the video belongs to the user and is done.
-  resultFile(userId: string, videoId: string): Promise<{ path: string; title: string } | null>;
+  // `proxy` and `frames` say whether the version's timeline lists a light preview and its scene pictures.
+  resultFile(userId: string, videoId: string): Promise<{ path: string; title: string; proxy?: boolean; frames?: boolean } | null>;
   // Merged answers of the user's open video.
   answer(userId: string, videoId: string, answers: Record<string, string>): Promise<Record<string, string>>;
   // Starts a change from a finished video the user can still change. Returns the new video's id.
@@ -184,6 +185,13 @@ async function removeStored(rows: StoredFile[], storage: Pick<Storage, "abortUpl
   }
 }
 
+// The light preview and the scene pictures of a result object sit under the proxy/ prefix of the same key
+// ("<user>/<video>/result-<claim>.mp4" -> "proxy/<key>" and "proxy/<key without .mp4>-scenes.jpg"). Other keys have none.
+export function previewPaths(resultPath: string): { proxy: string; frames: string } | null {
+  if (!/^[^/]+\/[^/]+\/result-[^/]+\.mp4$/.test(resultPath)) return null;
+  return { proxy: `proxy/${resultPath}`, frames: `proxy/${resultPath.replace(/\.mp4$/, "")}-scenes.jpg` };
+}
+
 // One entry per object; a multipart id known from either source is kept, so a failed save still gets aborted.
 async function removeVideo(deps: Dependencies, userId: string, videoId: string, extra: StoredFile[] = []) {
   const rows = await deps.db.beginDelete(userId, videoId);
@@ -192,6 +200,9 @@ async function removeVideo(deps: Dependencies, userId: string, videoId: string, 
     byPath.set(row.path, { path: row.path, uploadId: byPath.get(row.path)?.uploadId ?? row.uploadId });
   }
   await removeStored([...byPath.values()], deps.storage);
+  // Best effort: a preview that is not removed here expires with its prefix, and never blocks the delete.
+  const previews = [...byPath.keys()].flatMap((path) => Object.values(previewPaths(path) ?? {}));
+  await Promise.all(previews.map((path) => deps.storage.deleteObject(path).catch(() => undefined)));
   await deps.db.finishDelete(userId, videoId);
 }
 
@@ -274,15 +285,20 @@ async function finish(deps: Dependencies, userId: string, body: Record<string, u
   }
 }
 
-// Presigned links for the caller's own finished video. Both expire after an hour.
+// Presigned links for the caller's own finished video. All expire after an hour. The light preview and the scene
+// pictures come only for versions made with them; older versions get the two links they always had.
+
 async function result(deps: Dependencies, userId: string, body: Record<string, unknown>) {
   const file = await deps.db.resultFile(userId, uuidOf(body.video));
   if (!file) throw new Error("not_found");
-  const [watch, download] = await Promise.all([
+  const previews = previewPaths(file.path);
+  const [watch, download, proxy, frames] = await Promise.all([
     deps.storage.signGet(file.path, { contentType: "video/mp4" }),
     deps.storage.signGet(file.path, { filename: `${downloadName(file.title)}.mp4` }),
+    file.proxy && previews ? deps.storage.signGet(previews.proxy, { contentType: "video/mp4" }) : null,
+    file.frames && previews ? deps.storage.signGet(previews.frames, { contentType: "image/jpeg" }) : null,
   ]);
-  return { watch, download };
+  return { watch, download, ...(proxy ? { proxy } : {}), ...(frames ? { frames } : {}) };
 }
 
 async function remove(deps: Dependencies, userId: string, body: Record<string, unknown>) {
@@ -354,7 +370,7 @@ function opOk(op: unknown): boolean {
     case "cut":
     case "restore": return exactKeys(op, ["op", "words"]) && rangeOk(op.words, 400);
     case "music": return exactKeys(op, ["op", "mood", "level"])
-      && (op.mood === null || op.mood === "calm" || op.mood === "upbeat" || op.mood === "focus" || op.mood === "warm")
+      && (op.mood === null || op.mood === "calm" || op.mood === "upbeat" || op.mood === "focus" || op.mood === "warm" || op.mood === "auto")
       && (op.level === null || op.level === "low" || op.level === "medium" || op.level === "high");
     case "captions": return exactKeys(op, ["op", "position"]) && (op.position === null || op.position === "low" || op.position === "middle");
     default: return false;

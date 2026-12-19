@@ -442,6 +442,39 @@ test("result returns a watch link and a download link for the caller's own finis
   ]);
 });
 
+test("result also returns the light preview and scene pictures, signed like the main file, when the timeline lists them", async () => {
+  const { handler, log } = fake({ db: { resultFile: async () => ({ path: resultPath, title: "My clip", proxy: true, frames: true }) } });
+  const response = await call(handler, { action: "result", video });
+  assert.equal(response.status, 200);
+  assert.deepEqual(Object.keys(response.body).sort(), ["download", "frames", "proxy", "watch"]);
+  assert.ok(response.body.proxy.includes(`proxy/${resultPath}`));
+  assert.ok(response.body.frames.includes(`proxy/${resultPath.replace(/\.mp4$/, "")}-scenes.jpg`));
+  assert.ok(log.includes(`signGet|proxy/${resultPath}|${JSON.stringify({ contentType: "video/mp4" })}`));
+  assert.ok(log.includes(`signGet|proxy/${resultPath.replace(/\.mp4$/, "")}-scenes.jpg|${JSON.stringify({ contentType: "image/jpeg" })}`));
+});
+
+test("result signs only what the timeline lists: a proxy without frames, and nothing for old versions", async () => {
+  const only = fake({ db: { resultFile: async () => ({ path: resultPath, title: "My clip", proxy: true, frames: false }) } });
+  assert.deepEqual(Object.keys((await call(only.handler, { action: "result", video })).body).sort(), ["download", "proxy", "watch"]);
+  const old = fake({ db: { resultFile: async () => ({ path: resultPath, title: "My clip", proxy: false, frames: false }) } });
+  assert.deepEqual(Object.keys((await call(old.handler, { action: "result", video })).body).sort(), ["download", "watch"]);
+  assert.ok(!old.log.some((line) => line.includes("proxy/")));
+});
+
+test("delete also removes the light preview and scene pictures of each result object, and their failures never block it", async () => {
+  const rows = [{ path: files[0].path, uploadId: null }, { path: resultPath, uploadId: null }];
+  const { handler, log } = fake({ db: { beginDelete: async () => rows } });
+  const response = await call(handler, { action: "delete", video });
+  assert.equal(response.status, 204);
+  assert.ok(log.includes(`deleteObject|proxy/${resultPath}`));
+  assert.ok(log.includes(`deleteObject|proxy/${resultPath.replace(/\.mp4$/, "")}-scenes.jpg`));
+  assert.ok(!log.some((line) => line.startsWith("deleteObject|proxy/") && line.includes("upload-")), "uploads have no preview");
+  assert.equal(log.at(-1), `finishDelete|${user}|${video}`);
+  const broken = fake({ db: { beginDelete: async () => rows }, storage: { deleteObject: async (path) => { if (path.startsWith("proxy/")) throw new Error("r2 down"); } } });
+  assert.equal((await call(broken.handler, { action: "delete", video })).status, 204);
+  assert.equal(broken.log.at(-1), `finishDelete|${user}|${video}`);
+});
+
 test("result answers 404 for a video that is not done or belongs to someone else, and signs nothing", async () => {
   const { handler, log } = fake({ db: { resultFile: async () => null } });
   assert.deepEqual((await call(handler, { action: "result", video })).body, { error: "not_found" });

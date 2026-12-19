@@ -31,7 +31,7 @@ type ComposerProps = {
   // (the send button then reads "Apply N edits"). In the editor the box is compact and has no starters:
   // the word and scene actions in the panels are the one place for them.
   inEditor?: boolean;
-  selection?: { label: string; onClear: () => void };
+  selection?: { label: string; kind?: "scene" | "words" | "moment" | "element"; onClear: () => void };
   applyCount?: number;
   onChooseStyle: () => void;
   uploadProgress: number | null;
@@ -70,7 +70,11 @@ export function Composer({
   const sending = useRef(false);
   // Text alone asks for a change; attaching a clip makes a new video.
   const changeMode = canChange && files.length === 0;
-  const placeholder = uploadProgress !== null ? "Uploading your video…" : conversation
+  const editorPlaceholder = !inEditor || !changeMode ? null
+    : busy ? "You can type your next change now…"
+    : selection ? `Or ask AI to change this ${selection.kind === "words" ? "caption" : selection.kind === "scene" ? "text on screen" : "part"}…`
+    : applyCount > 0 ? "Add more, or ask AI for any change…" : "Or ask AI for any change…";
+  const placeholder = uploadProgress !== null ? "Uploading your video…" : editorPlaceholder ? editorPlaceholder : conversation
     ? busy && files.length === 0 ? (busy === "change" ? "Making your change…" : "Making your video…") : changeMode ? (selection ? "Ask AI to change this part…" : "Ask for a change…") : files.length > 0 ? "Describe your new video, or just hit send" : "Attach a clip to make a new video"
     : style ? "Describe your video, or just hit send" : examples[suggestion % examples.length];
   const stopping = uploadProgress !== null && uploadProgress < 1;
@@ -255,7 +259,7 @@ export function Composer({
               <Square aria-hidden="true" size={12} className="fill-white text-white" />
             </button>
           ) : (
-            <button id="send-prompt" type="submit" className={`${changeMode ? "ml-auto " : ""}grid h-9 ${applyCount > 0 && !hasDraft ? "min-w-9" : "size-9"} shrink-0 place-items-center rounded-full bg-brand text-brand-ink enabled:hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-surface disabled:text-[#a1a09b]`} disabled={!hasContent || locked || (busy !== null && files.length === 0)} aria-label={applyCount > 0 && !hasDraft ? `Apply ${applyCount} ${applyCount === 1 ? "edit" : "edits"}` : "Send"}>{applyCount > 0 && !hasDraft ? <span className="px-3 text-[13px] font-medium">Apply {applyCount} {applyCount === 1 ? "edit" : "edits"}</span> : <ArrowUp aria-hidden="true" size={18} />}</button>
+            <button id="send-prompt" type="submit" className={`${changeMode ? "ml-auto " : ""}grid h-9 ${applyCount > 0 && !hasDraft ? "min-w-9" : "size-9"} shrink-0 place-items-center rounded-full bg-brand text-brand-ink enabled:hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-surface disabled:text-[#a1a09b]`} disabled={!hasContent || locked || (busy !== null && files.length === 0)} aria-label={applyCount > 0 && !hasDraft ? `Apply ${applyCount} ${applyCount === 1 ? "change" : "changes"}` : "Send"}>{applyCount > 0 && !hasDraft ? <span className="px-3 text-[13px] font-medium">Apply {applyCount} {applyCount === 1 ? "change" : "changes"}</span> : <ArrowUp aria-hidden="true" size={18} />}</button>
           )}
         </div>
       </form>

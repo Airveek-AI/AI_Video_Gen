@@ -6,6 +6,12 @@ import ts from "typescript";
 const app = new URL("../app/", import.meta.url);
 // A small set of useful DevTools entry points, not an ID requirement on every tag.
 const keyIds = ["video-editor", "sidebar", "composer", "send-prompt", "profile-settings", "upgrade-dialog", "chat-editor", "editor-timeline"];
+// The editing guide (editor UX v2): its steps and the controls that matter. Other ids are built per item (`graphic-{id}`, `timeline-pin-{n}`).
+keyIds.push(
+  "edit-guide", "guide-back", "guide-title", "guide-add", "guide-captions", "guide-graphics", "guide-cut", "guide-music", "guide-zoom", "guide-ask",
+  "guide-changes", "guide-making", "guide-ready", "guide-next-change", "guide-settings-link", "graphic-detail", "graphic-play", "graphic-more", "graphic-remove",
+  "word-picker", "word-fix-input", "player-outline", "player-play-change", "timeline-lane-labels", "timeline-selection", "edit-tray", "apply-edits", "edit-callout",
+);
 const kebabCase = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 test("key UI elements have IDs and literal IDs are unique kebab-case", () => {

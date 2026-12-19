@@ -1,6 +1,6 @@
 import { Check, CircleAlert, Copy, Download, Globe, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { exploreVideoHref } from "../_lib/explore";
 import { timeText } from "../_lib/video-rules";
 import { getResult, type Video } from "../_lib/videos";
@@ -9,6 +9,32 @@ import { getResult, type Video } from "../_lib/videos";
 const LINK_LIFETIME_MS = 50 * 60 * 1000;
 const box = "mt-4 aspect-[9/16] h-[min(52vh,560px)] self-start max-w-full rounded-2xl";
 const ghost = "grid size-9 shrink-0 place-items-center rounded-full text-muted hover:bg-surface hover:text-ink";
+
+// The one-time hint beside the first finished video. It goes for good once the creator has opened the editor.
+const CALLOUT_KEY = "airveek-edit-callout";
+const calloutListeners = new Set<() => void>();
+const watchCallout = (notify: () => void) => {
+  calloutListeners.add(notify);
+  return () => { calloutListeners.delete(notify); };
+};
+const calloutSeen = () => {
+  try { return localStorage.getItem(CALLOUT_KEY) !== null; } catch { return true; }
+};
+function dismissCallout() {
+  try { localStorage.setItem(CALLOUT_KEY, "1"); } catch { /* the hint just comes back next time */ }
+  calloutListeners.forEach((notify) => notify());
+}
+
+function EditCallout() {
+  const seen = useSyncExternalStore(watchCallout, calloutSeen, () => true);
+  if (seen) return null;
+  return (
+    <aside id="edit-callout" aria-label="Tip" className="mt-1 max-w-72 rounded-xl border border-line bg-white p-3 max-md:hidden">
+      <p className="text-[13px] leading-5 font-semibold">Something not right?</p>
+      <p className="text-[13px] leading-5 text-muted">Fix a wrong word, change the text on screen, cut a part, or make the music calmer. You choose, we show where it is.</p>
+    </aside>
+  );
+}
 
 // Sharing to Explore: the share id when this version is on Explore.
 export type ExploreControls = { shareId: string | null; onShare: () => void; onUnshare: () => void };
@@ -37,7 +63,7 @@ function ShareControls({ video, explore }: { video: Video; explore: ExploreContr
   );
 }
 
-function VideoActions({ video, onDelete, download, explore, onEdit }: { video: Video; onDelete: (id: string) => void; download?: ReactNode; explore?: ExploreControls; onEdit?: (id: string) => void }) {
+function VideoActions({ video, onDelete, download, explore, onEdit, callout = false }: { video: Video; onDelete: (id: string) => void; download?: ReactNode; explore?: ExploreControls; onEdit?: (id: string) => void; callout?: boolean }) {
   const [copied, setCopied] = useState(false);
   const finished = video.status === "done" || video.status === "failed";
 
@@ -53,8 +79,8 @@ function VideoActions({ video, onDelete, download, explore, onEdit }: { video: V
       <div className="mt-2 flex flex-wrap items-center gap-1">
         {download}
         {onEdit && video.status === "done" && video.changeable && (
-          <button id={`edit-open-${video.id}`} type="button" onClick={() => onEdit(video.id)} className="mr-1 inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-white px-3.5 text-[13px] font-medium hover:bg-surface">
-            <Pencil aria-hidden="true" size={15} />Edit
+          <button id={`edit-open-${video.id}`} type="button" onClick={() => { dismissCallout(); onEdit(video.id); }} className="mr-1 inline-flex h-9 items-center gap-1.5 rounded-full bg-brand/40 px-3.5 text-[13px] font-medium text-brand-ink hover:bg-brand/60">
+            <Pencil aria-hidden="true" size={15} />Fix or change something
           </button>
         )}
         {explore && video.status === "done" && <ShareControls video={video} explore={explore} />}
@@ -68,6 +94,7 @@ function VideoActions({ video, onDelete, download, explore, onEdit }: { video: V
           <Trash2 aria-hidden="true" size={18} />
         </button>
       </div>
+      {callout && onEdit && video.status === "done" && video.changeable && <EditCallout />}
       {finished && !video.parent && (
         <p className="text-xs text-muted">{video.originalsRemoved ? "Original files were removed." : "Your original files are removed one day after editing."}</p>
       )}
@@ -75,7 +102,7 @@ function VideoActions({ video, onDelete, download, explore, onEdit }: { video: V
   );
 }
 
-function ResultPlayer({ video, userId, onDelete, explore, onEdit }: { video: Video; userId: string; onDelete: (id: string) => void; explore?: ExploreControls; onEdit?: (id: string) => void }) {
+function ResultPlayer({ video, userId, onDelete, explore, onEdit, callout }: { video: Video; userId: string; onDelete: (id: string) => void; explore?: ExploreControls; onEdit?: (id: string) => void; callout: boolean }) {
   const notesHeading = useId();
   const [result, setResult] = useState<Result>({ id: video.id, links: null, failed: false });
   const [round, setRound] = useState(0);
@@ -157,7 +184,7 @@ function ResultPlayer({ video, userId, onDelete, explore, onEdit }: { video: Vid
         </section>
       )}
 
-      <VideoActions video={video} onDelete={onDelete} explore={explore} onEdit={onEdit} download={links && (
+      <VideoActions video={video} onDelete={onDelete} explore={explore} onEdit={onEdit} callout={callout} download={links && (
         <a ref={downloadLink} href={links.download} download rel="noreferrer" onClick={onDownload} className="mr-1 inline-flex h-9 items-center gap-1.5 rounded-full bg-brand px-4 text-[13px] font-medium text-brand-ink hover:bg-brand-hover">
           <Download aria-hidden="true" size={16} />Download
         </a>
@@ -191,7 +218,7 @@ export function VideoView({ video, userId, onDelete, version, explore, onEdit }:
       )}
 
       {video.status === "done" && version !== undefined && <p className="mt-4 text-[13px] text-muted">Version {version}</p>}
-      {video.status === "done" ? <ResultPlayer video={video} userId={userId} onDelete={onDelete} explore={explore} onEdit={onEdit} /> : <VideoActions video={video} onDelete={onDelete} />}
+      {video.status === "done" ? <ResultPlayer video={video} userId={userId} onDelete={onDelete} explore={explore} onEdit={onEdit} callout={version === 1} /> : <VideoActions video={video} onDelete={onDelete} />}
     </article>
   );
 }

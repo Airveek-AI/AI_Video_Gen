@@ -32,6 +32,9 @@ export type Timeline = {
   topic: { text: string; tag: string; box: Box } | null;
   logo: { box: Box } | null;
   strip: { tiles: number; every: number; w: number; h: number } | null;
+  // The light preview copy and the one-tile-per-scene picture, when the engine made them. Missing on older versions.
+  proxy: { w: number; h: number; bytes: number } | null;
+  frames: { w: number; h: number; at: number[] } | null;
 };
 
 export const TIMELINE_VERSION = 1;
@@ -149,6 +152,18 @@ function parseStrip(value: unknown): Timeline["strip"] {
   return { tiles: value.tiles, every: value.every, w: value.w, h: value.h };
 }
 
+function parseProxy(value: unknown): Timeline["proxy"] {
+  if (!isRecord(value) || !isIndex(value.w) || !isIndex(value.h) || value.w < 1 || value.h < 1 || !isNum(value.bytes)) return null;
+  return { w: value.w, h: value.h, bytes: value.bytes };
+}
+
+// `at` holds one time per scene; any other length would point tiles at the wrong graphics, so it is dropped.
+function parseFrames(value: unknown, scenes: number): Timeline["frames"] {
+  if (!isRecord(value) || !isIndex(value.w) || !isIndex(value.h) || value.w < 1 || value.h < 1 || !Array.isArray(value.at)) return null;
+  if (value.at.length !== scenes || scenes === 0 || !value.at.every(isTime)) return null;
+  return { w: value.w, h: value.h, at: value.at as number[] };
+}
+
 // The schema version of a raw value, or null when it is not a timeline object. Lets the caller tell "newer schema" from "broken".
 export function timelineVersionOf(value: unknown): number | null {
   return isRecord(value) && typeof value.v === "number" ? value.v : null;
@@ -183,6 +198,8 @@ export function parseTimeline(value: unknown): Timeline | null {
     topic: parseTopic(value.topic),
     logo: isRecord(value.logo) && parseBox(value.logo.box) ? { box: parseBox(value.logo.box) as Box } : null,
     strip: parseStrip(value.strip),
+    proxy: parseProxy(value.proxy),
+    frames: parseFrames(value.frames, scenes.length),
   };
 }
 

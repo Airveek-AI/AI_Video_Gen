@@ -2,8 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { addOp, clearTray, loadTray, saveTray, type DirectOp, type Target, type TrayItem } from "../_lib/edit-tray";
-import { sceneAt, wordsIn, type Scene, type Timeline } from "../_lib/timeline";
+import { addOp, clearTray, loadTray, saveTray, targetLabel, type Ask, type DirectOp, type Target, type TrayItem } from "../_lib/edit-tray";
+import { changedRanges, editTime, parentOf, pathOfOp, playFrom, trayLine, type Applied, type GuidePath, type Lane, type Range } from "../_lib/edit-guide";
+import { clock as clockText, parseRange, sceneAt, wordsIn, type Scene, type Timeline } from "../_lib/timeline";
 import { TIMELINE_LOAD_TEXT } from "../_lib/video-rules";
 import { getResult, loadTimeline, type Video } from "../_lib/videos";
 
@@ -42,8 +43,18 @@ export type ChatEditor = {
   timeline: Timeline | null;
   /** The strip picture (a JPEG data URL, tiles side by side) of `base`, or null. */
   strip: string | null;
-  /** The signed play link of `base`, or null while it loads. Expires after 50 minutes; the player renews it. */
+  /** The signed play link of `base` (the full quality file), or null while it loads. Expires after 50 minutes; the player renews it. */
   watch: string | null;
+  /** What the player plays: the light preview when this version has one, else the full file. Null while the links load. */
+  src: string | null;
+  /** True when `src` is the light preview. */
+  light: boolean;
+  /** The signed link of the one-picture-per-graphic image, or null (older versions). */
+  frames: string | null;
+  /** True when the play links of this version could not be fetched (and no earlier ones are held). */
+  linkFailed: boolean;
+  /** The preview failed: play the full file instead (once). */
+  fallBackToFull: () => void;
   /** The selection as a transcript word range, or null. Cleared when the base version changes. */
   selection: Selection | null;
   /** The selection as a change target (ready for `ask.target` and `targetLabel`), or null when nothing is selected. */
@@ -69,6 +80,33 @@ export type ChatEditor = {
   /** Play or pause. */
   toggle: () => void;
   pause: () => void;
+  /** Plays t0..t1 once, then pauses at t1. */
+  playRange: (t0: number, t1: number) => void;
+  /** Where the guide is, and the way to move it. Going to a step clears the selection; select after you go. */
+  guide: GuidePath;
+  go: (path: GuidePath) => void;
+  back: () => void;
+  /** Which lanes of the timeline glow (the creator is pointing at a card). */
+  glow: Lane[];
+  setGlow: (lanes: Lane[]) => void;
+  /** Adds several edits at once, all or none. Returns the plain reason when one is refused. */
+  addAll: (ops: DirectOp[]) => string | null;
+  /** Opens tray item `index`: the step that holds it, pre-filled, with the playhead on it. */
+  jump: (index: number) => void;
+  /** At Apply: remembers what was sent and where it sat, and shows the making step. Call it before the tray is cleared. */
+  markApplied: (ask: Ask | null) => void;
+  /** After a failed change: puts the sent edits back into the tray. */
+  restoreApplied: () => void;
+  /** What was last sent from this chat editor, or null. */
+  applied: Applied | null;
+  /** The new version landed: its changed parts (null until its timeline is here, or when this is not a version just made).
+   *  `rows[i]` is where the i-th sent change sits in the new version (null: the whole film or not found). */
+  fresh: { ranges: Range[]; whole: boolean; rows: (Range | null)[] } | null;
+  /** The new version is now the one being edited. Call it just before the editor moves to it. */
+  landed: (id: string) => void;
+  /** Where the player should start and play by itself (the first change minus 1.5 s), or null. */
+  startAt: number | null;
+  consumeStart: () => void;
   /** Selects the words a..b and seeks to the first one. Null clears the selection. Ignored while read-only. */
   selectWords: (a: number, b: number) => void;
   /** Selects a scene by id (its whole word range), seeks to its start. Ignored while read-only. */
@@ -120,11 +158,14 @@ function createTimeStore() {
 }
 
 type Loaded = { id: string; round: number; timeline: Timeline | null; strip: string | null; tray: TrayItem[]; failed: string | null };
-type Links = { id: string; round: number; watch: string | null; failed: boolean };
+type Links = { id: string; round: number; watch: string | null; proxy: string | null; frames: string | null; failed: boolean };
+type Where = { id: string | null; path: GuidePath };
+type Sent = Applied & { before: Timeline };
 type Pick_ = { id: string; sel: Selection | null };
 
 const LINK_LIFETIME_MS = 50 * 60 * 1000;
 const noTray: TrayItem[] = [];
+const noLanes: Lane[] = [];
 
 type Input = { userId: string | undefined; videos: readonly Video[]; busy: boolean; label: (video: Video) => string };
 
@@ -140,6 +181,13 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   const [linkRound, setLinkRound] = useState(0);
   const [pick, setPick] = useState<Pick_ | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [where, setWhere] = useState<Where>({ id: null, path: "home" });
+  const [glow, setGlow] = useState<Lane[]>(noLanes);
+  const [sent, setSent] = useState<Sent | null>(null);
+  const [landedId, setLandedId] = useState<string | null>(null);
+  const [startedFor, setStartedFor] = useState<string | null>(null);
+  const [fullFor, setFullFor] = useState<string | null>(null);
+  const stopAt = useRef<number | null>(null);
   const ref = useRef<HTMLVideoElement | null>(null);
   const [clock] = useState(() => createTimeStore());
 
@@ -162,9 +210,9 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     if (!userId || !baseId) return;
     let alive = true;
     getResult(userId, baseId).then((found) => {
-      if (alive) setLinks({ id: baseId, round: linkRound, watch: found.watch, failed: false });
+      if (alive) setLinks({ id: baseId, round: linkRound, watch: found.watch, proxy: found.proxy, frames: found.frames, failed: false });
     }, () => {
-      if (alive) setLinks({ id: baseId, round: linkRound, watch: null, failed: true });
+      if (alive) setLinks((previous) => (previous && previous.id === baseId && previous.watch ? previous : { id: baseId, round: linkRound, watch: null, proxy: null, frames: null, failed: true }));
     });
     const timer = window.setTimeout(() => setLinkRound((value) => value + 1), LINK_LIFETIME_MS);
     return () => {
@@ -184,7 +232,12 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   const timeline = current?.timeline ?? null;
   const tray = current?.tray ?? noTray;
   const strip = current?.strip ?? null;
-  const watch = links && links.id === baseId ? links.watch : null;
+  const mine = links && links.id === baseId ? links : null;
+  const watch = mine?.watch ?? null;
+  const light = Boolean(mine?.proxy) && fullFor !== baseId;
+  const src = mine ? (light ? mine.proxy : mine.watch) : null;
+  const frames = mine?.frames ?? null;
+  const path: GuidePath = where.id === baseId ? where.path : "home";
   const selection = pick && pick.id === baseId ? pick.sel : null;
 
   let status: EditorStatus = "closed";
@@ -202,6 +255,7 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
 
   const duration = timeline?.duration ?? 0;
   const seek = useCallback((seconds: number, fast = false) => {
+    stopAt.current = null;
     const video = ref.current;
     const limit = video && Number.isFinite(video.duration) ? video.duration : duration;
     const at = Math.max(0, Math.min(Number.isFinite(seconds) ? seconds : 0, limit > 0 ? limit : seconds));
@@ -215,10 +269,19 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   const toggle = useCallback(() => {
     const video = ref.current;
     if (!video) return;
+    stopAt.current = null;
     if (video.paused) void video.play().catch(() => undefined);
     else video.pause();
   }, []);
-  const pause = useCallback(() => ref.current?.pause(), []);
+  const pause = useCallback(() => {
+    stopAt.current = null;
+    ref.current?.pause();
+  }, []);
+  const playRange = useCallback((t0: number, t1: number) => {
+    seek(t0);
+    stopAt.current = t1;
+    void ref.current?.play().catch(() => undefined);
+  }, [seek]);
 
   const target = useMemo<Target | null>(() => {
     if (!selection || !timeline) return null;
@@ -243,26 +306,39 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     return null;
   }, [selection, target, timeline]);
 
-  const selectWords = useCallback((a: number, b: number) => {
-    if (!baseId || !timeline || readOnly) return;
+  const pickWords = useCallback((a: number, b: number): boolean => {
+    if (!baseId || !timeline) return false;
     const low = Math.min(a, b);
     const high = Math.max(a, b);
     const words = wordsIn(timeline, low, high);
-    if (words.length === 0) return;
+    if (words.length === 0) return false;
     setPick({ id: baseId, sel: { a: low, b: high, kind: "words", scene: null } });
     seek(words[0]!.t0);
-  }, [baseId, timeline, readOnly, seek]);
-
-  const selectScene = useCallback((id: string) => {
-    if (!baseId || !timeline || readOnly) return;
+    return true;
+  }, [baseId, timeline, seek]);
+  const pickScene = useCallback((id: string): boolean => {
+    if (!baseId || !timeline) return false;
     const scene = timeline.scenes.find((item) => item.id === id);
-    if (!scene) return;
-    const range = /^(\d+)(?:-(\d+))?$/.exec(scene.words);
-    if (!range) return;
-    const a = Number(range[1]);
-    setPick({ id: baseId, sel: { a, b: range[2] === undefined ? a : Number(range[2]), kind: "scene", scene: scene.id } });
+    const range = scene ? parseRange(scene.words) : null;
+    if (!scene || !range) return false;
+    setPick({ id: baseId, sel: { a: range.a, b: range.b, kind: "scene", scene: scene.id } });
     seek(scene.t0);
-  }, [baseId, timeline, readOnly, seek]);
+    return true;
+  }, [baseId, timeline, seek]);
+
+  const selectWords = useCallback((a: number, b: number) => {
+    if (!readOnly) pickWords(a, b);
+  }, [readOnly, pickWords]);
+  const selectScene = useCallback((id: string) => {
+    if (!readOnly) pickScene(id);
+  }, [readOnly, pickScene]);
+
+  const go = useCallback((next: GuidePath) => {
+    if (!baseId) return;
+    setWhere({ id: baseId, path: next });
+    setPick(null);
+  }, [baseId]);
+  const back = useCallback(() => go(parentOf(path)), [go, path]);
 
   const clearSelection = useCallback(() => setPick(null), []);
 
@@ -273,12 +349,18 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     else saveTray(baseId, timeline.plan, next);
   }, [baseId, timeline]);
 
-  const add = useCallback((op: DirectOp): string | null => {
+  const addAll = useCallback((ops: DirectOp[]): string | null => {
     if (!timeline || readOnly) return "This version can’t be edited right now.";
-    const result = addOp(tray, op, timeline);
-    if (result.error === null) setTray(result.items);
-    return result.error;
+    let items = tray;
+    for (const op of ops) {
+      const result = addOp(items, op, timeline);
+      if (result.error !== null) return result.error;
+      items = result.items;
+    }
+    setTray(items);
+    return null;
   }, [timeline, readOnly, tray, setTray]);
+  const add = useCallback((op: DirectOp): string | null => addAll([op]), [addAll]);
   const remove = useCallback((index: number) => setTray(tray.filter((_, at) => at !== index)), [tray, setTray]);
   const undo = useCallback(() => setTray(tray.slice(0, -1)), [tray, setTray]);
   const clear = useCallback(() => setTray([]), [setTray]);
@@ -288,24 +370,99 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     pushed.current = true;
     router.push(`/?edit=${encodeURIComponent(id)}`, { scroll: false });
   }, [router]);
+  const forgetSent = useCallback(() => {
+    setSent(null);
+    setLandedId(null);
+  }, []);
   const close = useCallback(() => {
     setOpenId(null);
+    forgetSent();
+    setWhere({ id: null, path: "home" });
     if (pushed.current) {
       pushed.current = false;
       router.back();
     } else {
       router.replace("/", { scroll: false });
     }
-  }, [router]);
-  const syncId = useCallback((id: string | null) => setOpenId((previous) => (previous === id ? previous : id)), []);
+  }, [router, forgetSent]);
+  const syncId = useCallback((id: string | null) => {
+    setOpenId((previous) => (previous === id ? previous : id));
+    if (id === null) forgetSent();
+  }, [forgetSent]);
 
   const player = useMemo<PlayerBind>(() => ({
-    onTime: (seconds) => clock.set(seconds),
+    onTime: (seconds) => {
+      clock.set(seconds);
+      const stop = stopAt.current;
+      if (stop !== null && seconds >= stop) {
+        stopAt.current = null;
+        ref.current?.pause();
+      }
+    },
     onPlaying: setPlaying,
     renewLink: () => setLinkRound((value) => value + 1),
   }), [clock]);
 
+  const jump = useCallback((index: number) => {
+    const item = tray[index];
+    if (!item || !timeline) return;
+    const time = editTime(item.op, timeline);
+    if (readOnly) {
+      if (time) seek(time.t0);
+      return;
+    }
+    const op = item.op;
+    setWhere({ id: baseId, path: pathOfOp(op, timeline) });
+    if (op.op === "text" || op.op === "layout" || op.op === "remove_scene") {
+      const scene = timeline.scenes.find((one) => one.words === op.at);
+      if (scene) pickScene(scene.id);
+      else setPick(null);
+    } else if (op.op === "fix" || op.op === "highlight" || op.op === "cut") {
+      const range = parseRange(op.words);
+      if (!range || !pickWords(range.a, range.b)) setPick(null);
+    } else if (op.op === "zoom") {
+      if (!pickWords(op.word, op.word)) setPick(null);
+    } else {
+      setPick(null);
+    }
+    if (time) seek(time.t0);
+  }, [tray, timeline, readOnly, baseId, seek, pickScene, pickWords]);
+
+  const markApplied = useCallback((ask: Ask | null) => {
+    if (!baseId || !timeline) return;
+    const lines = tray.map((item, index) => trayLine(item, timeline, index + 1));
+    if (ask && ask.text.trim()) lines.push({ n: lines.length + 1, at: ask.target ? clockText(ask.target.t0) : "All", text: `Ask AI · ${ask.target ? `${targetLabel(ask.target, timeline)}: ` : ""}“${Array.from(ask.text.trim()).slice(0, 60).join("")}”` });
+    setSent({ ops: tray.map((item) => item.op), ask, ranges: tray.map((item) => editTime(item.op, timeline)), from: baseId, lines, before: timeline });
+    setLandedId(null);
+    setWhere({ id: baseId, path: "making" });
+  }, [baseId, timeline, tray]);
+  const restoreApplied = useCallback(() => {
+    if (!sent || sent.from !== baseId) return;
+    addAll(sent.ops);
+    go("changes");
+  }, [sent, baseId, addAll, go]);
+  const landed = useCallback((id: string) => {
+    setLandedId(id);
+    setWhere({ id, path: "ready" });
+    setStartedFor(null);
+  }, []);
+
+  const fresh = useMemo(() => {
+    if (!sent || !timeline || !landedId || landedId !== baseId || sent.from === baseId) return null;
+    const found = changedRanges(sent.before, timeline, sent);
+    const rows = sent.ops.map((op) => {
+      const one = changedRanges(sent.before, timeline, { ops: [op], ask: null });
+      return one === "whole" ? null : one[0] ?? null;
+    });
+    return found === "whole" ? { ranges: [], whole: true, rows } : { ranges: found, whole: false, rows };
+  }, [sent, timeline, landedId, baseId]);
+  const startAt = fresh && src && startedFor !== baseId ? playFrom(fresh.whole ? "whole" : fresh.ranges) : null;
+  const consumeStart = useCallback(() => setStartedFor(baseId), [baseId]);
+  const fallBackToFull = useCallback(() => setFullFor(baseId), [baseId]);
+  const applied: Applied | null = sent ? { ops: sent.ops, ask: sent.ask, ranges: sent.ranges, from: sent.from, lines: sent.lines } : null;
+
   return {
+    src, light, frames, linkFailed: Boolean(mine?.failed), fallBackToFull, playRange, guide: path, go, back, glow, setGlow, addAll, jump, markApplied, restoreApplied, applied, fresh, landed, startAt, consumeStart,
     base, label: base ? label(base) : "", status, readOnlyReason: shownReason, readOnly, busy, error: current?.failed ?? "",
     timeline, strip, watch, selection, target, selectedScene, tray, add, remove, undo, clear,
     playing, clock, seek, toggle, pause, selectWords, selectScene, clearSelection,

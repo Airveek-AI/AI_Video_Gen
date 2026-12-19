@@ -1,6 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.120.0";
 import { r2FromEnv } from "../_shared/r2.ts";
-import { accountDeletionHandler, removeUserLogos, removeUserObjects, type StoredFile } from "./handler.ts";
+import { accountDeletionHandler, removeUserLogos, removeUserObjects, withPreviewObjects, type StoredFile } from "./handler.ts";
 
 const url = Deno.env.get("SUPABASE_URL") ?? "";
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -35,7 +35,7 @@ Deno.serve(accountDeletionHandler({
         return files;
       },
       async (after) => {
-        // Finished videos keep one result object each; its row id is the paging key.
+        // Finished videos keep one result object each, plus its light preview and scene pictures; its row id is the paging key.
         let query = admin.from("airveek_videos").select("id, result_path").eq("user_id", userId)
           .not("result_path", "is", null).order("id").limit(500);
         if (after) query = query.gt("id", after);
@@ -43,7 +43,7 @@ Deno.serve(accountDeletionHandler({
         if (error) throw error;
         const rows: Array<{ id: string; result_path: string }> = data;
         const results: StoredFile[] = rows.map((row) => ({ id: row.id, path: row.result_path, uploadId: null }));
-        return results;
+        return withPreviewObjects(results);
       },
     ], storage);
     await removeUserLogos(userId, storage);

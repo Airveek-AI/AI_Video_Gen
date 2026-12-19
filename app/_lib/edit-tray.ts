@@ -1,7 +1,8 @@
 // The tray of quick edits waiting to be applied, and the change request built from it. Pure apart from `storage`.
 import { clock, parseRange, wordsIn, type Scene, type Timeline } from "./timeline.ts";
 
-export type Mood = "calm" | "upbeat" | "focus" | "warm";
+// "auto" goes back to the automatic choice; null leaves the mood as it is.
+export type Mood = "calm" | "upbeat" | "focus" | "warm" | "auto";
 export type Level = "low" | "medium" | "high";
 export type DirectOp =
   | { op: "text"; at: string; field: string; value: string }
@@ -37,7 +38,7 @@ export const MAX_SHORT_RANGE = 3;
 export const MAX_CUT_WORDS = 400;
 export const LEVELS: Record<Level, number> = { low: 0.06, medium: 0.1, high: 0.16 };
 const LAYOUTS = ["full", "split", "takeover"];
-const MOODS = ["calm", "upbeat", "focus", "warm"];
+const MOODS = ["calm", "upbeat", "focus", "warm", "auto"];
 const FIELD = /^(title|kicker|sub|value|label|text|by|line|button|cta|items\.[0-3]\.(text|sub)|(left|right)\.(text|label))$/;
 const BAD_TEXT = /[\u0000-\u001f\u007f<>]/;
 const PLAN = /^[0-9a-f]{16}$/;
@@ -254,7 +255,7 @@ export function addOp(items: readonly TrayItem[], op: DirectOp, timeline: Timeli
   }
 
   const merged = add ? [...next, add] : next;
-  if (merged.length > MAX_ITEMS) return refuse("You can queue up to 20 edits. Apply these first.");
+  if (merged.length > MAX_ITEMS) return refuse("You can add up to 20 changes. Apply these first.");
   // Rebuild lines from ops so a replaced item keeps its place and every line stays current.
   const kept = new Map(items.map((item) => [item.op, item]));
   return { items: merged.map((one) => kept.get(one) ?? itemOf(one, timeline)), error: null };
@@ -270,17 +271,17 @@ export function timeHint(items: readonly TrayItem[]): string {
   return items.some((item) => isWholeFilm(item.op)) ? "about a minute" : "about 30 s";
 }
 
-// What the chip says: "Scene 3 · 0:08–0:12", "Words “Oswald Center” · 0:09", "0:08–0:12", "Logo".
+// What the chip says: "Text at 0:08–0:12", "Words “Oswald Center” · 0:09", "0:08–0:12", "Logo".
 export function targetLabel(target: Target, timeline: Pick<Timeline, "scenes" | "words">): string {
   const span = `${clock(target.t0)}–${clock(target.t1)}`;
   if (target.kind === "scene") {
     const scene = timeline.scenes.find((item) => item.id === target.scene || item.words === target.words);
-    return scene ? `Scene ${scene.n} · ${span}` : span;
+    return scene ? `Text at ${span}` : span;
   }
   if (target.kind === "words") {
     const range = parseRange(target.words);
     const text = range ? wordsIn(timeline, range.a, range.b).map((word) => word.text).join(" ") : "";
-    return text ? `Words ${quote(text, 40)} · ${clock(target.t0)}` : span;
+    return text ? `Caption ${quote(text, 40)} · ${clock(target.t0)}` : span;
   }
   if (target.kind === "element") {
     const names = { card: "Card", captions: "Caption", speaker: "Speaker", logo: "Logo", topic: "Topic" } as const;

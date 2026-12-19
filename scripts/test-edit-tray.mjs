@@ -114,7 +114,7 @@ test("the tray holds at most 20 edits", () => {
   const free = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20];
   for (const i of free) items = add(items, { op: "highlight", words: String(i), on: true });
   assert.equal(items.length, MAX_ITEMS);
-  assert.match(refused(items, { op: "highlight", words: "22", on: true }), /20 edits/);
+  assert.match(refused(items, { op: "highlight", words: "22", on: true }), /20 changes/);
   assert.equal(add(items, { op: "highlight", words: "3", on: false }).length, 19);
 });
 
@@ -131,12 +131,12 @@ test("summaryOf follows the three shapes and never passes 1000 characters", () =
   items = add(items, { op: "layout", at: "14-22", value: "full" });
   assert.equal(summaryOf(items, null, tl), "Quick edits: caption “Oswald” → “Oshwal”; scene 2 label; scene 2 layout full");
   const target = { kind: "scene", words: "0-13", scene: "w0-13", t0: 0.05, t1: 5.4 };
-  assert.equal(summaryOf([], { text: "make it shorter", target }, tl), "Scene 1 · 0:00–0:05: make it shorter");
+  assert.equal(summaryOf([], { text: "make it shorter", target }, tl), "Text at 0:00–0:05: make it shorter");
   assert.equal(summaryOf([], { text: "make it shorter", target: null }, tl), "make it shorter");
   assert.match(summaryOf(items.slice(0, 2), { text: "tighter", target: null }, tl), /^tighter \+ 2 quick edits: caption/);
   assert.equal(summaryOf(items.slice(0, 1), { text: "tighter", target: null }, tl).includes("1 quick edit:"), true);
   assert.ok(Array.from(summaryOf(items, { text: "w".repeat(1000), target }, tl)).length <= MAX_HISTORY);
-  assert.equal(targetLabel({ kind: "words", words: "15-16", t0: 9, t1: 10 }, tl), "Words “Oswald Center” · 0:09");
+  assert.equal(targetLabel({ kind: "words", words: "15-16", t0: 9, t1: 10 }, tl), "Caption “Oswald Center” · 0:09");
   assert.equal(targetLabel({ kind: "moment", words: "1-2", t0: 8, t1: 12 }, tl), "0:08–0:12");
 });
 

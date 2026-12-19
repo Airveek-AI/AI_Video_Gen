@@ -3,6 +3,7 @@
 import { Compass, PanelLeft, PanelRight, SlidersHorizontal, X, Zap } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import dynamic from "next/dynamic";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { presets, styles, tutorialUrl, type VideoStyle } from "../_lib/editor-data";
 import { dismissNudge, EXPLORE_PATH, EXPLORE_VIDEO_PATH, getExplore, isShareId, myShares, shareVideo, unshareVideo, type ExploreShare } from "../_lib/explore";
@@ -12,7 +13,8 @@ import { checkDraft, isActive, MAX_CHANGE, mediaType, videoErrorText, type Video
 import { branchOf, canChangeFrom, changeBase, chatDefaults, chatIdOf, chatsOf, versionNumber } from "../_lib/video-chats";
 import { answerIsOn, isSettingQuestion, setAnswer, settleAnswer, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
 import { answerVideo, changeVideo, deleteVideo, sendVideo, warmEngine, type Video } from "../_lib/videos";
-import { specOf, targetLabel, type ChangeSpec } from "../_lib/edit-tray";
+import { isWholeFilm, specOf, targetLabel, type ChangeSpec } from "../_lib/edit-tray";
+import { changeProgressOf } from "../_lib/video-progress";
 import type { AccountMenuAction } from "./account-menu";
 import { useAccount } from "./account-provider";
 import { AuthModal } from "./auth-modal";
@@ -21,11 +23,6 @@ import { CreditsBalance } from "./credits-balance";
 import { Dialog, ModalSurface } from "./dialog";
 import { EditSettingsPanel } from "./edit-settings";
 import { EditorSidebar } from "./editor-sidebar";
-import { ChatEditor } from "./chat-editor";
-import { EditTray } from "./edit-tray";
-import { SceneInspector } from "./scene-inspector";
-import { TranscriptPanel } from "./transcript-panel";
-import { SoundPanel } from "./sound-panel";
 import { ExploreView } from "./explore-view";
 import { ShareDialog, UnshareDialog } from "./share-dialog";
 import { AllStyles, Gallery } from "./style-gallery";
@@ -39,6 +36,13 @@ import { UpgradeModal } from "./upgrade-modal";
 import { useMobileComposer } from "./use-mobile-composer";
 import { useVideos } from "./use-videos";
 import { PENDING_ID, VideoConversation, type Turn } from "./video-conversation";
+
+// The editor's screens (player, timeline, guide) load when a creator opens the editor, and are fetched in idle time once a finished video is in the chat.
+const loadChatEditor = () => import("./chat-editor");
+const ChatEditor = dynamic(() => loadChatEditor().then((module) => module.ChatEditor), {
+  ssr: false,
+  loading: () => <p role="status" className="p-4 text-[13px] text-muted">Loading the editor…</p>,
+});
 
 type Modal = "styles" | "tutorial" | "login" | "signup" | "sidebar" | "settings" | "upgrade" | "credits";
 // The chat is open by its root's id, and local turns are the ones this session sent that the list may not have yet.
@@ -194,6 +198,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const editorOpenId = editor.openId;
   const editorSync = editor.syncId;
   const editorClose = editor.close;
+  const editorLanded = editor.landed;
   const listReady = list.status === "ready";
   const listHas = (id: string) => list.videos.some((video) => video.id === id && video.status === "done");
   const knownEdit = editorOpenId !== null && listHas(editorOpenId);
@@ -210,12 +215,25 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     wasBusy.current = busy;
     if (!was || busy || !editorOpenId || !newestDone || newestDone.id === editorOpenId) return;
     const chat = chats.find((item) => item.id === chatIdOf(newestDone));
+    editorLanded(newestDone.id);
     editorSync(newestDone.id);
     router.replace(`/?edit=${encodeURIComponent(newestDone.id)}`, { scroll: false });
     setAnnounce(chat ? `v${versionNumber(newestDone, chat)} is ready` : "The new version is ready");
-  }, [busy, editorOpenId, newestDone, chats, editorSync, router]);
+  }, [busy, editorOpenId, newestDone, chats, editorSync, editorLanded, router]);
   const activeTurn = shown.findLast((turn) => isActive(turn.status));
-  const editorProgress = activeTurn ? `Making v${shown.filter((turn) => turn.status === "done").length + 1}${activeTurn.step ? ` · ${activeTurn.step}` : ""}` : undefined;
+  const nextLabel = `v${shown.filter((turn) => turn.status === "done").length + 1}`;
+  const changePercent = activeTurn ? changeProgressOf(activeTurn.status, activeTurn.step).percent : 100;
+  // "Making v2 · Rendering your change · about 20 s left"; in line, it says what it waits for.
+  const wholeFilm = editor.applied?.ops.some(isWholeFilm) ?? false;
+  const secondsLeft = Math.max(5, Math.ceil(((100 - changePercent) / 100) * (wholeFilm ? 60 : 30) / 5) * 5);
+  const editorProgress = !activeTurn ? undefined
+    : activeTurn.status === "queued" ? `Making ${nextLabel} · Waiting for the editor to be free`
+    : `Making ${nextLabel}${activeTurn.step ? ` · ${activeTurn.step}` : ""} · about ${secondsLeft} s left`;
+  const labelOfId = (id: string) => {
+    const video = shown.find((turn) => turn.id === id);
+    const chat = video ? chats.find((item) => item.id === chatIdOf(video)) : undefined;
+    return video && chat ? `v${versionNumber(video, chat)}` : "the earlier version";
+  };
   const failedChange = editor.base ? shown.findLast((turn) => turn.status === "failed" && turn.parent !== null && turn.createdAt > editor.base!.createdAt) : undefined;
   function openEditor(id: string) {
     setChangeFrom(id);
@@ -232,6 +250,18 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const editorTray = editor.tray;
   const editorSelection = editor.selection;
   const editorTarget = editor.target;
+
+  // Once a finished video can be edited, the editor's code is fetched while the browser is idle, so opening it is instant.
+  const canEditSomething = shown.some((turn) => turn.status === "done" && turn.changeable);
+  useEffect(() => {
+    if (!canEditSomething) return;
+    if (typeof window.requestIdleCallback === "function") {
+      const handle = window.requestIdleCallback(() => void loadChatEditor(), { timeout: 5000 });
+      return () => window.cancelIdleCallback(handle);
+    }
+    const timer = window.setTimeout(() => void loadChatEditor(), 2000);
+    return () => window.clearTimeout(timer);
+  }, [canEditSomething]);
 
   // One ping on open, then every 2 minutes (warmEngine itself sends at most one per 2 minutes, and only while the tab is visible),
   // and one on each selection or tray change.
@@ -250,6 +280,12 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     else setSettingsPref(true);
   }
 
+  // The guide sends the creator to the chat box; with text, the box starts with it.
+  function askAI(text?: string) {
+    if (text !== undefined) setPrompt(text);
+    requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
+  }
+
   // Sends the tray and the draft as one change: the draft is the ask (with the chip as its target), the tray the quick edits.
   async function applyEdits() {
     if (!editorReady || applying || !editor.base || !editorTimeline) return;
@@ -265,6 +301,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     const sent = await sendChange(parent, made.text, made.spec);
     setApplying(false);
     if (sent) {
+      editor.markApplied(text ? { text, target: editorTarget } : null);
       editor.clear();
       editor.clearSelection();
     }
@@ -786,13 +823,10 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           <div id="editor-main" role={active ? "main" : undefined} aria-labelledby={active && !inEditor ? (inChat ? "chat-heading" : "editor-heading") : undefined} aria-label={active && inEditor ? "Video editor" : undefined}
             className={`relative mx-auto flex w-full ${inEditor ? "min-h-0 max-w-[1120px] flex-1 px-3 pt-1 md:px-4 md:pt-0" : `max-w-[800px] shrink-0 px-4 ${inChat ? "pt-6 pb-8 md:pt-10" : "pt-6 md:pt-[14vh]"}`} flex-col`}>
             {inEditor ? (
-              <ChatEditor editor={editor} progress={editorProgress} notice={failedChange?.error ?? undefined} announce={announce}
-                slots={{
-                  words: <TranscriptPanel editor={editor} />,
-                  scenes: <SceneInspector editor={editor} />,
-                  sound: <SoundPanel editor={editor} onOpenSettings={openEditSettings} />,
-                  tray: <EditTray editor={editor} host={trayHost} onApply={() => void applyEdits()} applying={applying} />,
-                }} />
+              <ChatEditor editor={editor} progress={editorProgress} notice={editor.guide === "making" ? undefined : failedChange?.error ?? undefined} announce={announce}
+                next={nextLabel} percent={changePercent} failure={failedChange ? failedChange.error ?? "Please try again." : undefined}
+                ask={askAI} onOpenSettings={openEditSettings} onOpenVersion={openEditor} fromLabel={editor.applied ? labelOfId(editor.applied.from) : "the earlier version"}
+                trayHost={trayHost} onApply={() => void applyEdits()} applying={applying} />
             ) : inChat && accountId ? (
               <VideoConversation
                 turns={shown}
@@ -825,7 +859,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
               onRemoveFile={(file) => setFiles((items) => items.filter((entry) => fileKey(entry) !== fileKey(file)))}
               uploadProgress={uploadProgress} onCancelUpload={() => uploadController.current?.abort()} onSend={(seconds) => void send(seconds)}
               conversation={inChat} canChange={base !== undefined} changeTarget={changeTarget}
-              selection={chipLabel ? { label: chipLabel, onClear: () => editor.clearSelection() } : undefined} inEditor={inEditor}
+              selection={chipLabel ? { label: chipLabel, kind: editor.target?.kind, onClear: () => editor.clearSelection() } : undefined} inEditor={inEditor}
               applyCount={editorReady ? editorTray.length : 0} busy={busy ? (changing ? "change" : "video") : null} onChooseStyle={() => setModal("styles")}
             />
           </div>

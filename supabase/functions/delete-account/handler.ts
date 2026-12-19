@@ -12,6 +12,19 @@ export type RemoveStorage = {
   deleteObject(path: string): Promise<void>;
 };
 
+// Each result object's light preview and scene pictures (proxy/ prefix) are removed with it. They carry the result's row
+// id, so paging still moves by video. Keys that are not result objects have none.
+export function withPreviewObjects(rows: StoredFile[]): StoredFile[] {
+  return rows.flatMap((row) => {
+    if (!/^[^/]+\/[^/]+\/result-[^/]+\.mp4$/.test(row.path)) return [row];
+    return [
+      row,
+      { id: row.id, path: `proxy/${row.path}`, uploadId: null },
+      { id: row.id, path: `proxy/${row.path.replace(/\.mp4$/, "")}-scenes.jpg`, uploadId: null },
+    ];
+  });
+}
+
 const sessionIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 // Reads the user's file rows page by page (by id) and removes each object, 10 at a time.

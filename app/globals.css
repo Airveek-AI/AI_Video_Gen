@@ -40,3 +40,8 @@
   from { opacity: 0; transform: translateY(0.5rem); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+@keyframes stripes {
+  from { background-position: 0 0; }
+  to { background-position: 17px 0; }
+}

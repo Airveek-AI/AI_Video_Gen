@@ -178,13 +178,14 @@ Deno.serve(videoUploadHandler({
       rpcError(error);
     },
     async resultFile(userId, videoId) {
-      const { data, error } = await admin.from("airveek_videos").select("title, status, result_path")
+      const { data, error } = await admin.from("airveek_videos").select("title, status, result_path, proxy:timeline->proxy, frames:timeline->frames")
         .eq("id", videoId).eq("user_id", userId).maybeSingle();
       rpcError(error);
       if (!data) return null;
       const video = rowOf(data);
       if (video.status !== "done" || video.result_path === null) return null;
-      return { path: textOf(video.result_path), title: textOf(video.title) };
+      const listed = (value: unknown) => value !== null && value !== undefined && typeof value === "object";
+      return { path: textOf(video.result_path), title: textOf(video.title), proxy: listed(video.proxy), frames: listed(video.frames) };
     },
   },
   storage,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accountDeletionHandler, removeUserFiles, removeUserLogos, removeUserObjects } from "../supabase/functions/delete-account/handler.ts";
+import { accountDeletionHandler, removeUserFiles, removeUserLogos, removeUserObjects, withPreviewObjects } from "../supabase/functions/delete-account/handler.ts";
 
 const origin = "https://airveek.example";
 const user = "7368b4bc-4c12-4222-882a-6b51622c0b64";
@@ -137,4 +137,23 @@ test("account removal deletes the user's logo under every extension", async () =
   const deleted = [];
   await removeUserLogos(user, { deleteObject: async (path) => { deleted.push(path); } });
   assert.deepEqual(deleted, [`users/${user}/logo.png`, `users/${user}/logo.jpg`, `users/${user}/logo.webp`]);
+});
+
+test("account removal also deletes each result's light preview and scene pictures, and paging still moves by video", async () => {
+  const results = Array.from({ length: 3 }, (_, index) => ({ id: `0000${index}`, path: `${user}/r${index}/result-${index}.mp4`, uploadId: null }));
+  const mixed = withPreviewObjects([...results, { id: "00009", path: `${user}/r9/other.bin`, uploadId: null }]);
+  assert.equal(mixed.length, 3 * 3 + 1);
+  assert.deepEqual(mixed.slice(0, 3).map((row) => row.path), [results[0].path, `proxy/${results[0].path}`, `proxy/${user}/r0/result-0-scenes.jpg`]);
+  assert.ok(mixed.every((row) => row.uploadId === null));
+  assert.equal(mixed.at(-1).path, `${user}/r9/other.bin`);
+  const cursors = [];
+  const page = async (after) => {
+    cursors.push(after ?? null);
+    return after === undefined ? withPreviewObjects(results) : [];
+  };
+  const deleted = [];
+  await removeUserObjects([page], { abortUpload: async () => { throw new Error("never aborted"); }, deleteObject: async (path) => { deleted.push(path); } });
+  assert.deepEqual(cursors, [null, "00002"]);
+  assert.equal(deleted.length, 9);
+  assert.ok(deleted.includes(`proxy/${user}/r2/result-2.mp4`) && deleted.includes(`proxy/${user}/r2/result-2-scenes.jpg`));
 });
