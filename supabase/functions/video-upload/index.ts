@@ -42,6 +42,12 @@ function settingsOf(value: unknown): Record<string, boolean> {
   return Object.fromEntries(Object.entries(rowOf(value)).filter((entry): entry is [string, boolean] => typeof entry[1] === "boolean"));
 }
 
+// The label of the chat's remembered feel, or null (an older database has none).
+function feelLabelOf(value: unknown): string | null {
+  const label = rowOf(value).feel_label;
+  return typeof label === "string" && label !== "" ? label.slice(0, 40) : null;
+}
+
 // Database errors are passed on by message only; the handler maps known codes and turns anything else into 503.
 function rpcError(error: { message: string } | null) {
   if (error) throw new Error(error.message);
@@ -150,7 +156,12 @@ Deno.serve(videoUploadHandler({
     async getSettings(userId, chat) {
       const { data, error } = await admin.rpc("airveek_get_settings", { p_user: userId, p_chat: chat });
       rpcError(error);
-      return settingsOf(data);
+      return { ...settingsOf(data), feel_label: feelLabelOf(data) };
+    },
+    async clearFeel(userId, chat) {
+      const { data, error } = await admin.rpc("airveek_clear_chat_feel", { p_user: userId, p_chat: chat });
+      rpcError(error);
+      return { ...settingsOf(data), feel_label: feelLabelOf(data) };
     },
     async setSettings(userId, chat, settings) {
       const { data, error } = await admin.rpc("airveek_set_chat_settings", { p_user: userId, p_chat: chat, p_settings: settings });

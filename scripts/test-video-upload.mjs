@@ -47,6 +47,7 @@ function fake(overrides = {}) {
     useStyle: async () => {},
     getSettings: async () => ({ captions: true, logo: false }),
     setSettings: async (_userId, _chat, settings) => ({ captions: true, ...settings }),
+    clearFeel: async () => ({ captions: true, feel_label: null }),
     setLogo: async () => `users/${user}/logo.png`,
     ...overrides.db,
   };
@@ -501,8 +502,8 @@ test("answer saves the creator's answers through the database and returns the me
   assert.deepEqual(log, [`userId|${token}`, `answer|${user}|${video}|${JSON.stringify(answers)}`]);
 });
 
-test("answer accepts all six known keys and refuses anything else before any database call", async () => {
-  const everyKey = { goal: "a", look: "b", length: "c", q1: "d", q2: "e", q3: "f" };
+test("answer accepts all seven known keys and refuses anything else before any database call", async () => {
+  const everyKey = { goal: "a", look: "b", length: "c", q1: "d", q2: "e", q3: "f", feel: "" };
   const ok = fake();
   assert.equal((await call(ok.handler, { action: "answer", video, answers: everyKey })).status, 200);
   const bad = [
@@ -890,4 +891,17 @@ test("warm wakes the editing server only when the database says so, and never fa
   // A signed-out caller is still refused.
   const handler = videoUploadHandler({ origins: new Set([origin]), userId: async () => null, db: {}, storage: {} });
   assert.equal((await call(handler, { action: "warm" })).status, 401);
+});
+
+test("settings with feel: null forgets the chat's remembered feel; anything else with feel is refused", async () => {
+  const ok = fake();
+  const response = await call(ok.handler, { action: "settings", chat: video, feel: null });
+  assert.deepEqual(response.body, { settings: { captions: true, feel_label: null } });
+  assert.ok(ok.log.includes(`clearFeel|${user}|${video}`));
+  for (const body of [{ action: "settings", feel: null }, { action: "settings", chat: video, feel: "Calm" }, { action: "settings", chat: video, feel: {} },
+    { action: "settings", chat: video, feel: null, settings: { music: false } }]) {
+    const refused = fake();
+    assert.deepEqual((await call(refused.handler, body)).body, { error: "invalid_request" });
+    assert.ok(!refused.log.some((line) => line.startsWith("clearFeel|")));
+  }
 });

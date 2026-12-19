@@ -5,6 +5,8 @@ export type Quality = "normal" | "medium" | "high";
 export type PlannedFile = { id: string; position: number; path: string; mime: string; size: number };
 export type StoredFile = { path: string; uploadId: string | null };
 export type Settings = Record<string, boolean>;
+// What a settings read gives: the switches, plus the label of the chat's remembered feel (feel-first brief) or null.
+export type ChatSettings = Settings | (Settings & { feel_label: string | null });
 export type DirectOp = Record<string, unknown> & { op: string };
 export type Target = Record<string, unknown>;
 export type ChangeSpec = { v: 1; base: string; ops: DirectOp[]; ask: null | { text: string; target: Target | null } };
@@ -42,7 +44,9 @@ export type Database = {
   // Extends the creator's stay-awake lease. `wake` is true only when the database says the server must start.
   warmEditor(userId: string): Promise<{ until: string | null; wake: boolean }>;
   // The switches of a chat (any video of it), or of the next new chat when chat is null. Complete settings.
-  getSettings(userId: string, chat: string | null): Promise<Settings>;
+  getSettings(userId: string, chat: string | null): Promise<ChatSettings>;
+  // Forgets the chat's remembered feel (any video of the chat). Returns the settings as getSettings does.
+  clearFeel(userId: string, chat: string): Promise<ChatSettings>;
   setSettings(userId: string, chat: string | null, settings: Settings): Promise<Settings>;
   // Saves the logo key (or null to remove it) and returns the key it replaces, or null.
   setLogo(userId: string, path: string | null): Promise<string | null>;
@@ -139,7 +143,8 @@ function positionOf(value: unknown): number {
   return value;
 }
 
-const answerKeys = new Set(["goal", "look", "length", "q1", "q2", "q3"]);
+// feel: the answer to the feel question (a meaning's label, "" for You decide, or the creator's own words).
+const answerKeys = new Set(["goal", "look", "length", "q1", "q2", "q3", "feel"]);
 
 // The change text: 1 to 1000 characters once trimmed (characters, not bytes), stored trimmed.
 function changeTextOf(value: unknown): string {
@@ -149,11 +154,11 @@ function changeTextOf(value: unknown): string {
   return text;
 }
 
-// The answers of one request: an object with 1 to 6 known keys and text of at most 200 characters.
+// The answers of one request: an object with 1 to 7 known keys and text of at most 200 characters.
 function answersOf(value: unknown): Record<string, string> {
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
   const entries = Object.entries(value as Record<string, unknown>);
-  if (entries.length < 1 || entries.length > 6) invalid();
+  if (entries.length < 1 || entries.length > answerKeys.size) invalid();
   const answers: Record<string, string> = {};
   for (const [key, text] of entries) {
     if (!answerKeys.has(key) || typeof text !== "string" || [...text].length > 200) invalid();
@@ -393,8 +398,13 @@ async function answer(deps: Dependencies, userId: string, body: Record<string, u
 }
 
 // Gets (no settings in the request) or sets the switches of a chat; chat missing or null is the next new chat.
+// { feel: null } (with a chat, and nothing else to set) forgets the chat's remembered feel: the creator never writes one.
 async function settings(deps: Dependencies, userId: string, body: Record<string, unknown>) {
   const chat = chatOf(body.chat);
+  if (body.feel !== undefined) {
+    if (body.feel !== null || chat === null || body.settings !== undefined) invalid();
+    return { settings: await deps.db.clearFeel(userId, chat) };
+  }
   if (body.settings === undefined) return { settings: await deps.db.getSettings(userId, chat) };
   return { settings: await deps.db.setSettings(userId, chat, settingsOf(body.settings)) };
 }
