@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  buildCompleteXml, completeOutcome, errorCode, parseListParts, parseUploadId, partSizes, PART_BYTES, parseXml,
+  buildCompleteXml, completeOutcome, errorCode, parseListObjects, parseListParts, parseUploadId, partSizes, PART_BYTES, parseXml,
 } from "../supabase/functions/_shared/r2-xml.ts";
 
 const MiB = 1024 * 1024;
@@ -87,4 +87,14 @@ test("complete body rejects part numbers and ETags that could change the XML", (
   assert.throws(() => buildCompleteXml([{ partNumber: 1.5, etag: "&quot;a&quot;" }]), RangeError);
   assert.throws(() => buildCompleteXml([{ partNumber: 1, etag: '"</ETag><Part>' }]));
   assert.equal(buildCompleteXml([]), "<CompleteMultipartUpload></CompleteMultipartUpload>");
+});
+
+test("list objects reads the keys and the continuation token of one page, and refuses a wrong root or a missing token", () => {
+  const page = (keys, more) => `<?xml version="1.0"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>b</Name><Prefix>live/</Prefix><IsTruncated>${more ? "true" : "false"}</IsTruncated>` +
+    `${more ? `<NextContinuationToken>${more}</NextContinuationToken>` : ""}${keys.map((key) => `<Contents><Key>${key}</Key><Size>3</Size></Contents>`).join("")}</ListBucketResult>`;
+  assert.deepEqual(parseListObjects(page(["live/u/a.json", "live/u/b&amp;c.png"], null)), { keys: ["live/u/a.json", "live/u/b&c.png"], next: null });
+  assert.deepEqual(parseListObjects(page([], null)), { keys: [], next: null });
+  assert.deepEqual(parseListObjects(page(["live/u/a"], "tok&amp;1")), { keys: ["live/u/a"], next: "tok&1" });
+  assert.throws(() => parseListObjects(page(["live/u/a"], null).replace("ListBucketResult", "Other").replace("ListBucketResult", "Other")), SyntaxError);
+  assert.throws(() => parseListObjects(page(["x"], null).replace("<IsTruncated>false", "<IsTruncated>true")), SyntaxError);
 });

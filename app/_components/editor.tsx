@@ -28,6 +28,7 @@ import { EditorSidebar } from "./editor-sidebar";
 import { ExploreView } from "./explore-view";
 import { ShareDialog, UnshareDialog } from "./share-dialog";
 import { Gallery } from "./style-gallery";
+import { warmLivePlayer } from "../_lib/live-warm";
 import { useChatEditor } from "./use-chat-editor";
 import { useEditSettings } from "./use-edit-settings";
 import { useTeamRole } from "./use-team-role";
@@ -209,7 +210,9 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const editorClose = editor.close;
   const editorLanded = editor.landed;
   const listReady = list.status === "ready";
-  const listHas = (id: string) => list.videos.some((video) => video.id === id && video.status === "done");
+  const editorEarlyId = editor.earlyId;
+  // A finished version, or the one being made that the editor shows from its live preview.
+  const listHas = (id: string) => list.videos.some((video) => video.id === id && (video.status === "done" || (video.id === editorEarlyId && video.status === "processing")));
   const knownEdit = editorOpenId !== null && listHas(editorOpenId);
   // An id that is not one of the creator's finished versions goes away from the address.
   useEffect(() => {
@@ -222,13 +225,18 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   useEffect(() => {
     const was = wasBusy.current;
     wasBusy.current = busy;
+    // The version shown early while it was made now has its final file: said once, the editor stays where it is.
+    if (was && !busy && editorEarlyId !== null && editorEarlyId === editorOpenId && newestDone?.id === editorOpenId) {
+      setAnnounce("The final file is ready");
+      return;
+    }
     if (!was || busy || !editorOpenId || !newestDone || newestDone.id === editorOpenId) return;
     const chat = chats.find((item) => item.id === chatIdOf(newestDone));
     editorLanded(newestDone.id);
     editorSync(newestDone.id);
     router.replace(`/?edit=${encodeURIComponent(newestDone.id)}`, { scroll: false });
     setAnnounce(chat ? `v${versionNumber(newestDone, chat)} is ready` : "The new version is ready");
-  }, [busy, editorOpenId, newestDone, chats, editorSync, editorLanded, router]);
+  }, [busy, editorOpenId, editorEarlyId, newestDone, chats, editorSync, editorLanded, router]);
   const activeTurn = shown.findLast((turn) => isActive(turn.status));
   const nextLabel = `v${shown.filter((turn) => turn.status === "done").length + 1}`;
   const changePercent = activeTurn ? changeProgressOf(activeTurn.status, activeTurn.step).percent : 100;
@@ -270,11 +278,13 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const canEditSomething = shown.some((turn) => turn.status === "done" && turn.changeable);
   useEffect(() => {
     if (!canEditSomething) return;
+    // The editor's code, and the live player's shared files (hidden, once), are fetched while the browser is idle.
+    const warm = () => { void loadChatEditor(); warmLivePlayer(); };
     if (typeof window.requestIdleCallback === "function") {
-      const handle = window.requestIdleCallback(() => void loadChatEditor(), { timeout: 5000 });
+      const handle = window.requestIdleCallback(warm, { timeout: 5000 });
       return () => window.cancelIdleCallback(handle);
     }
-    const timer = window.setTimeout(() => void loadChatEditor(), 2000);
+    const timer = window.setTimeout(warm, 2000);
     return () => window.clearTimeout(timer);
   }, [canEditSomething]);
 
@@ -303,7 +313,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
 
   // Sends the tray and the draft as one change: the draft is the ask (with the chip as its target), the tray the quick edits.
   async function applyEdits() {
-    if (!editorReady || applying || !editor.base || !editorTimeline) return;
+    // A version still being made takes notes but not Apply: its final file is what the next version is made from.
+    if (!editorReady || applying || editor.finalPending || !editor.base || !editorTimeline) return;
     const parent = shown.find((turn) => turn.id === editor.base?.id);
     if (!parent) return;
     const text = prompt.trim();
@@ -620,6 +631,10 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   async function send(seconds?: number) {
     if (uploadController.current) return;
     if (editorReady && files.length === 0) {
+      if (editor.finalPending) {
+        setFileError("The final file is still being made. Your notes are queued: press Apply when it’s ready.");
+        return;
+      }
       await applyEdits();
       return;
     }

@@ -86,6 +86,20 @@ export function parseListParts(xml: string): { parts: ListedPart[]; truncated: b
   return { parts, truncated };
 }
 
+const unescapeXml = (text: string) => text.replace(/&(amp|lt|gt|quot|apos);/g, (_, name: string) => ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" })[name] as string);
+
+// One page of ListObjectsV2: the keys, and the token of the next page (null on the last).
+export function parseListObjects(xml: string): { keys: string[]; next: string | null } {
+  const root = parseXml(xml);
+  if (root.name !== "ListBucketResult") throw new SyntaxError("unexpected root");
+  const truncated = root.children.find((item) => item.name === "IsTruncated")?.text === "true";
+  const keys = root.children.filter((item) => item.name === "Contents").map((item) => unescapeXml(child(item, "Key").text));
+  if (!truncated) return { keys, next: null };
+  const next = unescapeXml(child(root, "NextContinuationToken").text);
+  if (next === "" || next.length > 2048) throw new SyntaxError("bad token");
+  return { keys, next };
+}
+
 // CompleteMultipartUpload can answer 200 with an <Error> body, so the root decides.
 export function completeOutcome(xml: string): "done" | "gone" {
   const root = parseXml(xml);

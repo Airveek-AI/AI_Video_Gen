@@ -42,6 +42,7 @@ function fake(overrides = {}) {
     beginDelete: async () => files.map(({ path, uploadId }) => ({ path, uploadId })),
     finishDelete: async () => {},
     resultFile: async () => ({ path: resultPath, title: "My clip" }),
+    liveRef: async () => null,
     answer: async (_userId, _videoId, answers) => answers,
     changeVideo: async () => changedId,
     useStyle: async () => {},
@@ -364,7 +365,8 @@ test("delete aborts each multipart upload before deleting its object, then remov
   const response = await call(handler, { action: "delete", video });
   assert.equal(response.status, 204);
   assert.equal(response.body, null);
-  assert.equal(log[1], `beginDelete|${user}|${video}`);
+  assert.equal(log[1], `liveRef|${user}|${video}`, "the live keys are read before the row is marked deleting");
+  assert.equal(log[2], `beginDelete|${user}|${video}`);
   assert.equal(log.at(-1), `finishDelete|${user}|${video}`);
   for (const file of files) {
     const abort = log.indexOf(`abortUpload|${file.path}|${file.uploadId}`);
@@ -376,7 +378,7 @@ test("delete aborts each multipart upload before deleting its object, then remov
 test("delete of a missing video, or of objects with no upload id, still succeeds", async () => {
   const missing = fake({ db: { beginDelete: async () => [] } });
   assert.equal((await call(missing.handler, { action: "delete", video })).status, 204);
-  assert.deepEqual(missing.log.slice(1), [`beginDelete|${user}|${video}`, `finishDelete|${user}|${video}`]);
+  assert.deepEqual(missing.log.slice(1), [`liveRef|${user}|${video}`, `beginDelete|${user}|${video}`, `finishDelete|${user}|${video}`]);
 
   const noUploads = fake({ db: { beginDelete: async () => [{ path: files[0].path, uploadId: null }] } });
   assert.equal((await call(noUploads.handler, { action: "delete", video })).status, 204);
@@ -387,7 +389,7 @@ test("delete of a missing video, or of objects with no upload id, still succeeds
 test("delete refuses a processing video without touching storage", async () => {
   const { handler, log } = fake({ db: { beginDelete: async () => { throw new Error("video_busy"); } } });
   assert.deepEqual((await call(handler, { action: "delete", video })).body, { error: "video_busy" });
-  assert.deepEqual(log, [`userId|${token}`, `beginDelete|${user}|${video}`]);
+  assert.deepEqual(log, [`userId|${token}`, `liveRef|${user}|${video}`, `beginDelete|${user}|${video}`]);
 });
 
 test("delete never runs more than ten removals at once", async () => {
@@ -459,6 +461,78 @@ test("result signs only what the timeline lists: a proxy without frames, and not
   const old = fake({ db: { resultFile: async () => ({ path: resultPath, title: "My clip", proxy: false, frames: false }) } });
   assert.deepEqual(Object.keys((await call(old.handler, { action: "result", video })).body).sort(), ["download", "watch"]);
   assert.ok(!old.log.some((line) => line.includes("proxy/")));
+});
+
+const liveKeys = (id = video, claim = "mxu8bwdb-39ee2beb") => ({
+  "live.json": `live/${user}/${id}/${claim}/live.json`,
+  "poster.jpg": `live/${user}/${id}/${claim}/poster.jpg`,
+  foot: `live/${user}/foot/${"a".repeat(32)}.mp4`,
+  "f/assets/logo.png": `live/${user}/${id}/${claim}/f/assets/logo.png`,
+});
+const liveRef = (keys = liveKeys()) => ({ id: "mxu8bwdb-39ee2beb", keys });
+
+test("result no longer carries the live pack: the live action does, for a version still being made too", async () => {
+  const { handler } = fake();
+  const response = await call(handler, { action: "result", video });
+  assert.deepEqual(Object.keys(response.body).sort(), ["download", "watch"]);
+});
+
+test("live signs every key of timeline.live read-only under the names it gives them", async () => {
+  const { handler, log } = fake({ db: { liveRef: async () => liveRef() } });
+  const response = await call(handler, { action: "live", video });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.id, "mxu8bwdb-39ee2beb");
+  assert.deepEqual(Object.keys(response.body.urls).sort(), ["f/assets/logo.png", "foot", "live.json", "poster.jpg"]);
+  assert.ok(response.body.urls["live.json"].includes(`live/${user}/${video}/mxu8bwdb-39ee2beb/live.json`));
+  assert.ok(response.body.urls.foot.includes(`live/${user}/foot/${"a".repeat(32)}.mp4`));
+  assert.ok(log.includes(`signGet|live/${user}/${video}/mxu8bwdb-39ee2beb/live.json|${JSON.stringify({ contentType: "application/json" })}`));
+  assert.ok(log.includes(`signGet|live/${user}/foot/${"a".repeat(32)}.mp4|${JSON.stringify({ contentType: "video/mp4" })}`));
+  assert.ok(log.includes(`signGet|live/${user}/${video}/mxu8bwdb-39ee2beb/f/assets/logo.png|${JSON.stringify({ contentType: "image/png" })}`));
+});
+
+test("live answers 404 and signs nothing for a pack that is not the user's, has no pack, or has a key outside live/<user>/", async () => {
+  const other = "11111111-1111-4111-8111-111111111111";
+  const bad = [
+    null,
+    liveRef({ ...liveKeys(), foot: `live/${other}/foot/${"a".repeat(32)}.mp4` }),
+    liveRef({ ...liveKeys(), "poster.jpg": `proxy/${resultPath}` }),
+    liveRef({ ...liveKeys(), "f/x": `live/${user}/${video}/c/../../x.png` }),
+    liveRef({ ...liveKeys(), "f/x": `live/${user}/x` }),
+    liveRef({ ...liveKeys(), "live.json": `live/${user}/${other}/c/live.json` }),
+    liveRef({ foot: liveKeys().foot }),
+    liveRef(Object.fromEntries([["live.json", liveKeys()["live.json"]], ...Array.from({ length: 41 }, (_, n) => [`f/k${n}`, `live/${user}/${video}/c/f/k${n}.png`])])),
+  ];
+  for (const ref of bad) {
+    const { handler, log } = fake({ db: { liveRef: async () => ref } });
+    const response = await call(handler, { action: "live", video });
+    assert.equal(response.status, 404, JSON.stringify(ref)?.slice(0, 80));
+    assert.ok(!log.some((line) => line.startsWith("signGet|")));
+  }
+  const { handler, log } = fake();
+  assert.deepEqual((await call(handler, { action: "live", video: "nope" })).body, { error: "invalid_request" });
+  assert.deepEqual(log, [`userId|${token}`]);
+});
+
+test("delete also removes the video's live objects: the keys of its timeline and everything listed under its folder, never the shared footage", async () => {
+  const listed = [`live/${user}/${video}/old-claim/live.json`, `live/${user}/${video}/old-claim/foot.mp4`, `live/${user}/foot/${"b".repeat(32)}.mp4`, `live/${user}/${video}/../x`];
+  const { handler, log } = fake({ db: { liveRef: async () => liveRef() }, storage: { listObjects: async () => listed } });
+  const response = await call(handler, { action: "delete", video });
+  assert.equal(response.status, 204);
+  assert.ok(log.some((line) => line.startsWith(`listObjects|live/${user}/${video}/`)));
+  for (const key of [...Object.values(liveKeys()).filter((key) => !key.includes("/foot/")), listed[0], listed[1]]) assert.ok(log.includes(`deleteObject|${key}`), key);
+  assert.ok(!log.some((line) => line.startsWith("deleteObject|") && line.includes("/foot/")), "the shared footage stays");
+  assert.ok(!log.some((line) => line.includes("..")));
+  assert.equal(log.at(-1), `finishDelete|${user}|${video}`);
+  // A listing, a removal or a read that fails never blocks the delete.
+  const broken = fake({
+    db: { liveRef: async () => { throw new Error("db down"); } },
+    storage: { listObjects: async () => { throw new Error("no list permission"); }, deleteObject: async (path) => { if (path.startsWith("live/")) throw new Error("r2 down"); } },
+  });
+  assert.equal((await call(broken.handler, { action: "delete", video })).status, 204);
+  assert.equal(broken.log.at(-1), `finishDelete|${user}|${video}`);
+  const keysOnly = fake({ db: { liveRef: async () => liveRef() } });
+  assert.equal((await call(keysOnly.handler, { action: "delete", video })).status, 204);
+  assert.ok(keysOnly.log.includes(`deleteObject|live/${user}/${video}/mxu8bwdb-39ee2beb/live.json`), "without listing support the timeline's keys go");
 });
 
 test("delete also removes the light preview and scene pictures of each result object, and their failures never block it", async () => {

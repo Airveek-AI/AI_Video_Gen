@@ -81,6 +81,21 @@ export async function removeUserObjects(
   }
 }
 
+// The user's live preview objects (live/<user>/...): every version's pack and the shared footage proxies (live/<user>/foot/), found by
+// listing the prefix. A key outside the prefix is never touched. Best effort: a listing or a delete that fails is logged and never
+// fails the account deletion (the 15-day lifecycle rule on live/ removes what is left).
+export async function removeUserLive(userId: string, storage: Pick<RemoveStorage, "deleteObject"> & { listObjects(prefix: string): Promise<string[]> }) {
+  const prefix = `live/${userId}/`;
+  try {
+    const keys = (await storage.listObjects(prefix)).filter((key) => key.startsWith(prefix) && !key.includes(".."));
+    for (let index = 0; index < keys.length; index += 10) {
+      await Promise.all(keys.slice(index, index + 10).map((key) => storage.deleteObject(key).catch(() => console.error("A live preview object could not be removed"))));
+    }
+  } catch {
+    console.error("The live preview objects could not be listed");
+  }
+}
+
 // The user's logo is one of three keys, depending on its type; a missing object counts as removed.
 export async function removeUserLogos(userId: string, storage: Pick<RemoveStorage, "deleteObject">) {
   for (const extension of ["png", "jpg", "webp"]) await storage.deleteObject(`users/${userId}/logo.${extension}`);

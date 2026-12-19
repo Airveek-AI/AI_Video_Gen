@@ -4,6 +4,7 @@ import { uploadParts } from "./part-upload";
 import { parseFeelQuestion, type FeelQuestion } from "./video-feel";
 import type { ServerQuestion } from "./video-questions";
 import { parseReport, splitStep, type ChangeReport, type NoteProgress } from "./notes";
+import { parseLiveLinks, type LiveLinks } from "./live-pack";
 import { parseTimeline, timelineVersionOf, TIMELINE_VERSION, type Timeline } from "./timeline";
 import { EDIT_INVALID_TEXT, mediaType, parseSeconds, qualities, TIMELINE_LOAD_TEXT, TIMELINE_RELOAD_TEXT, videoErrorText, type VideoQuality, type VideoStatus } from "./video-rules";
 
@@ -367,6 +368,14 @@ export async function getResult(userId: string, id: string): Promise<VideoResult
   const data = await callVideoFunction(userId, { action: "result", video: id }, 30_000);
   if (!isRecord(data)) throw new Error(videoErrorText(""));
   return { watch: safeUrl(data.watch), download: safeUrl(data.download), proxy: optionalUrl(data.proxy), frames: optionalUrl(data.frames) };
+}
+
+// The signed links of a version's live pack (the film drawn in the browser), 1 hour. Works while the version is still being made, once
+// its timeline says the preview is ready (timeline.live), and when it is done.
+export async function getLive(userId: string, id: string): Promise<LiveLinks> {
+  const links = parseLiveLinks(await callVideoFunction(userId, { action: "live", video: id }, 30_000));
+  if (!links) throw new Error(videoErrorText(""));
+  return links;
 }
 
 export async function deleteVideo(userId: string, id: string): Promise<void> {

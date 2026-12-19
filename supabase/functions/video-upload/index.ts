@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.120.0";
 import { r2FromEnv } from "../_shared/r2.ts";
 import { wakeEngine } from "../_shared/wake.ts";
-import { videoUploadHandler } from "./handler.ts";
+import { videoUploadHandler, type LiveRef } from "./handler.ts";
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
@@ -20,6 +20,15 @@ type Row = Record<string, unknown>;
 function rowOf(value: unknown): Row {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("unavailable");
   return value as Row;
+}
+
+// timeline.live: { id, keys: { name: object key }, ... }, or null when the version has no live pack.
+function liveOf(value: unknown): LiveRef | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const live = value as Row;
+  if (typeof live.id !== "string" || typeof live.keys !== "object" || live.keys === null || Array.isArray(live.keys)) return null;
+  const keys = Object.fromEntries(Object.entries(live.keys as Row).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+  return { id: live.id, keys };
 }
 
 function rowsOf(value: unknown): Row[] {
@@ -176,6 +185,15 @@ Deno.serve(videoUploadHandler({
     async useStyle(userId, shareId) {
       const { error } = await admin.rpc("airveek_explore_use", { p_user: userId, p_share: shareId });
       rpcError(error);
+    },
+    async liveRef(userId, videoId) {
+      const { data, error } = await admin.from("airveek_videos").select("status, live:timeline->live")
+        .eq("id", videoId).eq("user_id", userId).maybeSingle();
+      rpcError(error);
+      if (!data) return null;
+      const video = rowOf(data);
+      // A pack is there while the version is being made (the early timeline) and when it is done.
+      return video.status === "processing" || video.status === "done" ? liveOf(video.live) : null;
     },
     async resultFile(userId, videoId) {
       const { data, error } = await admin.from("airveek_videos").select("title, status, result_path, proxy:timeline->proxy, frames:timeline->frames")

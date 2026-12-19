@@ -39,7 +39,11 @@ export function EditTray({ editor, host, onApply, applying, next }: Props) {
 
   if (!host || count === 0) return null;
   const disabled = editor.readOnly || applying;
+  // The version is still being made (shown from its live preview): notes queue here and are applied once its final file is there.
+  const waiting = editor.finalPending;
   const full = count >= MAX_NOTES;
+  // Every note is a quick edit the live player already shows: Apply only saves it and makes the final file.
+  const allShown = editor.live.mode === "ready" && notes.every((note) => editor.live.shown.has(note.id));
   const word = count === 1 ? "note" : "notes";
 
   return createPortal(
@@ -47,12 +51,12 @@ export function EditTray({ editor, host, onApply, applying, next }: Props) {
       <div className="flex min-w-0 items-center gap-1">
         <button id="edit-tray-summary" type="button" onClick={() => { editor.setTab("notes"); editor.go("notes"); }} className="min-h-11 min-w-0 flex-1 truncate px-3 text-left text-[13px] md:min-h-9">
           <span className="font-medium">{count} {word}</span>
-          <span className="text-muted"> · <span className="max-md:hidden">makes {next} in </span>{timeHintNotes(notes)}</span>
+          <span className="text-muted"> · {waiting ? <>queued<span className="max-md:hidden">, Apply when the final file is ready</span></> : allShown ? <>showing now<span className="max-md:hidden">, final file in about 40 s</span></> : <><span className="max-md:hidden">makes {next} in </span>{timeHintNotes(notes)}</>}</span>
         </button>
         <button id="edit-tray-undo" type="button" onClick={editor.undo} disabled={disabled} className="inline-flex h-11 items-center gap-1 rounded-full px-3 text-[13px] hover:bg-surface disabled:opacity-50 md:h-9 max-md:hidden">
           <Undo2 aria-hidden="true" size={14} />Undo
         </button>
-        <button id="apply-edits" type="button" onClick={onApply} disabled={disabled} className="h-11 rounded-full bg-brand px-4 text-[13px] font-medium text-brand-ink enabled:hover:bg-brand-hover disabled:opacity-50 md:h-9">
+        <button id="apply-edits" type="button" onClick={onApply} disabled={disabled || waiting} title={waiting ? "Apply when the final file is ready" : undefined} className="h-11 rounded-full bg-brand px-4 text-[13px] font-medium text-brand-ink enabled:hover:bg-brand-hover disabled:opacity-50 md:h-9">
           Apply<span className="max-md:sr-only"> {count} {word}</span>
         </button>
       </div>

@@ -1,6 +1,6 @@
 import { AwsClient, AwsV4Signer } from "npm:aws4fetch@1.0.20";
 import {
-  buildCompleteXml, completeOutcome, errorCode, parseListParts, parseUploadId, partSizes, PART_BYTES,
+  buildCompleteXml, completeOutcome, errorCode, parseListObjects, parseListParts, parseUploadId, partSizes, PART_BYTES,
 } from "./r2-xml.ts";
 
 export { PART_BYTES, partSizes };
@@ -139,6 +139,25 @@ export function createR2(config: R2Config) {
       const length = Number(response.headers.get("content-length"));
       if (!Number.isSafeInteger(length)) throw new Error("r2 request failed");
       return length;
+    },
+
+    // Every key that starts with `prefix` (at most 20 000: a safety stop). Needs the list permission of the R2 token.
+    async listObjects(prefix: string): Promise<string[]> {
+      const keys: string[] = [];
+      let token: string | null = null;
+      for (let page = 0; page < 20; page += 1) {
+        const url = new URL(`${config.endpoint}/${config.bucket}`);
+        url.searchParams.set("list-type", "2");
+        url.searchParams.set("prefix", prefix);
+        url.searchParams.set("max-keys", "1000");
+        if (token) url.searchParams.set("continuation-token", token);
+        const response = await expect(await client.fetch(url), [200]);
+        const listed = parseListObjects(await response.text());
+        keys.push(...listed.keys);
+        if (listed.next === null) return keys;
+        token = listed.next;
+      }
+      throw new Error("r2 list too long");
     },
 
     async deleteObject(path: string): Promise<void> {

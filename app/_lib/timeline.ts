@@ -1,5 +1,6 @@
 // The editable picture of one finished version (airveek_videos.timeline, schema v1). Pure: no browser or network.
 // The engine builds it; this file only checks it and answers "what is at time t" questions.
+import { parseTimelineLive, type TimelineLive } from "./live-ref.ts";
 
 export type Box = { x: number; y: number; w: number; h: number };
 export type SceneAbility = "text" | "layout" | "remove" | "ask";
@@ -42,6 +43,8 @@ export type Timeline = {
   sfx: SfxCue[] | null;
   // The thin picture of the sound: 0..100 peaks, worked out once on the server. Null on versions made before it.
   wave: number[] | null;
+  // The version's live pack (the film drawn in the browser), when the engine published one; it can be there while the version is still being made.
+  live: TimelineLive | null;
 };
 
 export const TIMELINE_VERSION = 1;
@@ -232,6 +235,7 @@ export function parseTimeline(value: unknown): Timeline | null {
     frames: parseFrames(value.frames, scenes.length),
     sfx: parseSfx(value.sfx, value.duration),
     wave: parseWave(value.wave),
+    live: parseTimelineLive(value.live),
   };
 }
 

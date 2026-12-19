@@ -1,12 +1,18 @@
 "use client";
 
 import { Pause, Play, RotateCcw, RotateCw, Volume2 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { videoDriver } from "../_lib/player-driver";
 import { clock as clockText, sceneAt } from "../_lib/timeline";
+import type { LiveStatus } from "./live-player";
 import { PlayerOutline } from "./player-outline";
 import { PlayerPins } from "./player-pins";
 import { ToolToggle } from "./tool-toggle";
 import { useEditorTime, type ChatEditor } from "./use-chat-editor";
+
+// The live player (and its code) is fetched only when the editor opens on a laptop with a sandbox set up.
+const LivePlayer = dynamic(() => import("./live-player").then((module) => module.LivePlayer), { ssr: false });
 
 const roundButton = "grid size-10 max-md:size-11 shrink-0 place-items-center rounded-full text-ink hover:bg-surface disabled:text-muted";
 // Laptop: as wide as the editor's first row allows at 9:16 (its height minus the 3rem controls row), never more than 42% of its width.
@@ -42,8 +48,9 @@ function ChangeBadge({ editor }: { editor: ChatEditor }) {
     () => (first === undefined ? 0 : Math.max(0, Math.ceil(first - editor.clock.get()))),
     () => 0,
   );
-  if (first === undefined || left <= 0) return null;
-  return <p className={`${badge} bg-brand text-brand-ink`}>{editor.label} · change in {left} s</p>;
+  if (first !== undefined && left > 0) return <p className={`${badge} bg-brand text-brand-ink`}>{editor.label} · change in {left} s</p>;
+  // The version is shown from its live preview while its final file is still being made.
+  return editor.finalPending ? <p id="live-final-pending" className={`${badge} bg-brand text-brand-ink`}>Showing now · final file on its way</p> : null;
 }
 
 // The picture of the graphic on screen, shown until the first video frame is there.
@@ -68,7 +75,7 @@ type Props = { editor: ChatEditor; note?: string; next: string };
 
 // The editor's own player: one native video (the light preview when there is one), no native controls, and a playhead the timeline can follow.
 export function EditorPlayer({ editor, note, next }: Props) {
-  const { player, src, light, base, videoRef, startAt, consumeStart, seek } = editor;
+  const { player, src, light, base, videoRef, bindDriver, startAt, consumeStart, seek } = editor;
   const [failedLink, setFailedLink] = useState<string | null>(null);
   // The link of the version being left stays in the element while the next one loads, so the element is never replaced.
   const [held, setHeld] = useState<string | null>(null);
@@ -78,11 +85,20 @@ export function EditorPlayer({ editor, note, next }: Props) {
   const [slowSrc, setSlowSrc] = useState<string | null>(null);
   const [soundOff, setSoundOff] = useState(false);
   const [blocked, setBlocked] = useState<number | null>(null);
+  const [liveStatus, setLiveStatus] = useState<LiveStatus>({ ready: false, sounds: false });
+  const liveOn = editor.live.mode === "ready";
   const reloads = useRef({ light: 0, full: 0 });
   const baseId = base?.id ?? null;
   useEffect(() => {
     reloads.current = { light: 0, full: 0 };
   }, [baseId]);
+
+  // The editor's seek, play and pause reach the preview video through this (the live player registers its own).
+  useEffect(() => {
+    const element = videoRef.current;
+    if (!element) return;
+    return bindDriver(videoDriver(element));
+  }, [videoRef, bindDriver, shown, liveOn]);
 
   // The playhead follows each painted frame when the browser can say so, else the media clock.
   useEffect(() => {
@@ -195,15 +211,37 @@ export function EditorPlayer({ editor, note, next }: Props) {
 
   const linksMissing = editor.linkFailed && !src;
   const unavailable = linksMissing || (failedLink !== null && failedLink === shown);
-  const ready = Boolean(shown) && !unavailable;
+  const ready = liveOn ? liveStatus.ready && liveStatus.sounds : Boolean(shown) && !unavailable;
   const loaded = loadedSrc === shown;
   const slow = ready && !loaded && slowSrc === shown;
   const step = (seconds: number) => editor.seek(Math.max(0, editor.clock.get() + seconds));
 
+  // What sits over the film, whichever player is under it: outline, pins, and one badge.
+  const showing = liveOn && editor.live.shown.size > 0;
+  const overlays = (
+    <>
+      <PlayerOutline editor={editor} />
+      <PlayerPins editor={editor} next={next} />
+      {note && <p id="player-note" className={`${badge} bg-black/70`}>{note}</p>}
+      {!note && showing && <p id="live-showing" className={`${badge} bg-brand text-brand-ink`}>Showing now · not saved yet{editor.live.approx ? " · zoom is close, not exact" : ""}</p>}
+      {!note && !showing && <ChangeBadge editor={editor} />}
+    </>
+  );
   return (
     <div id="editor-player" className="flex min-w-0 flex-col items-center gap-2 max-md:flex-row max-md:gap-3">
       <div className={frame}>
-        {ready ? (
+        {liveOn ? (
+          <>
+            <LivePlayer key={baseId} editor={editor} poster={editor.live.poster} onStatus={setLiveStatus} />
+            <div
+              id="live-click-layer"
+              aria-hidden="true"
+              className="absolute inset-0 z-[1] cursor-pointer"
+              onClick={editor.tool === "comment" && editor.status === "ready" ? undefined : editor.toggle}
+            />
+            {overlays}
+          </>
+        ) : Boolean(shown) && !unavailable ? (
           <>
             {!loaded && <Placeholder editor={editor} />}
             <video
@@ -223,10 +261,7 @@ export function EditorPlayer({ editor, note, next }: Props) {
                 if (at > 0) event.currentTarget.currentTime = at;
               }}
             />
-            <PlayerOutline editor={editor} />
-            <PlayerPins editor={editor} next={next} />
-            {note && <p id="player-note" className={`${badge} bg-black/70`}>{note}</p>}
-            {!note && <ChangeBadge editor={editor} />}
+            {overlays}
             {slow && <p role="status" className="absolute inset-x-2 bottom-2 z-10 rounded-lg bg-black/70 px-2.5 py-1.5 text-center text-[12px] leading-4 text-white">Your connection is slow. The preview is still loading.</p>}
             {blocked !== null && (
               <button

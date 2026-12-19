@@ -24,6 +24,8 @@ export type Storage = {
   abortUpload(path: string, uploadId: string): Promise<void>;
   objectSize(path: string): Promise<number | null>;
   deleteObject(path: string): Promise<void>;
+  // Every object key under a prefix. Optional: without it, only the keys the version's timeline lists are removed.
+  listObjects?(prefix: string): Promise<string[]>;
   signPut(path: string, mime: string, size: number): Promise<string>;
   signGet(path: string, options?: { filename?: string; contentType?: string }): Promise<string>;
 };
@@ -41,6 +43,9 @@ export type Database = {
   // Null unless the video belongs to the user and is done.
   // `proxy` and `frames` say whether the version's timeline lists a light preview and its scene pictures.
   resultFile(userId: string, videoId: string): Promise<{ path: string; title: string; proxy?: boolean; frames?: boolean } | null>;
+  // The version's live pack (the film drawn in the browser): `timeline.live` as saved, while the version is being made (its early
+  // timeline) or done. Null when it is not the user's, has no pack, or the timeline was dropped (failed, deleting).
+  liveRef(userId: string, videoId: string): Promise<LiveRef | null>;
   // Merged answers of the user's open video.
   answer(userId: string, videoId: string, answers: Record<string, string>): Promise<Record<string, string>>;
   // Starts a change from a finished video the user can still change. Returns the new video's id.
@@ -189,6 +194,35 @@ async function removeStored(rows: StoredFile[], storage: Pick<Storage, "abortUpl
   }
 }
 
+// What timeline.live says of a pack: its id and its private object keys by name (plans/live-pack-contract.md section 2).
+export type LiveRef = { id: string; keys: Record<string, string> };
+const MAX_LIVE_FILES = 40;
+const LIVE_TYPES: Record<string, string> = { json: "application/json", mp4: "video/mp4", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", avif: "image/avif", svg: "image/svg+xml", woff2: "font/woff2", m4a: "audio/mp4", mp3: "audio/mpeg" };
+function liveTypeOf(key: string): { contentType: string } | undefined {
+  const type = LIVE_TYPES[key.slice(key.lastIndexOf(".") + 1).toLowerCase()];
+  return type ? { contentType: type } : undefined;
+}
+
+// A live key may only be under this user's own live/<user>/ folder, in plain path segments (a stored value is never trusted to point anywhere else).
+export function liveKeyOk(userId: string, key: unknown): key is string {
+  if (typeof key !== "string" || key.length > 400 || !key.startsWith(`live/${userId}/`)) return false;
+  const segments = key.slice(`live/${userId}/`.length).split("/");
+  return segments.length >= 2 && segments.length <= 8 && segments.every((part) => /^[A-Za-z0-9._-]{1,120}$/.test(part) && part !== "." && part !== "..");
+}
+
+// Removes a deleted video's live objects, best effort (a pack that is not removed here expires with the live/ prefix, and never blocks the
+// delete): the keys its timeline listed, and everything else under live/<user>/<video>/. The footage proxy under live/<user>/foot/ is
+// shared by the creator's versions with the same cut, so it stays until the account is deleted or it expires.
+async function removeLive(deps: Dependencies, userId: string, videoId: string, ref: LiveRef | null) {
+  const own = `live/${userId}/${videoId}/`;
+  const keys = new Set(ref ? Object.values(ref.keys).filter((key) => liveKeyOk(userId, key) && key.startsWith(own)) : []);
+  try {
+    for (const key of (await deps.storage.listObjects?.(own)) ?? []) if (liveKeyOk(userId, key) && key.startsWith(own)) keys.add(key);
+  } catch { /* the listed keys still go */ }
+  const list = [...keys];
+  for (let at = 0; at < list.length; at += 10) await Promise.all(list.slice(at, at + 10).map((key) => deps.storage.deleteObject(key).catch(() => undefined)));
+}
+
 // The light preview and the scene pictures of a result object sit under the proxy/ prefix of the same key
 // ("<user>/<video>/result-<claim>.mp4" -> "proxy/<key>" and "proxy/<key without .mp4>-scenes.jpg"). Other keys have none.
 export function previewPaths(resultPath: string): { proxy: string; frames: string } | null {
@@ -198,6 +232,8 @@ export function previewPaths(resultPath: string): { proxy: string; frames: strin
 
 // One entry per object; a multipart id known from either source is kept, so a failed save still gets aborted.
 async function removeVideo(deps: Dependencies, userId: string, videoId: string, extra: StoredFile[] = []) {
+  // Read before the delete starts: marking the row as deleting drops its timeline, and with it the list of live keys.
+  const liveRef = await deps.db.liveRef(userId, videoId).catch(() => null);
   const rows = await deps.db.beginDelete(userId, videoId);
   const byPath = new Map<string, StoredFile>();
   for (const row of [...rows, ...extra]) {
@@ -207,6 +243,7 @@ async function removeVideo(deps: Dependencies, userId: string, videoId: string, 
   // Best effort: a preview that is not removed here expires with its prefix, and never blocks the delete.
   const previews = [...byPath.keys()].flatMap((path) => Object.values(previewPaths(path) ?? {}));
   await Promise.all(previews.map((path) => deps.storage.deleteObject(path).catch(() => undefined)));
+  await removeLive(deps, userId, videoId, liveRef);
   await deps.db.finishDelete(userId, videoId);
 }
 
@@ -303,6 +340,21 @@ async function result(deps: Dependencies, userId: string, body: Record<string, u
     file.frames && previews ? deps.storage.signGet(previews.frames, { contentType: "image/jpeg" }) : null,
   ]);
   return { watch, download, ...(proxy ? { proxy } : {}), ...(frames ? { frames } : {}) };
+}
+
+// Presigned read links (1 hour) for the live pack of a version that is being made (preview ready) or done: one per name of
+// timeline.live.keys, under the same names (the editor's `urls` for the library's resolveLive). Every key must be this user's own
+// object under live/<user>/, and live.json this video's own.
+async function live(deps: Dependencies, userId: string, body: Record<string, unknown>) {
+  const videoId = uuidOf(body.video);
+  const ref = await deps.db.liveRef(userId, videoId);
+  if (!ref) throw new Error("not_found");
+  const names = Object.keys(ref.keys);
+  if (names.length > MAX_LIVE_FILES || !names.includes("live.json") || !liveKeyOk(userId, ref.keys["live.json"])
+    || !ref.keys["live.json"]!.startsWith(`live/${userId}/${videoId}/`)
+    || !names.every((name) => name.length > 0 && name.length <= 200 && liveKeyOk(userId, ref.keys[name]))) throw new Error("not_found");
+  const links = await Promise.all(names.map((name) => deps.storage.signGet(ref.keys[name]!, liveTypeOf(ref.keys[name]!))));
+  return { id: ref.id, urls: Object.fromEntries(names.map((name, at) => [name, links[at]])) };
 }
 
 async function remove(deps: Dependencies, userId: string, body: Record<string, unknown>) {
@@ -564,6 +616,7 @@ export function videoUploadHandler(deps: Dependencies) {
       if (body.action === "sign") return send(200, await sign(deps, userId, body));
       if (body.action === "finish") return send(200, await finish(deps, userId, body));
       if (body.action === "result") return send(200, await result(deps, userId, body));
+      if (body.action === "live") return send(200, await live(deps, userId, body));
       if (body.action === "answer") return send(200, await answer(deps, userId, body));
       if (body.action === "settings") return send(200, await settings(deps, userId, body));
       if (body.action === "logo") return send(200, await logo(deps, userId, body));

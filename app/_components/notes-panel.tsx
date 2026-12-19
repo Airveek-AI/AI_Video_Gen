@@ -78,7 +78,9 @@ export function NoteCard({ editor, note, n, mode, outcome, again, onPlay, idPref
           </span>
           <span className="line-clamp-3 text-[15px] leading-5 break-words">{note.text}</span>
           {mode === "making" && <Live editor={editor} id={note.id} n={n} quick={quick} />}
-          {mode !== "making" && quick && !outcome && <span className="inline-flex items-center gap-1 text-[12px] text-muted"><Zap aria-hidden="true" size={12} />Quick edit · no AI</span>}
+          {mode === "list" && editor.live.shown.has(note.id)
+            ? <span id={`${idPrefix}note-showing-${n}`} className="inline-flex items-center gap-1 text-[12px] font-medium text-brand-ink"><Zap aria-hidden="true" size={12} />Showing now · not saved yet</span>
+            : mode !== "making" && quick && !outcome && <span className="inline-flex items-center gap-1 text-[12px] text-muted"><Zap aria-hidden="true" size={12} />Quick edit · no AI</span>}
           {why && <span className={`text-[13px] leading-5 ${outcome?.status === "partly" ? "text-amber-800" : "text-muted"}`}>{why}</span>}
         </span>
       </button>
@@ -205,7 +207,7 @@ export function NotesList({ editor, next, onOpenHelper }: { editor: ChatEditor; 
       {afterResults && <Past editor={editor} />}
       <div>
         <Title>{afterResults ? `Notes for ${next} (${count})` : `Notes (${count})`}</Title>
-        {count > 0 && <p className="mt-1.5 text-[15px] leading-6 text-muted">{phone ? "Nothing changes until you press Apply. Tap a note to jump to its spot." : "Nothing changes until you press Apply. Click a note to jump to its spot."}</p>}
+        {count > 0 && <p className="mt-1.5 text-[15px] leading-6 text-muted">{`${editor.live.shown.size > 0 ? "Nothing is saved until you press Apply." : "Nothing changes until you press Apply."} ${phone ? "Tap a note to jump to its spot." : "Click a note to jump to its spot."}`}</p>}
       </div>
       {count === 0 && !draft && (
         <div id="notes-empty" className="flex flex-col gap-1.5 rounded-2xl border border-dashed border-line bg-white p-4">

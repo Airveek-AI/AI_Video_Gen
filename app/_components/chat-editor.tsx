@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Moon, Sun } from "lucide-react";
+import { ArrowLeft, Check, LoaderCircle, Moon, Sun } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { pathOfScene } from "../_lib/edit-guide";
 import { clock as clockText } from "../_lib/timeline";
@@ -147,9 +147,12 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
     return () => window.removeEventListener("keydown", onKey);
   }, [editor, timeline, status]);
 
-  const statusText = offline ? "You’re offline. Your notes are saved on this device." : busy ? progress ?? "Making your new version" : "";
+  // The version being edited is still being made (shown from its live preview): the bar shows the worker's step beside it.
+  const making = busy || editor.finalPending;
+  const statusText = offline ? "You’re offline. Your notes are saved on this device." : making ? progress ?? "Making your new version" : "";
   const showTimeline = timeline !== null && (status === "ready" || status === "readonly");
   const note = busy ? `Playing ${editor.label} · ${next} on its way` : undefined;
+  const finalFile = editor.final;
 
   const panelNode = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 md:gap-2">
@@ -177,7 +180,7 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
   const timelineNode = status === "loading" ? null : showTimeline && <TimelineStrip editor={editor} />;
 
   return (
-    <section id="chat-editor" aria-label="Video editor" aria-busy={busy || undefined} className={`relative flex min-h-0 min-w-0 flex-1 flex-col gap-1 motion-safe:animate-[chat-enter_260ms_ease-out_both] md:gap-2 ${dark ? "editor-dark rounded-2xl p-2" : ""}`}>
+    <section id="chat-editor" aria-label="Video editor" aria-busy={making || undefined} className={`relative flex min-h-0 min-w-0 flex-1 flex-col gap-1 motion-safe:animate-[chat-enter_260ms_ease-out_both] md:gap-2 ${dark ? "editor-dark rounded-2xl p-2" : ""}`}>
       <div id="editor-bar" className="flex min-w-0 shrink-0 items-center gap-3">
         <button id="editor-close" type="button" onClick={editor.close} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-line bg-white px-3 text-[13px] font-medium hover:bg-surface max-md:w-9 max-md:justify-center max-md:px-0">
           <ArrowLeft aria-hidden="true" size={15} /><span className="max-md:sr-only">Back to chat</span>
@@ -186,9 +189,15 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
           Editing {editor.base ? versionTitle(editor.label, editor.base) : editor.label}{timeline ? ` · ${clockText(timeline.duration)}` : ""}
         </p>
         <p id="editor-status" role="status" className="ml-auto flex min-w-0 items-center gap-2 truncate text-[13px] text-muted">
-          {busy && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-brand-ink motion-safe:animate-pulse" />}
-          <span className={`truncate ${!busy && announce && !offline ? "text-brand-ink font-medium" : ""}`}>{statusText || announce || ""}</span>
+          {making && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-brand-ink motion-safe:animate-pulse" />}
+          <span className={`truncate ${!making && announce && !offline ? "text-brand-ink font-medium" : ""}`}>{statusText || announce || ""}</span>
         </p>
+        {finalFile && (
+          <p id="final-file-status" role="status" className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium ${finalFile === "ready" ? "bg-lime-100 text-lime-800" : "bg-surface text-muted"}`}>
+            {finalFile === "ready" ? <Check aria-hidden="true" size={12} /> : <LoaderCircle aria-hidden="true" size={12} className="motion-safe:animate-spin" />}
+            {finalFile === "ready" ? "Final file ready" : "Making the final file…"}
+          </p>
+        )}
         <button
           id="editor-theme"
           type="button"

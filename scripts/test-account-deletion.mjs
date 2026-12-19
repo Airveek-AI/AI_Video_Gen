@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accountDeletionHandler, removeUserFiles, removeUserLogos, removeUserObjects, templateObjects, withPreviewObjects } from "../supabase/functions/delete-account/handler.ts";
+import { accountDeletionHandler, removeUserFiles, removeUserLive, removeUserLogos, removeUserObjects, templateObjects, withPreviewObjects } from "../supabase/functions/delete-account/handler.ts";
 
 const origin = "https://airveek.example";
 const user = "7368b4bc-4c12-4222-882a-6b51622c0b64";
@@ -184,4 +184,19 @@ test("account removal deletes the user's own styles: the reference (upload abort
   assert.ok(events.indexOf(`abort:templates/${id}/reference.mp4:up-1`) < events.indexOf(`delete:templates/${id}/reference.mp4`));
   assert.ok(events.includes(`delete:templates/${id}/v2/preview.mp4`));
   assert.equal(events.filter((event) => event.startsWith("abort:")).length, 1);
+});
+
+test("removeUserLive deletes everything under live/<user>/ (every pack and the shared footage) and nothing outside it", async () => {
+  const user = "7368b4bc-4c12-4222-882a-6b51622c0b64";
+  const asked = [];
+  const deleted = [];
+  const keys = [`live/${user}/v1/c1/live.json`, `live/${user}/v1/c1/f/assets/logo.png`, `live/${user}/foot/${"a".repeat(32)}.mp4`, `live/${user}x/v/c/live.json`, `proxy/${user}/x.mp4`, `live/${user}/../other/x`];
+  await removeUserLive(user, { listObjects: async (prefix) => { asked.push(prefix); return keys; }, deleteObject: async (key) => { deleted.push(key); } });
+  assert.deepEqual(asked, [`live/${user}/`]);
+  assert.deepEqual(deleted.sort(), keys.slice(0, 3).sort());
+  // Best effort: a listing that fails, or a delete that fails, never fails the account deletion.
+  await removeUserLive(user, { listObjects: async () => { throw new Error("no list"); }, deleteObject: async () => {} });
+  const left = [];
+  await removeUserLive(user, { listObjects: async () => keys.slice(0, 3), deleteObject: async (key) => { if (key.endsWith("live.json")) throw new Error("no delete"); left.push(key); } });
+  assert.equal(left.length, 2, "the other objects are still removed");
 });

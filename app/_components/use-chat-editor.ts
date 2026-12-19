@@ -9,8 +9,13 @@ import {
   type Hit, type Note, type NoteAt, type NoteProgress,
 } from "../_lib/notes";
 import { clock as clockText, parseRange, sceneAt, wordsIn, type Scene, type Timeline } from "../_lib/timeline";
-import { TIMELINE_LOAD_TEXT } from "../_lib/video-rules";
-import { getResult, loadTimeline, type Video } from "../_lib/videos";
+import { isActive, TIMELINE_LOAD_TEXT } from "../_lib/video-rules";
+import { applyLiveOps, type LiveState } from "../_lib/live-edit";
+import { liveWanted } from "../_lib/live-config";
+import { parseLivePack, stateOf, type LiveLinks, type LivePack } from "../_lib/live-pack";
+import { mayAdoptEarly } from "../_lib/live-ref";
+import type { PlayerDriver } from "../_lib/player-driver";
+import { getLive, getResult, loadTimeline, type Video } from "../_lib/videos";
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The chat editor's state. Call `useChatEditor` once, in `Editor` (editor.tsx), so the composer, the tray and the panels
@@ -45,8 +50,15 @@ export type ChatEditor = {
   progress: NoteProgress | null;
   /** True when nothing may change: status is not "ready", or a change is being made (`busy`). Dim and disable inputs. */
   readOnly: boolean;
-  /** A version in this chat is queued or processing. The bar shows the worker's step while this is true. */
+  /** Another version of this chat is queued or processing (not the one being edited): the notes wait. The bar shows the worker's step while this is true. */
   busy: boolean;
+  /** The version being edited is still being made: its live preview is ready (the engine publishes it before the final render) and
+   * the final file is on its way. Notes can be added; Apply waits until it is done. */
+  finalPending: boolean;
+  /** "making" while `finalPending`; "ready" once the version that was shown early has its final file; null otherwise. */
+  final: "making" | "ready" | null;
+  /** The id of the version that was adopted while it was still being made, or null. */
+  earlyId: string | null;
   /** The plain error text when `status` is "error". */
   error: string;
   /** Loads the timeline again after an error. */
@@ -161,9 +173,32 @@ export type ChatEditor = {
   openId: string | null;
   /** For the URL reader only: sets `openId` from `?edit=` without pushing history. */
   syncId: (id: string | null) => void;
-  /** For editor-player.tsx only: the video element, and what it reports back. */
+  /** For the players only: the preview video element, the way whichever player is on screen registers its driver (the call returns the way to let it go), and what they report back. */
   videoRef: RefObject<HTMLVideoElement | null>;
+  bindDriver: (driver: PlayerDriver) => () => void;
   player: PlayerBind;
+  /** The live preview: see LiveView. */
+  live: LiveView;
+};
+
+// The live preview (plans/live-preview.md): the film drawn in the browser, so quick edits show at once.
+// "off": the preview video plays (no sandbox is set up, a phone, a version without a pack, or the live player failed).
+// "loading": the pack is on its way. "ready": the live player plays it.
+export type LiveView = {
+  mode: "off" | "loading" | "ready";
+  pack: LivePack | null;
+  /** The signed links of the pack (names of timeline.live.keys), renewed every 50 minutes. */
+  links: LiveLinks | null;
+  /** The poster (frame 0 of the clean footage), shown until the live player is ready. */
+  poster: string | null;
+  /** The pack with the notes' quick edits applied; null unless `mode` is "ready". */
+  state: LiveState | null;
+  /** The ids of the notes whose edits all show now. */
+  shown: ReadonlySet<string>;
+  /** True when a shown edit is drawn approximately (a zoom also nudges the graphics' windows in the final file). */
+  approx: boolean;
+  /** The live player could not start or lost its way: play the preview video from here on (for this version). */
+  fail: () => void;
 };
 
 export type PlayerBind = {
@@ -199,6 +234,12 @@ function createTimeStore() {
 
 type Loaded = { id: string; round: number; timeline: Timeline | null; strip: string | null; notes: Note[]; failed: string | null };
 type Links = { id: string; round: number; watch: string | null; proxy: string | null; frames: string | null; failed: boolean };
+// The pack's links and the pack itself, each for one version's one pack (timeline.live.id changes when a newer pack is published).
+type LiveSigned = { id: string; liveId: string; links: LiveLinks | null };
+type Packed = { key: string; pack: LivePack | null };
+// A version adopted while it was still being made: its id and the version it was made from.
+type Early = { id: string; parent: string };
+const POLL_MS = 3000;
 type Where = { id: string | null; path: GuidePath };
 type Sent = Applied & { before: Timeline };
 type Pick_ = { id: string; sel: Selection | null };
@@ -227,6 +268,8 @@ const storage = (): Pick<Storage, "getItem" | "setItem" | "removeItem"> | null =
 
 const LINK_LIFETIME_MS = 50 * 60 * 1000;
 const noNotes: Note[] = [];
+const noShown: ReadonlySet<string> = new Set();
+const noopSubscribe = () => () => undefined;
 const noLanes: Lane[] = [];
 
 type Input = { userId: string | undefined; videos: readonly Video[]; busy: boolean; label: (video: Video) => string };
@@ -235,8 +278,12 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   const router = useRouter();
   const [openId, setOpenId] = useState<string | null>(null);
   const pushed = useRef(false);
-  const base = useMemo(() => (openId ? videos.find((video) => video.id === openId && video.status === "done") ?? null : null), [openId, videos]);
+  const [early, setEarly] = useState<Early | null>(null);
+  // A finished version, or the version being made when it was adopted for its live preview (its early timeline had `live`).
+  const base = useMemo(() => (openId ? videos.find((video) => video.id === openId && (video.status === "done" || (video.status === "processing" && video.id === early?.id))) ?? null : null), [openId, videos, early]);
   const baseId = base?.id ?? null;
+  const baseDone = base?.status === "done";
+  const finalPending = base?.status === "processing";
   const [round, setRound] = useState(0);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [links, setLinks] = useState<Links | null>(null);
@@ -256,6 +303,18 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   const [fullFor, setFullFor] = useState<string | null>(null);
   const stopAt = useRef<number | null>(null);
   const ref = useRef<HTMLVideoElement | null>(null);
+  const driver = useRef<PlayerDriver | null>(null);
+  const bindDriver = useCallback((next: PlayerDriver) => {
+    driver.current = next;
+    return () => {
+      if (driver.current === next) driver.current = null;
+    };
+  }, []);
+  const [packed, setPacked] = useState<Packed | null>(null);
+  const [signed, setSigned] = useState<LiveSigned | null>(null);
+  const [liveLost, setLiveLost] = useState<string | null>(null);
+  const [skipEarly, setSkipEarly] = useState<string | null>(null);
+  const liveOk = useSyncExternalStore(noopSubscribe, liveWanted, () => false);
   const [clock] = useState(() => createTimeStore());
 
   // The timeline, its strip picture and the saved notes of this version.
@@ -263,32 +322,106 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     if (!userId || !baseId) return;
     const controller = new AbortController();
     loadTimeline(userId, baseId, controller.signal).then(({ timeline, strip }) => {
-      const notes = timeline ? loadNotes(baseId, timeline, storage()) : noNotes;
-      setLoaded({ id: baseId, round, timeline, strip, notes, failed: null });
+      // The same version again (it just finished, or a settings-fix round published a newer pack with another plan): the notes already in
+      // memory stay, whatever the plan, and are saved again under the new plan so a reload keeps them too.
+      setLoaded((previous) => {
+        const kept = previous && previous.id === baseId && previous.timeline && timeline ? previous.notes : null;
+        if (kept && kept.length > 0 && timeline && previous && previous.timeline && previous.timeline.plan !== timeline.plan) saveNotes(baseId, timeline.plan, kept, storage());
+        return { id: baseId, round, timeline, strip, notes: kept ?? (timeline ? loadNotes(baseId, timeline, storage()) : noNotes), failed: null };
+      });
     }, (failure: unknown) => {
       if (controller.signal.aborted) return;
       setLoaded({ id: baseId, round, timeline: null, strip: null, notes: noNotes, failed: failure instanceof Error ? failure.message : TIMELINE_LOAD_TEXT });
     });
     return () => controller.abort();
-  }, [userId, baseId, round]);
+  }, [userId, baseId, baseDone, round]);
 
-  // The signed play link, renewed a little before it expires.
+  // The signed play link of a finished version, renewed a little before it expires.
   useEffect(() => {
-    if (!userId || !baseId) return;
+    if (!userId || !baseId || !baseDone) return;
     let alive = true;
     getResult(userId, baseId).then((found) => {
       if (alive) setLinks({ id: baseId, round: linkRound, watch: found.watch, proxy: found.proxy, frames: found.frames, failed: false });
     }, () => {
       if (alive) setLinks((previous) => (previous && previous.id === baseId && previous.watch ? previous : { id: baseId, round: linkRound, watch: null, proxy: null, frames: null, failed: true }));
     });
-    const timer = window.setTimeout(() => setLinkRound((value) => value + 1), LINK_LIFETIME_MS);
     return () => {
       alive = false;
+    };
+  }, [userId, baseId, baseDone, linkRound]);
+  useEffect(() => {
+    if (!baseId) return;
+    const timer = window.setTimeout(() => setLinkRound((value) => value + 1), LINK_LIFETIME_MS);
+    return () => window.clearTimeout(timer);
+  }, [baseId, linkRound]);
+
+  // The live pack's signed links (also while the version is still being made), and the pack itself: a small file, fetched once per pack.
+  const liveRefId = loaded && loaded.id === baseId ? loaded.timeline?.live?.id ?? null : null;
+  useEffect(() => {
+    if (!userId || !baseId || !liveOk || !liveRefId) return;
+    let alive = true;
+    getLive(userId, baseId).then((links) => {
+      if (alive) setSigned({ id: baseId, liveId: liveRefId, links });
+    }, () => {
+      if (alive) setSigned((previous) => (previous && previous.id === baseId && previous.liveId === liveRefId && previous.links ? previous : { id: baseId, liveId: liveRefId, links: null }));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [userId, baseId, liveOk, liveRefId, linkRound]);
+  const liveSigned = signed && signed.id === baseId && signed.liveId === liveRefId ? signed : null;
+  const liveLinks = liveSigned?.links && liveSigned.links.id === liveRefId ? liveSigned.links : null;
+  const packKey = baseId && liveRefId ? `${baseId}:${liveRefId}` : null;
+  const packLink = liveLinks?.urls["live.json"] ?? null;
+  const packedHere = packed !== null && packed.key === packKey;
+  useEffect(() => {
+    if (!packKey || !packLink || packedHere) return;
+    const controller = new AbortController();
+    fetch(packLink, { signal: controller.signal, credentials: "omit" })
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error("pack"))))
+      .then((raw: unknown) => {
+        const pack = parseLivePack(raw);
+        setPacked({ key: packKey, pack: pack && pack.id === liveRefId ? pack : null });
+      }, () => {
+        if (!controller.signal.aborted) setPacked({ key: packKey, pack: null });
+      });
+    return () => controller.abort();
+  }, [packKey, packLink, packedHere, liveRefId]);
+
+  // While the version made from this one is still being rendered, its timeline can already carry the live preview (the engine publishes the
+  // pack right after compose). The editor then moves to that version at once ("Showing now · final file on its way"); the final file lands
+  // on the same version later, so nothing is swapped under the creator's eyes.
+  const childId = useMemo(() => (base && baseDone ? videos.find((video) => video.parent === base.id && video.status === "processing")?.id ?? null : null), [base, baseDone, videos]);
+  const parentId = baseId;
+  useEffect(() => {
+    if (!userId || !parentId || !childId || !mayAdoptEarly(childId, skipEarly, liveOk)) return;
+    const controller = new AbortController();
+    let alive = true;
+    let timer = 0;
+    const look = () => {
+      loadTimeline(userId, childId, controller.signal).then(({ timeline, strip }) => {
+        if (!alive) return;
+        if (!timeline || !timeline.live) { timer = window.setTimeout(look, POLL_MS); return; }
+        setLoaded({ id: childId, round, timeline, strip, notes: loadNotes(childId, timeline, storage()), failed: null });
+        setEarly({ id: childId, parent: parentId });
+        setLandedId(childId);
+        setWhere({ id: childId, path: "ready" });
+        setStartedFor(null);
+        setOpenId(childId);
+        router.replace(`/?edit=${encodeURIComponent(childId)}`, { scroll: false });
+      }, () => {
+        if (alive && !controller.signal.aborted) timer = window.setTimeout(look, POLL_MS * 2);
+      });
+    };
+    timer = window.setTimeout(look, POLL_MS);
+    return () => {
+      alive = false;
+      controller.abort();
       window.clearTimeout(timer);
     };
-  }, [userId, baseId, linkRound]);
+  }, [userId, parentId, childId, liveOk, round, router, skipEarly]);
 
-  // A new version starts at 0:00, paused.
+  // A new version starts at 0:00, paused. (One that was shown early and is now done keeps playing.)
   useEffect(() => {
     clock.set(0);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the new video starts paused; the player reports the real state next
@@ -313,42 +446,42 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   if (base) {
     if (!current) status = "loading";
     else if (current.failed) status = "error";
-    else if (!base.changeable) { status = "readonly"; readOnlyReason = "expired"; }
+    else if (!base.changeable && baseDone) { status = "readonly"; readOnlyReason = "expired"; }
     else if (base.quality === "high" || timeline?.editable === false) { status = "readonly"; readOnlyReason = "high"; }
     else if (!timeline) { status = "empty"; readOnlyReason = "missing"; }
     else status = "ready";
   }
-  const readOnly = status !== "ready" || busy;
-  const shownReason: ReadOnlyReason | null = readOnlyReason ?? (busy && status === "ready" ? "busy" : null);
+  // A version being made that was adopted for its live preview is the one edited: only another version in the making holds the notes back.
+  const busyElse = busy && videos.some((video) => isActive(video.status) && video.id !== baseId);
+  const readOnly = status !== "ready" || busyElse;
+  const shownReason: ReadOnlyReason | null = readOnlyReason ?? (busyElse && status === "ready" ? "busy" : null);
 
   const duration = timeline?.duration ?? 0;
   const seek = useCallback((seconds: number, fast = false) => {
     stopAt.current = null;
-    const video = ref.current;
-    const limit = video && Number.isFinite(video.duration) ? video.duration : duration;
+    const player = driver.current;
+    const known = player?.duration() ?? null;
+    const limit = known ?? duration;
     const at = Math.max(0, Math.min(Number.isFinite(seconds) ? seconds : 0, limit > 0 ? limit : seconds));
-    if (video) {
-      if (fast && typeof video.fastSeek === "function") video.fastSeek(at);
-      else video.currentTime = at;
-    }
+    player?.seek(at, fast);
     clock.set(at);
   }, [clock, duration]);
 
   const toggle = useCallback(() => {
-    const video = ref.current;
-    if (!video) return;
+    const player = driver.current;
+    if (!player) return;
     stopAt.current = null;
-    if (video.paused) void video.play().catch(() => undefined);
-    else video.pause();
+    if (player.paused()) void player.play().catch(() => undefined);
+    else player.pause();
   }, []);
   const pause = useCallback(() => {
     stopAt.current = null;
-    ref.current?.pause();
+    driver.current?.pause();
   }, []);
   const playRange = useCallback((t0: number, t1: number) => {
     seek(t0);
     stopAt.current = t1;
-    void ref.current?.play().catch(() => undefined);
+    void driver.current?.play().catch(() => undefined);
   }, [seek]);
 
   const target = useMemo<Target | null>(() => {
@@ -416,8 +549,8 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     saveNotes(baseId, timeline.plan, next, storage());
   }, [baseId, timeline]);
 
-  const canNote = status === "ready" && !busy;
-  const progress = useMemo(() => (busy ? videos.findLast((video) => video.parent !== null && video.status === "processing")?.noteProgress ?? null : null), [busy, videos]);
+  const canNote = status === "ready" && !busyElse;
+  const progress = useMemo(() => (busyElse ? videos.findLast((video) => video.parent !== null && video.status === "processing")?.noteProgress ?? null : null), [busyElse, videos]);
   const draft = draftState && draftState.id === baseId ? draftState.value : null;
   const selectedNote = noteState && noteState.id === baseId && notes.some((note) => note.id === noteState.value) ? noteState.value : null;
   const sfxPanel = sfxState && sfxState.id === baseId ? sfxState.value : null;
@@ -455,9 +588,9 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   }, [canNote, setDraft]);
   const pinVideo = useCallback((x: number, y: number) => {
     if (!canNote || !timeline) return;
-    const video = ref.current;
-    video?.pause();
-    const t = Math.max(0, Math.min(timeline.duration, video ? video.currentTime : clock.get()));
+    const player = driver.current;
+    player?.pause();
+    const t = Math.max(0, Math.min(timeline.duration, player ? player.time() : clock.get()));
     stopAt.current = null;
     clock.set(t);
     const pinned = pinAt(timeline, t, x, y);
@@ -485,7 +618,7 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     if (!note || !timeline) return;
     selectNote(id);
     stopAt.current = null;
-    ref.current?.pause();
+    driver.current?.pause();
     const t = note.at === null ? null : isPin(note.at) ? note.at.t : note.at.t0;
     if (t !== null) seek(t);
   }, [notes, timeline, selectNote, seek]);
@@ -548,7 +681,7 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
       const stop = stopAt.current;
       if (stop !== null && seconds >= stop) {
         stopAt.current = null;
-        ref.current?.pause();
+        driver.current?.pause();
       }
     },
     onPlaying: setPlaying,
@@ -578,6 +711,22 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     setStartedFor(null);
   }, []);
 
+  // ----- the live preview -----
+  const livePack = packed !== null && packed.key === packKey ? packed.pack : null;
+  const liveFailed = liveSigned !== null && liveSigned.links === null;
+  const liveMode: LiveView["mode"] = !liveOk || !liveRefId || liveFailed || liveLost === baseId || (packedHere && !livePack) ? "off" : livePack && liveLinks ? "ready" : "loading";
+  const liveShown = useMemo(() => {
+    if (liveMode !== "ready" || !livePack) return { state: null, shown: noShown, approx: false };
+    const start: LiveState = stateOf(livePack);
+    const rows = notes.flatMap((note) => note.ops.map((op) => ({ id: note.id, op })));
+    if (!timeline || rows.length === 0) return { state: start, shown: noShown, approx: false };
+    const result = applyLiveOps(start, rows.map((row) => row.op), timeline.scenes);
+    const done = new Map<string, boolean>();
+    rows.forEach((row, at) => done.set(row.id, (done.get(row.id) ?? true) && result.live[at] === true));
+    return { state: result.state, shown: new Set([...done].filter((entry) => entry[1]).map((entry) => entry[0])), approx: result.approx && result.live.some(Boolean) };
+  }, [liveMode, livePack, notes, timeline]);
+  const failLive = useCallback(() => setLiveLost(baseId), [baseId]);
+  const live: LiveView = { mode: liveMode, pack: livePack, links: liveLinks, poster: liveLinks?.urls["poster.jpg"] ?? null, state: liveShown.state, shown: liveShown.shown, approx: liveShown.approx, fail: failLive };
   const fresh = useMemo(() => {
     if (!sent || !timeline || !landedId || landedId !== baseId || sent.from === baseId) return null;
     // One row per sent note, then the chat box's ask: where it sits in the new version.
@@ -593,19 +742,33 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     const whole = ranges.length === 0 && (found === "whole" || rows.some((row) => row === null));
     return { ranges, whole, rows };
   }, [sent, timeline, landedId, baseId]);
-  const startAt = fresh && src && startedFor !== baseId ? playFrom(fresh.whole ? "whole" : fresh.ranges) : null;
+  const startAt = fresh && (src || liveMode === "ready") && startedFor !== baseId ? playFrom(fresh.whole ? "whole" : fresh.ranges) : null;
   const consumeStart = useCallback(() => setStartedFor(baseId), [baseId]);
   const fallBackToFull = useCallback(() => setFullFor(baseId), [baseId]);
+
+  // The version shown early cannot be played (no live player, or it failed) and has no file yet, or it failed: back to the version it was made from.
+  const lost = early !== null && baseId === early.id && finalPending && liveMode === "off";
+  const gone = early !== null && (() => { const made = videos.find((video) => video.id === early.id); return !made || made.status === "failed" || made.status === "queued"; })();
+  useEffect(() => {
+    if (!early || (!lost && !gone)) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the version being made failed or cannot be shown: the editor goes back to its parent
+    setSkipEarly(early.id);
+    setEarly(null);
+    setOpenId((previous) => (previous === early.id ? early.parent : previous));
+    setLandedId(null);
+    setWhere({ id: early.parent, path: "making" });
+    router.replace(`/?edit=${encodeURIComponent(early.parent)}`, { scroll: false });
+  }, [early, lost, gone, router]);
   const applied: Applied | null = sent ? { ops: sent.ops, ask: sent.ask, ranges: sent.ranges, from: sent.from, lines: sent.lines, notes: sent.notes } : null;
 
   return {
     src, light, frames, linkFailed: Boolean(mine?.failed), fallBackToFull, playRange, guide: path, go, back, glow, setGlow, addAll, markApplied, restoreApplied, applied, fresh, landed, startAt, consumeStart,
-    base, label: base ? label(base) : "", status, readOnlyReason: shownReason, readOnly, busy, progress, error: current?.failed ?? "",
+    base, label: base ? label(base) : "", status, readOnlyReason: shownReason, readOnly, busy: busyElse, finalPending, final: finalPending ? "making" : early && early.id === baseId && baseDone ? "ready" : null, earlyId: early?.id ?? null, progress, error: current?.failed ?? "",
     timeline, strip, watch, selection, target, selectedScene, notes, tray, add, undo, clear,
     tool, setTool: writeTool, canNote, draft, pinVideo, startDraft, cancelDraft, saveDraft, editNote, removeNote, selectedNote, jumpNote, clearNote: () => selectNote(null), retryNote,
     tab, setTab, sfxPanel, openSfx, closeSfx,
     playing, clock, seek, toggle, pause, selectWords, selectScene, clearSelection,
-    open, close, openId, syncId, videoRef: ref, player,
+    open, close, openId, syncId, videoRef: ref, bindDriver, player, live,
     retry: () => setRound((value) => value + 1),
   };
 }

@@ -106,7 +106,7 @@ test("restore must match an existing cut; zoom edits and music and captions repl
   assert.equal(items[0].op.mood, "warm");
   const off = parseTimeline({ ...JSON.parse(readFileSync(new URL("./fixtures/timeline.json", import.meta.url), "utf8")), settings: { music: false } });
   assert.match(addOp([], { op: "music", mood: "calm", level: null }, off).error, /Music is off/);
-  assert.equal(LEVELS.medium, 0.1);
+  assert.equal(LEVELS.medium, 0.12);
 });
 
 test("the tray holds at most 20 edits", () => {
