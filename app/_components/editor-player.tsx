@@ -14,11 +14,12 @@ import { useEditorTime, type ChatEditor } from "./use-chat-editor";
 // The live player (and its code) is fetched only when the editor opens on a laptop with a sandbox set up.
 const LivePlayer = dynamic(() => import("./live-player").then((module) => module.LivePlayer), { ssr: false });
 
-const roundButton = "grid size-10 max-md:size-11 shrink-0 place-items-center rounded-full text-ink hover:bg-surface disabled:text-muted";
-// Laptop: as wide as the editor's first row allows at 9:16 (its height minus the 3rem controls row), never more than 42% of its width.
-// Phone: pinned, 232px tall (about 28dvh).
-const frame = "relative aspect-[9/16] shrink-0 overflow-hidden rounded-2xl bg-surface max-md:h-[28dvh] md:w-[min(calc((100cqh_-_3rem)_*_0.5625),42cqw)]";
-const badge = "pointer-events-none absolute top-2 left-2 z-10 max-w-[calc(100%-1rem)] truncate rounded-full bg-black/70 px-2.5 py-1 text-[12px] leading-4 font-medium text-white";
+const transport = "grid size-8 shrink-0 place-items-center rounded-[10px] text-ink outline-none hover:bg-ink/[0.06] focus-visible:ring-2 focus-visible:ring-ink disabled:text-muted disabled:hover:bg-transparent max-md:size-11";
+// Laptop: the stage is the picture plus 12px around it; the picture is as tall as the editor's first row allows at 9:16 (its height
+// minus the stage padding and the 2.75rem controls row), never more than 40% of the row's width.
+// Phone: pinned, 28dvh tall.
+const frame = "relative aspect-[9/16] shrink-0 overflow-hidden rounded-[10px] bg-stone-200 max-md:h-[28dvh] md:w-[min(calc((100cqh_-_4.25rem)_*_0.5625),40cqw)]";
+const badge = "pointer-events-none absolute top-2 left-2 z-10 max-w-[calc(100%-1rem)] truncate rounded-[6px] bg-black/70 px-2 py-1 text-[12px] leading-4 font-medium text-white";
 const SLOW_MS = 4000;
 
 type Connection = { saveData?: boolean; effectiveType?: string };
@@ -34,8 +35,8 @@ function Time({ editor }: { editor: ChatEditor }) {
   const time = useEditorTime(editor);
   const total = editor.timeline?.duration ?? editor.base?.resultSeconds ?? 0;
   return (
-    <p id="editor-time" role="timer" aria-label="Playback time" className="min-w-[5.5rem] shrink-0 text-center text-[13px] tabular-nums text-muted max-md:min-w-0 max-md:text-[12px]">
-      {clockText(time)} / {clockText(total)}
+    <p id="editor-time" role="timer" aria-label="Playback time" className="shrink-0 text-[12px] leading-4 font-medium text-muted tabular-nums max-md:text-[13px]">
+      <span className="text-ink">{clockText(time)}</span> / {clockText(total)}
     </p>
   );
 }
@@ -228,7 +229,7 @@ export function EditorPlayer({ editor, note, next }: Props) {
     </>
   );
   return (
-    <div id="editor-player" className="flex min-w-0 flex-col items-center gap-2 max-md:flex-row max-md:gap-3">
+    <div id="editor-player" className="flex min-w-0 flex-col items-center gap-1 rounded-[14px] bg-stage p-3 pb-1 md:h-full md:min-w-[17rem] max-md:flex-row max-md:items-stretch max-md:gap-3 max-md:rounded-none max-md:bg-transparent max-md:p-0">
       <div className={frame}>
         {liveOn ? (
           <>
@@ -274,7 +275,7 @@ export function EditorPlayer({ editor, note, next }: Props) {
                   void element.play().catch(() => undefined);
                   setBlocked(null);
                 }}
-                className="absolute inset-x-3 bottom-3 z-10 inline-flex h-12 items-center justify-center gap-2 rounded-full bg-brand px-4 text-[15px] font-medium text-brand-ink shadow-md hover:bg-brand-hover"
+                className="absolute inset-x-3 bottom-3 z-10 inline-flex h-11 items-center justify-center gap-2 rounded-[10px] bg-brand px-4 text-[14px] font-medium text-brand-ink shadow-[0_8px_24px_-8px_rgb(0_0_0/0.35)] hover:bg-brand-hover"
               >
                 <Play aria-hidden="true" size={18} />Play your change ({clockText(blocked)})
               </button>
@@ -287,7 +288,7 @@ export function EditorPlayer({ editor, note, next }: Props) {
                   if (videoRef.current) videoRef.current.muted = false;
                   setSoundOff(false);
                 }}
-                className="absolute right-2 bottom-2 z-10 inline-flex h-11 items-center gap-1.5 rounded-full bg-black/75 px-3.5 text-[13px] font-medium text-white hover:bg-black"
+                className="absolute right-2 bottom-2 z-10 inline-flex h-11 items-center gap-1.5 rounded-[10px] bg-black/75 px-3.5 text-[13px] font-medium text-white hover:bg-black"
               >
                 <Volume2 aria-hidden="true" size={15} />Tap for sound
               </button>
@@ -298,22 +299,22 @@ export function EditorPlayer({ editor, note, next }: Props) {
             {unavailable ? (
               <div className="flex flex-col items-center gap-3">
                 <p role="alert" className="text-sm text-red-700">Couldn’t load your video.</p>
-                <button type="button" className="h-10 rounded-full bg-white px-4 text-[13px] font-medium hover:bg-line" onClick={() => { reloads.current = { light: 0, full: 0 }; setFailedLink(null); player.renewLink(); }}>Try again</button>
+                <button type="button" className="h-11 rounded-[10px] bg-panel px-4 text-[13px] font-medium hover:bg-line md:h-9" onClick={() => { reloads.current = { light: 0, full: 0 }; setFailedLink(null); player.renewLink(); }}>Try again</button>
               </div>
             ) : <span className="sr-only" role="status">Loading the video</span>}
           </div>
         )}
       </div>
-      <div className="flex shrink-0 items-center justify-center gap-2 max-md:flex-col max-md:gap-1 md:h-11">
-        {editor.status === "ready" && <div className="max-md:order-last max-md:mt-1"><ToolToggle editor={editor} /></div>}
-        <div className="flex items-center justify-center gap-1 max-md:flex-col">
-          <button id="editor-step-back" type="button" aria-label="Back 1 second" title="Back 1 second" className={roundButton} disabled={!ready} onClick={() => step(-1)}><RotateCcw aria-hidden="true" size={18} /></button>
-          <button id="editor-play" type="button" aria-label={editor.playing ? "Pause" : "Play"} title={editor.playing ? "Pause" : "Play"} className={`${roundButton} bg-brand text-brand-ink hover:bg-brand-hover`} disabled={!ready} onClick={editor.toggle}>
-            {editor.playing ? <Pause aria-hidden="true" size={20} /> : <Play aria-hidden="true" size={20} />}
+      <div className="flex h-11 w-full min-w-0 shrink-0 items-center justify-between gap-2 max-md:h-auto max-md:flex-1 max-md:flex-col max-md:justify-center max-md:gap-3">
+        <div className="flex flex-1 justify-start max-md:order-last max-md:flex-none">{editor.status === "ready" && <ToolToggle editor={editor} />}</div>
+        <div className="flex items-center gap-0.5 max-md:gap-2">
+          <button id="editor-step-back" type="button" aria-label="Back 1 second" title="Back 1 second" className={transport} disabled={!ready} onClick={() => step(-1)}><RotateCcw aria-hidden="true" size={16} /></button>
+          <button id="editor-play" type="button" aria-label={editor.playing ? "Pause" : "Play"} title={editor.playing ? "Pause (Space)" : "Play (Space)"} className="grid size-9 shrink-0 place-items-center rounded-full bg-ink text-white outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-stage disabled:opacity-40 max-md:size-12" disabled={!ready} onClick={editor.toggle}>
+            {editor.playing ? <Pause aria-hidden="true" size={16} className="fill-current" /> : <Play aria-hidden="true" size={16} className="translate-x-px fill-current" />}
           </button>
-          <button id="editor-step-forward" type="button" aria-label="Forward 1 second" title="Forward 1 second" className={roundButton} disabled={!ready} onClick={() => step(1)}><RotateCw aria-hidden="true" size={18} /></button>
-          <Time editor={editor} />
+          <button id="editor-step-forward" type="button" aria-label="Forward 1 second" title="Forward 1 second" className={transport} disabled={!ready} onClick={() => step(1)}><RotateCw aria-hidden="true" size={16} /></button>
         </div>
+        <div className="flex flex-1 justify-end max-md:order-first max-md:flex-none"><Time editor={editor} /></div>
       </div>
     </div>
   );

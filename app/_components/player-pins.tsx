@@ -11,7 +11,7 @@ const W = 1080;
 const H = 1920;
 const NEAR = 0.25;
 
-const dot = "absolute grid size-6 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-amber-500 text-[11px] font-semibold text-white ring-2 ring-white";
+const dot = "absolute grid size-6 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-note text-[12px] font-semibold text-stone-950 tabular-nums shadow-[0_2px_8px_rgb(0_0_0/0.35)] ring-2 ring-white";
 
 // Other notes' pins show only while the playhead is within a quarter of a second of their time (a selected note's pin stays).
 function Pins({ editor }: { editor: ChatEditor }) {
@@ -75,12 +75,12 @@ export function PlayerPins({ editor, next }: { editor: ChatEditor; next: string 
       <Pins editor={editor} />
       {draftPin && draftNumber > 0 && (
         <span aria-hidden="true" className={`${dot} z-[8] pointer-events-none ring-2 ring-white`} style={{ left: `${(draftPin.x / W) * 100}%`, top: `${(draftPin.y / H) * 100}%` }}>
-          <span className="absolute inset-0 rounded-full bg-amber-500/60 motion-safe:animate-ping" />
+          <span className="absolute inset-0 rounded-full bg-note/60 motion-safe:animate-ping" />
           <span className="relative">{draftNumber}</span>
         </span>
       )}
       {hint && (
-        <p id="player-comment-hint" role="status" className="pointer-events-none absolute inset-x-2 bottom-2 z-[9] mx-auto w-fit max-w-[calc(100%-1rem)] rounded-full bg-black/70 px-3 py-1.5 text-center text-[12px] leading-4 font-medium text-white">{hint}</p>
+        <p id="player-comment-hint" role="status" className="pointer-events-none absolute inset-x-2 bottom-2 z-[9] mx-auto w-fit max-w-[calc(100%-1rem)] rounded-[8px] bg-black/75 px-2.5 py-1.5 text-center text-[12px] leading-4 font-medium text-white backdrop-blur-sm">{hint}</p>
       )}
     </>
   );

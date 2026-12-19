@@ -30,13 +30,13 @@ export function placeholderFor(at: NoteAt | null, kind: NoteKind | null): string
 
 // The dot that matches the note's pin on the video.
 export function NumberDot({ n }: { n: number }) {
-  return <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-amber-500 text-[11px] font-semibold text-white">{n}</span>;
+  return <span aria-hidden="true" className="grid size-5 shrink-0 place-items-center rounded-full bg-note text-[11px] font-semibold text-stone-950 tabular-nums">{n}</span>;
 }
 
 export function TagChip({ kind, by }: { kind: NoteKind; by?: "rules" | "user" }) {
   return (
-    <span className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full bg-surface px-2.5 text-[12px] font-medium" title={by === "user" ? "You chose this type" : undefined}>
-      <span aria-hidden="true" className="size-2 rounded-full" style={{ background: KIND_DOTS[kind] }} />{KIND_NAMES[kind]}
+    <span className="inline-flex h-5 shrink-0 items-center gap-1.5 text-[12px] font-medium text-muted" title={by === "user" ? "You chose this type" : undefined}>
+      <span aria-hidden="true" className="size-1.5 rounded-full" style={{ background: KIND_DOTS[kind] }} />{KIND_NAMES[kind]}
     </span>
   );
 }
@@ -85,20 +85,20 @@ function Draft({ editor }: { editor: ChatEditor }) {
       aria-label={header}
       onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.stopPropagation(); cancel(); } }}
       className={phone
-        ? "fixed inset-x-0 bottom-0 z-40 flex max-h-[70dvh] flex-col gap-2.5 overflow-y-auto rounded-t-3xl border border-line bg-white p-4 shadow-[0_-8px_32px_-8px_#1c191740]"
-        : "flex min-w-0 flex-col gap-2.5 rounded-2xl border-2 border-brand-ink bg-white p-3.5"}
+        ? "fixed inset-x-0 bottom-0 z-40 flex max-h-[70dvh] flex-col gap-3 overflow-y-auto rounded-t-[20px] border-t border-line bg-panel p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-[0_-12px_32px_-12px_rgb(0_0_0/0.25)]"
+        : "flex min-w-0 flex-col gap-3 rounded-[12px] border border-ink/80 bg-panel p-3 shadow-[0_0_0_3px_color-mix(in_oklab,var(--color-note)_22%,transparent)]"}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <NumberDot n={number} />
-        <h2 id="note-title" tabIndex={-1} className="text-[15px] leading-6 font-medium outline-none">{header}</h2>
+        <h2 id="note-title" tabIndex={-1} className="text-[14px] leading-5 font-semibold tabular-nums outline-none">{header}</h2>
         <Menu
           id="note-tag" triggerId="note-tag" label="Change the type of this note" title="This note is about" align="start"
-          triggerClass="inline-flex h-8 items-center gap-1.5 rounded-full bg-surface px-2.5 max-md:h-11 max-md:px-3.5 text-[12px] font-medium outline-none hover:bg-line focus-visible:ring-2 focus-visible:ring-brand-ink"
-          trigger={<><span aria-hidden="true" className="size-2 rounded-full" style={{ background: KIND_DOTS[kind] }} />{KIND_NAMES[kind]}<ChevronDown aria-hidden="true" size={12} /></>}
+          triggerClass="ml-auto inline-flex h-7 items-center gap-1.5 rounded-[8px] border border-line px-2 text-[12px] font-medium outline-none hover:bg-stage focus-visible:ring-2 focus-visible:ring-ink max-md:h-11 max-md:px-3"
+          trigger={<><span aria-hidden="true" className="size-1.5 rounded-full" style={{ background: KIND_DOTS[kind] }} />{KIND_NAMES[kind]}<ChevronDown aria-hidden="true" size={12} className="text-muted" /></>}
           items={items}
         />
       </div>
-      {onLine && <p className="text-[13px] leading-5 text-muted">On: {onLine}</p>}
+      {onLine && <p className="-mt-1 truncate text-[12px] leading-4 text-muted">On {onLine}</p>}
       <label className="flex flex-col gap-1">
         <span className="sr-only">What should change?</span>
         <textarea
@@ -106,7 +106,7 @@ function Draft({ editor }: { editor: ChatEditor }) {
           placeholder={placeholderFor(at, picked)}
           onChange={(event) => { setText(event.target.value); setError(null); setQuickOff(false); }}
           onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }}
-          className="w-full resize-none rounded-xl border border-line bg-white px-3 py-2 text-[15px] leading-6 outline-none placeholder:text-muted focus:border-ink"
+          className="w-full resize-none rounded-[10px] border border-line bg-panel px-3 py-2 text-base leading-6 outline-none placeholder:text-muted focus:border-ink md:text-[14px] md:leading-5"
         />
         {Array.from(text).length >= 240 && <span className="self-end text-[12px] text-muted tabular-nums">{Array.from(text).length}/{MAX_NOTE_TEXT}</span>}
       </label>
@@ -120,8 +120,8 @@ function Draft({ editor }: { editor: ChatEditor }) {
       {quick && !quick.ops && quick.reason && <p className="text-[13px] leading-5 text-muted">{quick.reason}</p>}
       {error && <p role="alert" className="text-[13px] leading-5 text-red-700">{error}</p>}
       <div className="flex items-center gap-2">
-        <button id="note-add" type="button" onClick={submit} className="inline-flex h-11 items-center rounded-full bg-ink px-5 text-[13px] font-medium text-white hover:opacity-90 md:h-10">{old ? "Save note" : "Add note"}</button>
-        <button id="note-cancel" type="button" onClick={cancel} className="inline-flex h-11 items-center rounded-full px-4 text-[13px] font-medium hover:bg-surface md:h-10">Cancel</button>
+        <button id="note-add" type="button" onClick={submit} className="inline-flex h-11 items-center gap-2 rounded-[10px] bg-ink px-4 text-[13px] font-medium text-white outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-panel md:h-8">{old ? "Save note" : "Add note"}<kbd aria-hidden="true" className="font-sans text-[11px] opacity-60 max-md:hidden">↵</kbd></button>
+        <button id="note-cancel" type="button" onClick={cancel} className="inline-flex h-11 items-center rounded-[10px] px-3 text-[13px] font-medium text-muted outline-none hover:bg-stage hover:text-ink focus-visible:ring-2 focus-visible:ring-ink md:h-8">Cancel</button>
       </div>
     </section>
   );

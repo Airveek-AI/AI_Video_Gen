@@ -10,7 +10,7 @@ import type { ChatEditor } from "./use-chat-editor";
 const KINDS: { id: SfxKind; label: string }[] = [
   { id: "pop", label: "Pop" }, { id: "whoosh", label: "Whoosh" }, { id: "click", label: "Click" }, { id: "ding", label: "Ding" },
 ];
-const action = "inline-flex h-11 items-center gap-1.5 rounded-full border border-line bg-white px-3.5 text-[13px] font-medium enabled:hover:bg-surface disabled:opacity-50 md:h-10";
+const action = "inline-flex h-11 items-center gap-1.5 rounded-[10px] border border-line bg-panel px-3 text-[13px] font-medium outline-none enabled:hover:bg-stage focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-50 md:h-8 md:px-2.5";
 
 // A sound effect of this version: play it, remove it, swap it or make it quieter (each one is a quick note), or add one at the playhead.
 export function SfxDetail({ editor }: { editor: ChatEditor }) {
@@ -40,10 +40,10 @@ export function SfxDetail({ editor }: { editor: ChatEditor }) {
     return timeline.words.find((item) => item.t1 >= now)?.i ?? timeline.words.at(-1)?.i ?? 0;
   };
   return (
-    <section id="sfx-detail" aria-label={heading} className="flex min-w-0 flex-col gap-3 rounded-2xl border border-line bg-white p-3.5">
+    <section id="sfx-detail" aria-label={heading} className="flex min-w-0 flex-col gap-3 rounded-[12px] border border-line bg-panel p-3">
       <div className="flex items-center gap-2">
         <Title plain>{heading}</Title>
-        <button type="button" aria-label="Close" onClick={editor.closeSfx} className="ml-auto grid size-11 place-items-center rounded-full text-muted hover:bg-surface hover:text-ink md:size-9"><X aria-hidden="true" size={16} /></button>
+        <button type="button" aria-label="Close" onClick={editor.closeSfx} className="ml-auto grid size-11 place-items-center rounded-[8px] text-muted outline-none hover:bg-stage hover:text-ink focus-visible:ring-2 focus-visible:ring-ink md:size-7"><X aria-hidden="true" size={16} /></button>
       </div>
       {cue && (
         <div className="flex flex-wrap gap-2">

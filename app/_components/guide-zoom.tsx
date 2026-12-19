@@ -29,7 +29,7 @@ export function GuideZoom({ editor }: Pick<GuideTools, "editor">) {
                 aria-checked={current === value}
                 disabled={editor.readOnly}
                 onClick={() => setProblem(editor.add({ op: "zoom", word, type: value === "none" ? null : value }) ?? "")}
-                className={`${choiceButton} bg-white ${current === value ? "border-ink" : "border-line hover:border-stone-400"}`}
+                className={`${choiceButton} bg-panel ${current === value ? "border-ink" : "border-line hover:border-stone-400"}`}
               >{title}</button>
             ))}
           </div>

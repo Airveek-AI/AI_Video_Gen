@@ -29,6 +29,7 @@ import { ExploreView } from "./explore-view";
 import { ShareDialog, UnshareDialog } from "./share-dialog";
 import { Gallery } from "./style-gallery";
 import { warmLivePlayer } from "../_lib/live-warm";
+import { useEditorDark } from "../_lib/editor-look";
 import { useChatEditor } from "./use-chat-editor";
 import { useEditSettings } from "./use-edit-settings";
 import { useTeamRole } from "./use-team-role";
@@ -188,6 +189,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     label: (video) => { const chat = chats.find((item) => item.id === chatIdOf(video)); return chat ? `v${versionNumber(video, chat)}` : ""; },
   });
   const inEditor = editor.base !== null && !offHome;
+  const editorDark = useEditorDark();
   const [announce, setAnnounce] = useState("");
   const wasBusy = useRef(false);
   // A reload or a shared link with ?edit= opens the chat that holds that version.
@@ -821,8 +823,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
             exploreActive={onExplore} teamLink={team.role !== null} teamActive={onTeam} sharedChats={sharedChats} onShareVideo={shareChat} onUnshareVideo={askUnshare} />
         </aside>
       )}
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        <header id="editor-header" className={`relative z-30 flex h-16 shrink-0 items-center justify-between gap-2 pr-4 pl-[18px] md:px-5${inEditor ? " max-md:hidden" : ""}`}>
+      <div className={`relative flex min-h-0 min-w-0 flex-1 flex-col${inEditor ? ` editor-ui${editorDark ? " editor-dark" : ""}` : ""}`}>
+        <header id="editor-header" className={`relative z-30 flex shrink-0 items-center justify-between gap-2 pr-4 pl-[18px] md:px-5${inEditor ? " h-12 max-md:hidden" : " h-16"}`}>
           {signedIn ? <>
             <div className="flex items-center gap-2 md:hidden">
               <button id="editor-open-sidebar" type="button" aria-label="Open sidebar" aria-haspopup="dialog" aria-expanded={modal === "sidebar"} aria-controls={modal === "sidebar" ? sidebarId : undefined} onClick={openDrawer} className="-ml-2 grid size-9 place-items-center rounded-full text-stone-500 hover:bg-stone-200">
@@ -830,7 +832,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
               </button>
               <span className="[&_svg]:h-[17px] [&_svg]:w-[104px]">{brand}</span>
             </div>
-            {inChat && !offHome && shown[0] && <p id="chat-title" className="hidden min-w-0 max-w-[50%] truncate text-sm md:block">{shown[0].title}</p>}
+            {inChat && !offHome && !inEditor && shown[0] && <p id="chat-title" className="hidden min-w-0 max-w-[50%] truncate text-sm md:block">{shown[0].title}</p>}
             <div className="ml-auto flex items-center gap-1">
               <button id="open-edit-settings" type="button" aria-label="Edit settings" aria-haspopup="dialog" aria-expanded={modal === "settings"} onClick={() => setModal("settings")} className="grid size-9 place-items-center rounded-full text-stone-500 hover:bg-stone-200 md:hidden">
                 <SlidersHorizontal aria-hidden="true" size={17} />
@@ -894,7 +896,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           </div>
           )}
           {!offHome && <Suspense fallback={null}><StyleSourceReader onFound={applyStyleSource} /><EditParamReader onFound={editorSync} /></Suspense>}
-          <div ref={composerDock} id="composer-dock" className={`${offHome ? "hidden " : ""}${inEditor ? "relative z-20 mx-auto w-full max-w-[1120px] shrink-0 px-3 pt-2 pb-1 md:px-4 md:pb-3" : `fixed right-4 bottom-(--dock-offset) left-[18px] z-20 md:right-auto md:left-auto md:mx-auto md:w-full md:max-w-[800px] md:px-4 ${inChat ? "max-md:before:absolute max-md:before:-inset-x-5 max-md:before:top-6 max-md:before:-bottom-10 max-md:before:-z-10 max-md:before:bg-canvas max-md:before:content-[''] md:shadow-[0_12px_0_var(--color-canvas)] md:sticky md:bottom-0 md:mt-auto md:pt-2 md:pb-4 md:bg-canvas md:before:absolute md:before:inset-x-0 md:before:bottom-full md:before:h-6 md:before:bg-linear-to-t md:before:from-canvas md:before:to-transparent md:before:content-['']" : "md:static md:z-auto md:pt-7"}`}`}>
+          <div ref={composerDock} id="composer-dock" className={`${offHome ? "hidden " : ""}${inEditor ? "relative z-20 mx-auto w-full max-w-[1120px] shrink-0 px-3 pt-2 pb-1 md:px-4 md:pt-3 md:pb-4" : `fixed right-4 bottom-(--dock-offset) left-[18px] z-20 md:right-auto md:left-auto md:mx-auto md:w-full md:max-w-[800px] md:px-4 ${inChat ? "max-md:before:absolute max-md:before:-inset-x-5 max-md:before:top-6 max-md:before:-bottom-10 max-md:before:-z-10 max-md:before:bg-canvas max-md:before:content-[''] md:shadow-[0_12px_0_var(--color-canvas)] md:sticky md:bottom-0 md:mt-auto md:pt-2 md:pb-4 md:bg-canvas md:before:absolute md:before:inset-x-0 md:before:bottom-full md:before:h-6 md:before:bg-linear-to-t md:before:from-canvas md:before:to-transparent md:before:content-['']" : "md:static md:z-auto md:pt-7"}`}`}>
             {/* The tray row sits in the dock, so it stays pinned right above the chat box. */}
             {inEditor && <div id="edit-tray-host" ref={setTrayHost} />}
             {/* While the files are sent, the draft is already in the conversation. It comes back if the upload fails. */}

@@ -27,7 +27,7 @@ function spokenOf(editor: ChatEditor, scene: Scene): string {
 export function GraphicList({ editor, selected, onPick }: { editor: ChatEditor; selected?: string | null; onPick: (scene: Scene) => void }) {
   const { timeline } = editor;
   if (!timeline) return null;
-  if (timeline.scenes.length === 0) return <p className="rounded-2xl bg-surface p-4 text-[15px] leading-6">This video has captions only. There’s no text on screen to change.</p>;
+  if (timeline.scenes.length === 0) return <p className="rounded-[12px] bg-stage p-4 text-[14px] leading-5">This video has captions only. There’s no text on screen to change.</p>;
   return (
     <ul className="flex flex-col gap-2">
       {timeline.scenes.map((scene, index) => {
@@ -41,7 +41,7 @@ export function GraphicList({ editor, selected, onPick }: { editor: ChatEditor; 
               aria-pressed={selected === undefined ? undefined : on}
               disabled={editor.readOnly}
               onClick={() => onPick(scene)}
-              className={`flex min-h-16 w-full items-center gap-3 rounded-xl border bg-white p-2 text-left disabled:opacity-60 ${on ? "border-ink" : "border-line hover:border-stone-400"}`}
+              className={`flex min-h-16 w-full items-center gap-3 rounded-[10px] border bg-panel p-2 text-left disabled:opacity-60 ${on ? "border-ink" : "border-line hover:border-stone-400"}`}
             >
               <GraphicThumb editor={editor} index={index} height={52} />
               <span className="min-w-0 flex-1">
@@ -110,7 +110,7 @@ function Fields({ editor, scene, onAdded }: { editor: ChatEditor; scene: Scene; 
               <label htmlFor={id} className="text-[13px] font-medium">{fieldName(item.field)}</label>
               <span className="text-[12px] text-muted tabular-nums">{length}/{item.max}</span>
             </div>
-            <div className="flex min-h-11 items-center gap-2 rounded-xl border border-line bg-white px-3 focus-within:border-ink md:min-h-10">
+            <div className="flex min-h-11 items-center gap-2 rounded-[10px] border border-line bg-panel px-3 focus-within:border-ink md:min-h-10">
               {edited && item.text && <s className="max-w-[40%] shrink-0 truncate text-[14px] text-muted">{item.text}</s>}
               <input
                 id={id}
@@ -156,7 +156,7 @@ function More({ editor, scene, tools }: { editor: ChatEditor; scene: Scene; tool
   const note = (error: string | null) => setProblem(error ?? "");
   const span = spanText(scene.t0, scene.t1);
   return (
-    <div id="graphic-more-panel" className="flex flex-col gap-4 rounded-xl bg-surface p-3">
+    <div id="graphic-more-panel" className="flex flex-col gap-4 rounded-[10px] bg-stage p-3">
       {scene.can.includes("layout") && (
         <div className="flex flex-col gap-1.5">
           <span id="graphic-layout-label" className="text-[13px] font-medium">Where it sits</span>
@@ -170,7 +170,7 @@ function More({ editor, scene, tools }: { editor: ChatEditor; scene: Scene; tool
                 aria-checked={layout === value}
                 disabled={editor.readOnly}
                 onClick={() => note(editor.add({ op: "layout", at: scene.words, value }))}
-                className={`flex min-h-16 flex-col items-center justify-center gap-1 rounded-xl border bg-white px-1 py-2 text-[12px] leading-4 font-medium disabled:opacity-50 ${layout === value ? "border-ink" : "border-line hover:border-stone-400"}`}
+                className={`flex min-h-16 flex-col items-center justify-center gap-1 rounded-[10px] border bg-panel px-1 py-2 text-[12px] leading-4 font-medium disabled:opacity-50 ${layout === value ? "border-ink" : "border-line hover:border-stone-400"}`}
               >
                 <Pictogram layout={value} />
                 {layoutName(value)}
@@ -192,7 +192,7 @@ function More({ editor, scene, tools }: { editor: ChatEditor; scene: Scene; tool
             <div className="flex flex-col gap-2">
               <p className="text-[13px] leading-5 text-muted">Text at {span} is picked. Tell the AI what to change in the chat box below, or start with one of these.</p>
               <div className="flex flex-wrap gap-2">
-                {STARTERS.map((text) => <button key={text} type="button" onClick={() => tools.ask(text)} className="min-h-11 rounded-full border border-line bg-white px-3.5 text-[13px] hover:bg-surface md:min-h-9">{text}</button>)}
+                {STARTERS.map((text) => <button key={text} type="button" onClick={() => tools.ask(text)} className="min-h-11 rounded-[10px] border border-line bg-panel px-3.5 text-[13px] hover:bg-stage md:min-h-9">{text}</button>)}
               </div>
             </div>
           )}
@@ -221,7 +221,7 @@ function GraphicDetail({ tools, scene }: { tools: GuideTools; scene: Scene }) {
   const spoken = spokenOf(editor, scene);
   return (
     <Step id="graphic-detail" title={`Text at ${span}`} crumb="Text on screen" onBack={editor.back} label={`Text at ${span}`}>
-      <div className="flex min-w-0 flex-col gap-4 rounded-2xl border border-line bg-white p-3.5">
+      <div className="flex min-w-0 flex-col gap-4 rounded-[12px] border border-line bg-panel p-3.5">
         <div className="flex items-end gap-3">
           <span className="hidden shrink-0 md:flex"><GraphicThumb editor={editor} index={index} height={112} /></span>
           <span className="flex shrink-0 md:hidden"><GraphicThumb editor={editor} index={index} height={64} /></span>
@@ -231,7 +231,7 @@ function GraphicDetail({ tools, scene }: { tools: GuideTools; scene: Scene }) {
           </div>
         </div>
         {animated || !scene.can.includes("text") ? (
-          <p className="text-[15px] leading-6">This is an animated graphic. You can remove it, move it, or ask the AI to change it.</p>
+          <p className="text-[14px] leading-5">This is an animated graphic. You can remove it, move it, or ask the AI to change it.</p>
         ) : (
           <Fields key={pendingKey} editor={editor} scene={scene} onAdded={() => setAdded(true)} />
         )}

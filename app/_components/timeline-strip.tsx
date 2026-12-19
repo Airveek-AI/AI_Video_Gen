@@ -23,14 +23,13 @@ const FIT_SECONDS = 90;
 const MIN_BLOCK = 44;
 const DRAG_PX = 8;
 
-const sceneColor: Record<string, string> = {
-  title: "bg-lime-100 border-lime-300",
-  stat: "bg-sky-100 border-sky-300",
-  end: "bg-violet-100 border-violet-300",
-  part: "bg-amber-100 border-amber-300",
-};
-const sceneColorOf = (type: string) => sceneColor[type] ?? "bg-stone-100 border-stone-300";
-const glowClass = "data-[glow]:bg-lime-100 data-[glow]:ring-2 data-[glow]:ring-brand";
+// A scene's type is a thin stripe on the left of a neutral clip, never a fill: colour on the timeline is kept for state.
+const sceneStripe: Record<string, string> = { title: "bg-lime-600", stat: "bg-sky-600", end: "bg-violet-600", part: "bg-stone-400" };
+const sceneStripeOf = (type: string) => sceneStripe[type] ?? "bg-stone-400";
+const glowClass = "data-[glow]:border-lime-600 data-[glow]:bg-lime-50";
+// A clip with a note waiting on it: a short amber bar along its bottom edge.
+const pendingMark = "shadow-[inset_0_-2px_0_var(--color-note)]";
+const selectedMark = "border-ink ring-1 ring-ink";
 
 function Playhead({ editor, x, phone, height }: { editor: ChatEditor; x: (t: number) => number; phone: boolean; height: number }) {
   const time = useEditorTime(editor);
@@ -43,7 +42,7 @@ function Playhead({ editor, x, phone, height }: { editor: ChatEditor; x: (t: num
     editor.seek(editor.clock.get() + step * (event.shiftKey ? 5 : 1));
   }
   return (
-    <div id="timeline-playhead" className={`pointer-events-none absolute top-0 z-10 w-0.5 -translate-x-1/2 bg-ink ${phone ? "hidden" : ""}`} style={{ left: x(time), height }}>
+    <div id="timeline-playhead" className={`pointer-events-none absolute top-0 z-30 w-[1.5px] -translate-x-1/2 bg-ink ${phone ? "hidden" : ""}`} style={{ left: x(time), height }}>
       <div
         role="slider"
         tabIndex={0}
@@ -55,9 +54,9 @@ function Playhead({ editor, x, phone, height }: { editor: ChatEditor; x: (t: num
         aria-valuetext={clockText(time)}
         onKeyDown={onKey}
         data-scrub=""
-        className="pointer-events-auto absolute -top-2.5 left-1/2 grid size-11 -translate-x-1/2 cursor-ew-resize place-items-center outline-none focus-visible:*:ring-2 focus-visible:*:ring-brand-ink"
+        className="pointer-events-auto absolute -top-3.5 left-1/2 grid size-11 -translate-x-1/2 cursor-ew-resize place-items-center outline-none focus-visible:*:ring-2 focus-visible:*:ring-ink focus-visible:*:ring-offset-2 focus-visible:*:ring-offset-panel"
       >
-        <span className="size-3.5 rounded-full bg-ink ring-offset-2" />
+        <span className="h-3.5 w-2.5 rounded-[3px] bg-ink" />
       </div>
     </div>
   );
@@ -95,7 +94,7 @@ function SceneBlock({ scene, index, editor, left, width, lane, selected, touched
   const frames = editor.frames && timeline.frames ? timeline.frames : null;
   const tileWidth = frames ? Math.round(lane * (frames.w / frames.h)) : strip ? Math.round(lane * (strip.w / strip.h)) : 0;
   const stripTile = strip ? Math.min(strip.tiles - 1, Math.floor(scene.t0 / strip.every)) : 0;
-  const border = touched ? "border-amber-500 ring-1 ring-amber-500" : "";
+  const state = selected ? selectedMark : "border-line";
   return (
     <button
       id={`scene-block-${scene.id}`}
@@ -111,17 +110,18 @@ function SceneBlock({ scene, index, editor, left, width, lane, selected, touched
         if (editor.guide !== "ask") editor.go(pathOfScene(scene));
         editor.selectScene(scene.id);
       }}
-      className={`absolute top-0 flex h-full min-w-0 items-center gap-1.5 overflow-hidden rounded-lg border text-left text-[12px] leading-4 outline-none focus-visible:ring-2 focus-visible:ring-brand-ink disabled:cursor-default ${glowClass} ${sceneColorOf(scene.type)} ${border} ${selected ? "ring-2 ring-lime-600" : ""}`}
+      className={`absolute top-0 flex h-full min-w-0 items-center gap-2 overflow-hidden rounded-[6px] border bg-panel pl-[3px] text-left text-[12px] leading-4 outline-none hover:border-stone-300 focus-visible:ring-2 focus-visible:ring-ink disabled:cursor-default ${glowClass} ${state} ${touched ? pendingMark : ""}`}
       style={{ left, width, minWidth: MIN_BLOCK }}
     >
-      {wide && frames && editor.frames && <Frame url={editor.frames} count={frames.at.length} index={index} width={tileWidth} />}
+      {wide && <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-[3px] ${sceneStripeOf(scene.type)}`} />}
+      {wide && frames && editor.frames && <Frame url={editor.frames} count={frames.at.length} index={index} width={tileWidth} className="border-r border-line" />}
       {wide && !frames && strip && editor.strip && (
-        <span aria-hidden="true" className="h-full shrink-0 bg-no-repeat" style={{ width: tileWidth, backgroundImage: `url(${editor.strip})`, backgroundSize: `${tileWidth * strip.tiles}px ${lane}px`, backgroundPosition: `${-stripTile * tileWidth}px 0` }} />
+        <span aria-hidden="true" className="h-full shrink-0 border-r border-line bg-no-repeat" style={{ width: tileWidth, backgroundImage: `url(${editor.strip})`, backgroundSize: `${tileWidth * strip.tiles}px ${lane}px`, backgroundPosition: `${-stripTile * tileWidth}px 0` }} />
       )}
-      <span className={`min-w-0 px-1.5 ${wide ? "" : "sr-only"}`}>
+      <span className={`min-w-0 pr-1.5 ${wide ? "" : "sr-only"} ${frames || strip ? "" : "pl-1.5"}`}>
         <span className="block truncate font-medium">{main}</span>
       </span>
-      {fresh && <span aria-hidden="true" className="absolute top-0 right-0 rounded-bl-md bg-brand px-1 text-[9px] leading-3 font-semibold text-brand-ink">New</span>}
+      {fresh && <span aria-hidden="true" className="absolute top-1 right-1 size-1.5 rounded-full bg-lime-600 ring-2 ring-panel" />}
     </button>
   );
 }
@@ -134,7 +134,7 @@ function CaptionLane({ editor, timeline, x, pps, touched, glow }: { editor: Chat
     const last = words[words.length - 1];
     return first && last ? [{ a, b, t0: first.t0, t1: last.t1, text: words.map((word) => word.text).join(" "), marks: words.filter((word) => word.hl) }] : [];
   }), [timeline]);
-  if (off) return <p className="grid h-full place-items-center rounded-md bg-surface text-[11px] text-muted">Captions are off</p>;
+  if (off) return <p className="grid h-full place-items-center text-[11px] text-muted">Captions are off</p>;
   return (
     <>
       {blocks.map((block) => {
@@ -161,12 +161,12 @@ function CaptionLane({ editor, timeline, x, pps, touched, glow }: { editor: Chat
             aria-label={`Caption, ${block.text}, ${clockText(block.t0)}`}
             disabled={editor.readOnly && !editor.canNote}
             onClick={onClick}
-            className={`absolute top-0 h-full min-w-0 overflow-visible rounded-md border bg-stone-100 px-1.5 text-left text-[11px] leading-[22px] text-stone-700 outline-none after:absolute after:inset-x-0 after:-inset-y-2 focus-visible:ring-2 focus-visible:ring-brand-ink disabled:cursor-default ${glowClass} ${pending ? "border-amber-500 ring-1 ring-amber-500" : "border-stone-200"} ${selected ? "ring-2 ring-lime-600" : ""}`}
+            className={`absolute top-0 flex h-full min-w-0 items-center overflow-visible rounded-[5px] border bg-panel px-1.5 text-left text-[11px] leading-none text-stone-700 outline-none after:absolute after:inset-x-0 after:-inset-y-2 hover:border-stone-300 focus-visible:ring-2 focus-visible:ring-ink disabled:cursor-default ${glowClass} ${selected ? selectedMark : "border-line"} ${pending ? pendingMark : ""}`}
             style={{ left, width }}
           >
-            <span className={`block truncate ${width >= 64 ? "" : "sr-only"}`}>{block.text}</span>
+            <span className={`block min-w-0 truncate ${width >= 64 ? "" : "sr-only"}`}>{block.text}</span>
             {block.marks.map((word) => (
-              <span key={word.i} aria-hidden="true" className="absolute bottom-0.5 size-1.5 -translate-x-1/2 rounded-full bg-brand-ink" style={{ left: x(word.t0) - left + (x(word.t1) - x(word.t0)) / 2 }} />
+              <span key={word.i} aria-hidden="true" className="absolute bottom-0.5 size-1 -translate-x-1/2 rounded-full bg-lime-600" style={{ left: x(word.t0) - left + (x(word.t1) - x(word.t0)) / 2 }} />
             ))}
           </button>
         );
@@ -179,9 +179,9 @@ function CaptionLane({ editor, timeline, x, pps, touched, glow }: { editor: Chat
 function SfxLane({ editor, timeline, x, phone, height }: { editor: ChatEditor; timeline: Timeline; x: (t: number) => number; phone: boolean; height: number }) {
   const cues = timeline.sfx ?? [];
   const off = timeline.settings?.sfx === false;
-  if (off) return <p className="grid h-full place-items-center truncate rounded-md bg-surface px-2 text-[11px] text-muted">Sound effects are off. Turn them on in Edit settings.</p>;
-  if (cues.length === 0) return <p className="grid h-full place-items-center truncate rounded-md bg-surface px-2 text-[11px] text-muted">{phone ? "No sound effects" : "No sound effects in this video. Add one: tap Comment, then tap this lane."}</p>;
-  const min = phone ? 28 : 44;
+  if (off) return <p className="flex h-full items-center truncate px-2 text-[11px] text-muted">Sound effects are off. Turn them on in Edit settings.</p>;
+  if (cues.length === 0) return <p className="flex h-full items-center truncate px-2 text-[11px] text-muted">{phone ? "No sound effects" : "No sound effects in this video. Add one: tap Comment, then tap this lane."}</p>;
+  const min = phone ? 28 : 52;
   return (
     <>
       {cues.map((cue) => {
@@ -196,10 +196,11 @@ function SfxLane({ editor, timeline, x, phone, height }: { editor: ChatEditor; t
               if (editor.tool === "comment" && editor.canNote) editor.startDraft({ t0: cue.t, t1: cue.t + cue.dur, lane: "sfx" }, "sfx");
               else editor.openSfx(cue.id);
             }}
-            className={`absolute top-0 flex min-w-0 items-center overflow-hidden rounded-md border bg-yellow-100 px-1.5 text-left text-[10px] leading-none font-medium text-stone-800 outline-none after:absolute ${phone ? "after:-inset-y-[9px]" : "after:-inset-y-2"} after:inset-x-0 focus-visible:ring-2 focus-visible:ring-brand-ink ${pending ? "border-amber-500 ring-1 ring-amber-500" : "border-yellow-300"} ${open ? "ring-2 ring-lime-600" : ""}`}
+            className={`absolute top-0 flex min-w-0 items-center gap-1 overflow-hidden rounded-[5px] border bg-panel px-1.5 text-left text-[11px] leading-none font-medium text-stone-700 outline-none after:absolute ${phone ? "after:-inset-y-[9px]" : "after:-inset-y-2"} after:inset-x-0 hover:border-stone-300 focus-visible:ring-2 focus-visible:ring-ink ${open ? selectedMark : "border-line"} ${pending ? pendingMark : ""}`}
             style={{ left, width, height }}
           >
-            <span className={`truncate ${width >= 64 ? "" : "sr-only"}`}>{cue.name}</span>
+            <span aria-hidden="true" className="size-1 shrink-0 rounded-full bg-stone-400" />
+            <span className={`truncate ${width >= 52 ? "" : "sr-only"}`}>{cue.name}</span>
           </button>
         );
       })}
@@ -239,7 +240,7 @@ function WaveLane({ wave }: { wave: number[] }) {
   const top = wave.map((peak, at) => `${at},${50 - Math.max(2, peak) / 2}`).join(" L");
   const bottom = wave.map((peak, at) => `${at},${50 + Math.max(2, peak) / 2}`).reverse().join(" L");
   return (
-    <svg aria-hidden="true" viewBox={`0 0 ${wave.length - 1} 100`} preserveAspectRatio="none" className="size-full text-stone-400">
+    <svg aria-hidden="true" viewBox={`0 0 ${wave.length - 1} 100`} preserveAspectRatio="none" className="size-full text-stone-300">
       <path d={`M${top} L${bottom}Z`} fill="currentColor" />
     </svg>
   );
@@ -250,7 +251,7 @@ function MarkBand({ editor, from, x, top, height }: { editor: ChatEditor; from: 
   const time = useEditorTime(editor);
   const a = Math.min(from, time);
   const b = Math.max(from, time);
-  return <div aria-hidden="true" className="pointer-events-none absolute border-x-2 border-lime-600 bg-brand/30" style={{ top, left: x(a), width: Math.max(3, x(b) - x(a)), height }} />;
+  return <div aria-hidden="true" className="pointer-events-none absolute border-x border-note bg-note/15" style={{ top, left: x(a), width: Math.max(3, x(b) - x(a)), height }} />;
 }
 
 // What the thin music lane says.
@@ -268,7 +269,7 @@ function musicText(timeline: Timeline, editor: ChatEditor, state: "busy" | "new"
   return state === "busy" ? `${base} (mixing now)` : state === "new" ? `${base} · new` : base;
 }
 
-const stripes = "bg-[repeating-linear-gradient(135deg,#d9f99d_0_6px,#ecfccb_6px_12px)] motion-safe:animate-[stripes_1.2s_linear_infinite]";
+const stripes = "bg-[repeating-linear-gradient(135deg,color-mix(in_oklab,var(--color-lime-600)_18%,transparent)_0_6px,transparent_6px_12px)] motion-safe:animate-[stripes_1.2s_linear_infinite]";
 
 export function TimelineStrip({ editor }: { editor: ChatEditor }) {
   const timeline = editor.timeline;
@@ -286,7 +287,11 @@ export function TimelineStrip({ editor }: { editor: ChatEditor }) {
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
-    const measure = () => setWidth(element.clientWidth);
+    // The track fits inside the scroller's padding.
+    const measure = () => {
+      const style = getComputedStyle(element);
+      setWidth(element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
@@ -330,7 +335,8 @@ export function TimelineStrip({ editor }: { editor: ChatEditor }) {
       const t = timeOf(note.at);
       if (t === null) return [];
       const span = note.at && "t0" in note.at ? { t0: note.at.t0, t1: note.at.t1 } : null;
-      return [{ n: index + 1, id: note.id, t, span, text: note.text }];
+      const lane = note.at && "t0" in note.at ? note.at.lane : null;
+      return [{ n: index + 1, id: note.id, t, span, lane, text: note.text }];
     });
   }, [notes, timeline]);
   const draftAt = editor.draft?.at && "t0" in editor.draft.at ? editor.draft.at : null;
@@ -416,23 +422,23 @@ export function TimelineStrip({ editor }: { editor: ChatEditor }) {
     editor.startDraft({ t0: a, t1: b - a < 0.3 ? Math.min(duration, a + 1) : b, lane: null });
   }
 
-  // Compact on purpose: about 150px on a laptop and 120px on a phone, with the lane names beside the lanes.
-  const sceneH = phone ? 36 : 44;
-  const rulerH = phone ? 16 : 20;
-  const laneGap = phone ? 3 : 4;
-  const captionsH = phone ? 20 : 24;
-  const soundH = phone ? 18 : 16;
+  // Compact on purpose: track rows of one rhythm (36 / 22 / 18), 3px apart, with the lane names beside them.
+  const sceneH = 36;
+  const rulerH = phone ? 18 : 20;
+  const laneGap = 3;
+  const captionsH = 22;
+  const soundH = 18;
   const hasSfx = timeline.sfx !== null && timeline.mode !== "captions";
-  const sfxH = hasSfx ? (phone ? 26 : 24) : 0;
+  const sfxH = hasSfx ? (phone ? 24 : 20) : 0;
   // On a phone the music lane's 44 px touch area reaches below the lane, so the track keeps room for it.
   function markMusic() {
     if (!commenting) return;
     editor.startDraft({ t0: editor.clock.get(), t1: duration, lane: "music" }, "music");
   }
   const film = Boolean(timeline.frames && editor.frames) || Boolean(timeline.strip && editor.strip);
-  const filmH = film ? (phone ? 24 : 30) : 0;
+  const filmH = film ? (phone ? 22 : 28) : 0;
   const wave = timeline.wave;
-  const waveH = wave ? (phone ? 16 : 20) : 0;
+  const waveH = wave ? (phone ? 14 : 18) : 0;
   const lanesEnd = rulerH + laneGap + sceneH + laneGap + captionsH + (hasSfx ? laneGap + sfxH : 0) + laneGap + soundH;
   const trackH = lanesEnd + (film ? laneGap + filmH : 0) + (wave ? laneGap + waveH : 0);
   const touchPad = phone ? 13 : 0;
@@ -449,44 +455,59 @@ export function TimelineStrip({ editor }: { editor: ChatEditor }) {
   });
   const freshScene = (scene: Scene) => fresh !== null && fresh.ranges.some((range) => scene.t0 < range.t1 && scene.t1 > range.t0);
   const showSelection = target !== null && target.t1 >= target.t0;
+  // The top and height of one lane (or of all of them), for the marks drawn over the track.
+  function laneSpan(lane: "text" | "captions" | "sfx" | "music" | null): [number, number] {
+    const sfxTop = lanesTop + sceneH + laneGap + captionsH + laneGap;
+    const musicTop = sfxTop + (hasSfx ? sfxH + laneGap : 0);
+    if (lane === "text") return [lanesTop, sceneH];
+    if (lane === "captions") return [lanesTop + sceneH + laneGap, captionsH];
+    if (lane === "sfx" && hasSfx) return [sfxTop, sfxH];
+    if (lane === "music") return [musicTop, soundH];
+    return [lanesTop, trackH - lanesTop];
+  }
+
+  const laneName = "flex items-center gap-2 text-[12px] leading-4 font-medium text-stone-700";
+  const laneIcon = "shrink-0 text-muted";
+  // Each lane sits on a faint track row as wide as the film.
+  const row = "relative rounded-[6px] bg-stage/70";
 
   return (
-    <section id="editor-timeline" aria-label="Timeline" aria-busy={editor.busy || undefined} className="relative min-w-0 rounded-2xl border border-line bg-white">
-      <div className="flex min-w-0 py-1.5">
-        <div id="timeline-lane-labels" className={`shrink-0 text-ink ${phone ? "w-[26px] pl-1.5" : "w-28 pl-3"}`} style={{ paddingTop: lanesTop }}>
-          <div className="flex items-center gap-1.5 text-[11px] leading-3 font-medium" style={{ height: sceneH }}>
-            <Type aria-hidden="true" size={phone ? 14 : 13} className="shrink-0 text-muted" />
-            {!phone && <span className="min-w-0"><span className="block truncate">On-screen text</span><span className="block text-[10px] font-normal text-muted">graphics</span></span>}
+    <section id="editor-timeline" aria-label="Timeline" aria-busy={editor.busy || undefined} className="relative min-w-0 rounded-[14px] border border-line bg-panel">
+      <div className="flex min-w-0 pt-2 pb-1.5">
+        <div id="timeline-lane-labels" className={`shrink-0 border-r border-line ${phone ? "w-8 pl-2" : "w-[104px] pl-3"}`} style={{ paddingTop: lanesTop }}>
+          <div className={laneName} style={{ height: sceneH }} title="On-screen text: the graphics">
+            <Type aria-hidden="true" size={14} className={laneIcon} />
+            {!phone && <span className="truncate">Text</span>}
           </div>
-          <div className="flex items-center gap-1.5 text-[11px] leading-3 font-medium" style={{ height: captionsH, marginTop: laneGap }}>
-            <Subtitles aria-hidden="true" size={phone ? 14 : 13} className="shrink-0 text-muted" />
-            {!phone && <span className="min-w-0"><span className="block truncate">Captions</span><span className="block text-[10px] font-normal text-muted">what you say</span></span>}
+          <div className={laneName} style={{ height: captionsH, marginTop: laneGap }} title="Captions: what you say">
+            <Subtitles aria-hidden="true" size={14} className={laneIcon} />
+            {!phone && <span className="truncate">Captions</span>}
           </div>
           {hasSfx && (
-            <div id="timeline-lane-sfx" className="flex items-center gap-1.5 text-[11px] leading-3 font-medium" style={{ height: sfxH, marginTop: laneGap }}>
-              <Sparkles aria-hidden="true" size={phone ? 13 : 12} className="shrink-0 text-muted" />
-              {!phone && <span className="min-w-0"><span className="block truncate">Sound effects</span><span className="block truncate text-[10px] font-normal text-muted">pops and swooshes</span></span>}
+            <div id="timeline-lane-sfx" className={laneName} style={{ height: sfxH, marginTop: laneGap }} title="Sound effects: pops and swooshes">
+              <Sparkles aria-hidden="true" size={14} className={laneIcon} />
+              {!phone && <span className="truncate">Sounds</span>}
             </div>
           )}
-          <div className="flex items-center gap-1.5 text-[11px] leading-3 font-medium" style={{ height: soundH, marginTop: laneGap }}>
-            <Music2 aria-hidden="true" size={phone ? 13 : 12} className="shrink-0 text-muted" />
+          <div className={laneName} style={{ height: soundH, marginTop: laneGap }}>
+            <Music2 aria-hidden="true" size={14} className={laneIcon} />
             {!phone && <span>Music</span>}
           </div>
           {film && (
-            <div className="flex items-center gap-1.5 text-[11px] leading-3 font-medium" style={{ height: filmH, marginTop: laneGap }}>
-              <Film aria-hidden="true" size={phone ? 13 : 12} className="shrink-0 text-muted" />
+            <div className={laneName} style={{ height: filmH, marginTop: laneGap }}>
+              <Film aria-hidden="true" size={14} className={laneIcon} />
               {!phone && <span>Video</span>}
             </div>
           )}
           {wave && (
-            <div className="flex items-center gap-1.5 text-[11px] leading-3 font-medium" style={{ height: waveH, marginTop: laneGap }}>
-              <AudioLines aria-hidden="true" size={phone ? 13 : 12} className="shrink-0 text-muted" />
-              {!phone && <span>Audio</span>}
+            <div className={laneName} style={{ height: waveH, marginTop: laneGap }}>
+              <AudioLines aria-hidden="true" size={14} className={laneIcon} />
+              {!phone && <span>Voice</span>}
             </div>
           )}
         </div>
         <div className="relative min-w-0 flex-1">
-          <div ref={scroller} onScroll={onScroll} className="overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:none]">
+          <div ref={scroller} onScroll={onScroll} className="overflow-x-auto overflow-y-hidden overscroll-x-contain px-2 [scrollbar-width:none] max-md:px-0">
             <div
               className="relative touch-pan-x select-none"
               style={{ width: trackWidth + 2 * pad, height: trackH + touchPad, paddingInline: pad }}
@@ -497,13 +518,13 @@ export function TimelineStrip({ editor }: { editor: ChatEditor }) {
             >
               <div id="timeline-ruler" aria-hidden="true" className="relative cursor-ew-resize" style={{ height: rulerH }}>
                 {ticks.map((second) => (
-                  <span key={second} className="absolute bottom-0 border-l border-line" style={{ left: second * pps, height: second % 5 === 0 ? rulerH - 2 : 5 }}>
-                    {second % 5 === 0 && <span className="absolute top-0 left-1 text-[10px] leading-none text-muted tabular-nums">{clockText(second)}</span>}
+                  <span key={second} className={`absolute bottom-0 border-l ${second % 5 === 0 ? "border-stone-300" : "border-line"}`} style={{ left: second * pps, height: second % 5 === 0 ? 8 : 4 }}>
+                    {second % 5 === 0 && <span className={`absolute bottom-full left-0 mb-px text-[11px] leading-none font-medium text-muted tabular-nums ${second === 0 ? "translate-x-2" : "-translate-x-1/2"}`}>{clockText(second)}</span>}
                   </span>
                 ))}
               </div>
               {phone && commenting && <span id="timeline-music-touch" aria-hidden="true" className="absolute inset-x-0" style={{ top: trackH - soundH - 13, height: 44 }} onClick={markMusic} />}
-              <div id="timeline-scenes" role="group" aria-label="Text on screen" data-glow={glows("text") || undefined} className="relative rounded-lg data-[glow]:bg-lime-50" style={{ height: sceneH, marginTop: laneGap }}>
+              <div id="timeline-scenes" role="group" aria-label="Text on screen" data-glow={glows("text") || undefined} className={`${row} data-[glow]:bg-lime-50`} style={{ height: sceneH, marginTop: laneGap }}>
                 {timeline.scenes.map((scene, index) => (
                   <SceneBlock
                     key={scene.id}
@@ -512,7 +533,7 @@ export function TimelineStrip({ editor }: { editor: ChatEditor }) {
                     editor={editor}
                     left={scene.t0 * pps}
                     width={Math.max(MIN_BLOCK, (scene.t1 - scene.t0) * pps - 2)}
-                    lane={sceneH}
+                    lane={sceneH - 2}
                     selected={selected?.scene === scene.id}
                     touched={touchedScene(scene)}
                     fresh={freshScene(scene)}
@@ -520,72 +541,75 @@ export function TimelineStrip({ editor }: { editor: ChatEditor }) {
                   />
                 ))}
               </div>
-              <div id="timeline-captions" role="group" aria-label="Captions, what you say" data-glow={glows("captions") || undefined} className="relative rounded-md data-[glow]:bg-lime-50" style={{ height: captionsH, marginTop: laneGap }}>
+              <div id="timeline-captions" role="group" aria-label="Captions, what you say" data-glow={glows("captions") || undefined} className={`${row} data-[glow]:bg-lime-50`} style={{ height: captionsH, marginTop: laneGap }}>
                 <CaptionLane editor={editor} timeline={timeline} x={(t) => t * pps} pps={pps} touched={touchedWords} glow={glows("captions")} />
               </div>
               {hasSfx && (
-                <div id="timeline-sfx" role="group" aria-label="Sound effects" className="relative rounded-md" style={{ height: sfxH, marginTop: laneGap }}>
+                <div id="timeline-sfx" role="group" aria-label="Sound effects" className={row} style={{ height: sfxH, marginTop: laneGap }}>
                   <SfxLane editor={editor} timeline={timeline} x={(t) => t * pps} phone={phone} height={sfxH} />
                 </div>
               )}
               <div
                 id="timeline-sound"
                 data-glow={glows("music") || undefined}
-                className={`relative overflow-hidden rounded-full border ${musicBusy ? `${stripes} border-lime-400` : musicNew ? "border-lime-500 bg-lime-100" : musicPending ? "border-amber-500 bg-amber-100" : "border-transparent bg-surface"} ${glowClass}`}
+                className={`relative flex items-center overflow-hidden rounded-[5px] border ${musicBusy ? `${stripes} border-lime-600/50` : musicNew ? "border-lime-600 bg-lime-50" : musicPending ? `border-line bg-panel ${pendingMark}` : "border-line bg-panel"} ${glowClass}`}
                 style={{ height: soundH, marginTop: laneGap }}
                 title={musicLabel}
                 onClick={markMusic}
               >
-                <p className={phone ? "sr-only" : "truncate px-2 text-[10px] leading-[14px] text-stone-700"}>{musicLabel}</p>
+                <p className={phone ? "sr-only" : "flex min-w-0 items-center gap-1.5 truncate px-2 text-[11px] leading-none font-medium text-stone-700"}>
+                  <Music2 aria-hidden="true" size={11} className="shrink-0 text-muted" /><span className="truncate">{musicLabel}</span>
+                </p>
               </div>
               {film && (
-                <div id="timeline-film" aria-hidden="true" className="flex overflow-hidden rounded-md bg-surface" style={{ height: filmH, marginTop: laneGap }}>
+                <div id="timeline-film" aria-hidden="true" className="flex overflow-hidden rounded-[5px] bg-stage" style={{ height: filmH, marginTop: laneGap }}>
                   <FilmLane editor={editor} timeline={timeline} pps={pps} height={filmH} />
                 </div>
               )}
-              {wave && <div id="timeline-wave" aria-hidden="true" className="rounded-md bg-surface" style={{ height: waveH, marginTop: laneGap }}><WaveLane wave={wave} /></div>}
+              {wave && <div id="timeline-wave" aria-hidden="true" className="rounded-[5px] bg-stage/70 px-px" style={{ height: waveH, marginTop: laneGap }}><WaveLane wave={wave} /></div>}
 
-              {pins.map((pin) => pin.span && (
-                <div key={`band-${pin.n}`} id={`timeline-note-band-${pin.n}`} aria-hidden="true" className={`pointer-events-none absolute border-x-2 border-amber-500/70 bg-amber-300/10 ${editor.selectedNote === pin.id ? "bg-amber-300/20" : ""}`} style={{ top: lanesTop, left: pin.span.t0 * pps + pad, width: Math.max(4, (pin.span.t1 - pin.span.t0) * pps), height: trackH - lanesTop }} />
-              ))}
+              {pins.map((pin) => {
+                if (!pin.span) return null;
+                // A note on one lane marks that lane only; a note on a moment of the film marks every lane.
+                const [top, height] = laneSpan(pin.lane);
+                return <div key={`band-${pin.n}`} id={`timeline-note-band-${pin.n}`} aria-hidden="true" className={`pointer-events-none absolute rounded-[3px] border-x border-note/60 ${editor.selectedNote === pin.id ? "bg-note/20" : "bg-note/10"}`} style={{ top, left: pin.span.t0 * pps + pad, width: Math.max(4, (pin.span.t1 - pin.span.t0) * pps), height }} />;
+              })}
               {draftAt && (
-                <div id="timeline-draft-band" aria-hidden="true" className={`pointer-events-none absolute border-x-2 border-lime-600 ${stripes} opacity-80`} style={{ top: lanesTop, left: draftAt.t0 * pps + pad, width: Math.max(4, (draftAt.t1 - draftAt.t0) * pps), height: trackH - lanesTop }} />
+                <div id="timeline-draft-band" aria-hidden="true" className="pointer-events-none absolute rounded-[3px] border-x-[1.5px] border-note bg-note/20" style={{ top: laneSpan(draftAt.lane)[0], left: draftAt.t0 * pps + pad, width: Math.max(4, (draftAt.t1 - draftAt.t0) * pps), height: laneSpan(draftAt.lane)[1] }} />
               )}
               {band && (
-                <div id="timeline-drag-band" aria-hidden="true" className="pointer-events-none absolute border-x-2 border-lime-600 bg-brand/30" style={{ top: lanesTop, left: band.a * pps + pad, width: Math.max(3, (band.b - band.a) * pps), height: trackH - lanesTop }}>
-                  <span className="absolute bottom-full left-0 mb-px rounded-md bg-lime-600 px-1.5 text-[10px] leading-4 font-medium whitespace-nowrap text-white">{clockText(band.a)}–{clockText(band.b)}</span>
+                <div id="timeline-drag-band" aria-hidden="true" className="pointer-events-none absolute border-x-[1.5px] border-note bg-note/15" style={{ top: lanesTop, left: band.a * pps + pad, width: Math.max(3, (band.b - band.a) * pps), height: trackH - lanesTop }}>
+                  <span className="absolute bottom-full left-0 mb-0.5 rounded-[4px] bg-note px-1.5 text-[11px] leading-4 font-semibold whitespace-nowrap text-stone-950 tabular-nums">{clockText(band.a)}–{clockText(band.b)}</span>
                 </div>
               )}
               {markFrom !== null && <MarkBand editor={editor} from={markFrom} x={(t) => t * pps + pad} top={lanesTop} height={trackH - lanesTop} />}
               {showSelection && target && (
-                <div id="timeline-selection" aria-hidden="true" className="pointer-events-none absolute border-x-2 border-lime-600 bg-brand/25" style={{ top: lanesTop, left: target.t0 * pps + pad, width: Math.max(3, (target.t1 - target.t0) * pps), height: trackH - lanesTop }}>
-                  {!phone && <span className="absolute bottom-full left-0 mb-px rounded-md bg-lime-600 px-1.5 text-[10px] leading-4 font-medium whitespace-nowrap text-white">Selected {spanText(target.t0, target.t1)}</span>}
+                <div id="timeline-selection" aria-hidden="true" className="pointer-events-none absolute z-[5] border-x-[1.5px] border-ink bg-ink/[0.04]" style={{ top: lanesTop, left: target.t0 * pps + pad, width: Math.max(3, (target.t1 - target.t0) * pps), height: trackH - lanesTop }}>
+                  {!phone && <span className="absolute bottom-full left-0 mb-0.5 rounded-[4px] bg-ink px-1.5 text-[11px] leading-4 font-medium whitespace-nowrap text-white tabular-nums">Selected {spanText(target.t0, target.t1)}</span>}
                 </div>
               )}
               {busyRanges.map((range, index) => (
-                <div key={`${range.t0}-${range.t1}`} id={`timeline-busy-${index + 1}`} aria-hidden="true" className={`pointer-events-none absolute border-x border-dashed border-lime-600 ${stripes}`} style={{ top: lanesTop, left: range.t0 * pps + pad, width: Math.max(4, (range.t1 - range.t0) * pps), height: trackH - lanesTop, opacity: 0.85 }}>
-                  {index === 0 && <span className="absolute bottom-full left-0 mb-px rounded-md bg-lime-600 px-1.5 text-[10px] leading-4 font-medium whitespace-nowrap text-white">Changing…</span>}
+                <div key={`${range.t0}-${range.t1}`} id={`timeline-busy-${index + 1}`} aria-hidden="true" className={`pointer-events-none absolute border-x border-dashed border-lime-600 ${stripes}`} style={{ top: lanesTop, left: range.t0 * pps + pad, width: Math.max(4, (range.t1 - range.t0) * pps), height: trackH - lanesTop }}>
+                  {index === 0 && <span className="absolute bottom-full left-0 mb-0.5 rounded-[4px] bg-ink px-1.5 text-[11px] leading-4 font-medium whitespace-nowrap text-white">Changing…</span>}
                 </div>
               ))}
               {fresh?.ranges.map((range, index) => (
                 <Fragment key={`${range.t0}-${range.t1}`}>
-                  <div id={`timeline-new-${index + 1}`} aria-hidden="true" className="pointer-events-none absolute rounded-md border-2 border-lime-600 bg-brand/15" style={{ top: lanesTop, left: range.t0 * pps + pad, width: Math.max(6, (range.t1 - range.t0) * pps), height: trackH - lanesTop }}>
-                    <span className="absolute bottom-full left-0 mb-px rounded-md bg-brand px-1.5 text-[10px] leading-4 font-semibold text-brand-ink">New</span>
-                  </div>
-                  <span id={`timeline-pin-new-${index + 1}`} aria-hidden="true" className="pointer-events-none absolute z-20 grid -translate-x-1/2 place-items-center rounded-full bg-lime-700 text-[10px] font-semibold text-white" style={{ top: 0, left: range.t0 * pps + pad, width: rulerH, height: rulerH }}>{index + 1}</span>
+                  <div id={`timeline-new-${index + 1}`} aria-hidden="true" className="pointer-events-none absolute rounded-[6px] border-[1.5px] border-lime-600 bg-lime-600/[0.05]" style={{ top: lanesTop, left: range.t0 * pps + pad, width: Math.max(6, (range.t1 - range.t0) * pps), height: trackH - lanesTop }} />
+                  <span id={`timeline-pin-new-${index + 1}`} aria-hidden="true" className="pointer-events-none absolute z-20 grid size-[18px] -translate-x-1/2 place-items-center rounded-full bg-lime-700 text-[11px] font-semibold text-white tabular-nums ring-2 ring-panel" style={{ top: rulerH - 8, left: range.t0 * pps + pad }}>{index + 1}</span>
                 </Fragment>
               ))}
               {pins.map((pin) => (
                 <div key={pin.n} className="absolute inset-y-0 z-20" style={{ left: pin.t * pps + pad }}>
-                  <span aria-hidden="true" className="pointer-events-none absolute w-px -translate-x-1/2 bg-amber-500/80" style={{ top: rulerH, height: trackH - rulerH }} />
+                  <span aria-hidden="true" className="pointer-events-none absolute w-px -translate-x-1/2 bg-note/80" style={{ top: rulerH, height: trackH - rulerH }} />
                   <button
                     id={`timeline-pin-${pin.n}`}
                     type="button"
                     data-pin=""
                     aria-label={`Note ${pin.n}, ${clockText(pin.t)}. Open it`}
                     onClick={() => editor.jumpNote(pin.id)}
-                    className="absolute top-0 grid -translate-x-1/2 place-items-center rounded-full bg-amber-500 text-[10px] font-semibold text-white outline-none after:absolute after:-inset-3 focus-visible:ring-2 focus-visible:ring-ink"
-                    style={{ width: rulerH, height: rulerH }}
+                    style={{ top: rulerH - 8 }}
+                    className={`absolute grid size-[18px] -translate-x-1/2 place-items-center rounded-full bg-note text-[11px] font-semibold text-stone-950 tabular-nums ring-2 outline-none after:absolute after:-inset-3 focus-visible:ring-ink ${editor.selectedNote === pin.id ? "ring-ink" : "ring-panel"}`}
                   >{pin.n}</button>
                 </div>
               ))}
@@ -593,29 +617,29 @@ export function TimelineStrip({ editor }: { editor: ChatEditor }) {
             </div>
             <Follow editor={editor} apply={follow} />
           </div>
-          {phone && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-1/2 z-10 w-0.5 -translate-x-1/2 bg-ink" />}
+          {phone && <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-1/2 z-30 w-[1.5px] -translate-x-1/2 bg-ink" />}
         </div>
       </div>
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 pb-2 text-[11px] leading-4 text-muted">
+      <p className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-3 py-1.5 text-[12px] leading-4 text-muted">
         {phone ? (
           <>
-            <span className="inline-flex items-center gap-1"><Type aria-hidden="true" size={11} />Text on screen</span>
-            <span className="inline-flex items-center gap-1"><Subtitles aria-hidden="true" size={11} />Captions (what you say)</span>
-            {hasSfx && <span className="inline-flex items-center gap-1"><Sparkles aria-hidden="true" size={11} />Sounds</span>}
-            <span className="inline-flex items-center gap-1"><Music2 aria-hidden="true" size={11} />Music</span>
+            <span className="inline-flex items-center gap-1"><Type aria-hidden="true" size={12} />Text</span>
+            <span className="inline-flex items-center gap-1"><Subtitles aria-hidden="true" size={12} />Captions</span>
+            {hasSfx && <span className="inline-flex items-center gap-1"><Sparkles aria-hidden="true" size={12} />Sounds</span>}
+            <span className="inline-flex items-center gap-1"><Music2 aria-hidden="true" size={12} />Music</span>
           </>
-        ) : <span>{commenting ? "Drag on the timeline to mark a part" : "Tap any block to change it"}</span>}
-        {!hasSfx && <span>Sound effects · not listed for this version</span>}
-        {target && <span className="inline-flex items-center gap-1"><span aria-hidden="true" className="size-2.5 rounded-[3px] border-2 border-lime-600" />Selected</span>}
-        {pins.length > 0 && <span className="inline-flex items-center gap-1"><span aria-hidden="true" className="size-2.5 rounded-[3px] bg-amber-500" />Waiting to apply</span>}
+        ) : <span className="text-stone-700">{commenting ? "Drag on the timeline to mark a part" : "Click any block to change it"}</span>}
+        {!hasSfx && <span>Sound effects aren’t listed for this version</span>}
+        {target && <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-2.5 rounded-[3px] border-[1.5px] border-ink" />Selected</span>}
+        {pins.length > 0 && <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-2.5 rounded-full bg-note" />Waiting to apply</span>}
+        {busyRanges.length > 0 && <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-2.5 rounded-[3px] border border-dashed border-lime-600" />Being changed now</span>}
+        {fresh && <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-2.5 rounded-[3px] border-[1.5px] border-lime-600" />New in this version</span>}
         {phone && commenting && (
-          <span className="ml-auto inline-flex items-center gap-2">
-            {markFrom !== null && <button id="timeline-mark-cancel" type="button" onClick={() => setMarkFrom(null)} className="min-h-11 px-2 text-[13px] font-medium text-muted underline">Cancel</button>}
-            <button id={markFrom === null ? "timeline-mark" : "timeline-mark-end"} type="button" onClick={markPart} className="inline-flex h-11 items-center rounded-full bg-ink px-4 text-[13px] font-medium text-white">{markFrom === null ? "Mark a part" : "End here"}</button>
+          <span className="ml-auto inline-flex items-center gap-1">
+            {markFrom !== null && <button id="timeline-mark-cancel" type="button" onClick={() => setMarkFrom(null)} className="min-h-11 rounded-[10px] px-3 text-[13px] font-medium text-muted">Cancel</button>}
+            <button id={markFrom === null ? "timeline-mark" : "timeline-mark-end"} type="button" onClick={markPart} className="inline-flex h-11 items-center rounded-[10px] border border-line bg-panel px-3.5 text-[13px] font-medium text-ink">{markFrom === null ? "Mark a part" : "End here"}</button>
           </span>
         )}
-        {busyRanges.length > 0 && <span className="inline-flex items-center gap-1"><span aria-hidden="true" className="size-2.5 rounded-[3px] bg-lime-400" />Being changed now</span>}
-        {fresh && <span className="inline-flex items-center gap-1"><span aria-hidden="true" className="size-2.5 rounded-[3px] bg-brand" />New in this version</span>}
       </p>
     </section>
   );

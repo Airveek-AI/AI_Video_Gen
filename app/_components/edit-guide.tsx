@@ -45,8 +45,8 @@ export function EditGuide({ tools, next, percent, failure, onOpenVersion, fromLa
   const helper = (inner: ReactNode) => (
     <div id="notes-helper" className="flex min-w-0 flex-col gap-3">
       {path === "home" && (
-        <button id="notes-helper-back" type="button" onClick={() => editor.go("notes")} className="inline-flex h-11 items-center gap-1.5 self-start rounded-full border border-line bg-white px-3.5 text-[13px] font-medium hover:bg-surface md:h-10">
-          <ArrowLeft aria-hidden="true" size={14} />Back to notes
+        <button id="notes-helper-back" type="button" onClick={() => editor.go("notes")} className="-ml-2 inline-flex h-11 items-center gap-1.5 self-start rounded-[10px] px-2 text-[13px] font-medium text-muted outline-none hover:bg-stage hover:text-ink focus-visible:ring-2 focus-visible:ring-ink md:h-8">
+          <ArrowLeft aria-hidden="true" size={15} />Back to notes
         </button>
       )}
       {inner}
@@ -105,8 +105,8 @@ export function EditGuide({ tools, next, percent, failure, onOpenVersion, fromLa
   const sentCount = editor.applied ? editor.applied.notes.length + (editor.applied.ask?.text.trim() ? 1 : 0) : 0;
   const noteCount = name === "making" || name === "failed" || name === "ready" ? sentCount : editor.notes.length;
   const tabs = [
-    { id: "notes", label: `Notes (${noteCount})` },
-    { id: "versions", label: `Versions (${versions.length})` },
+    { id: "notes", label: "Notes", count: noteCount },
+    { id: "versions", label: "Versions", count: versions.length },
   ] as const;
   const moveTab = (event: React.KeyboardEvent) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -117,17 +117,24 @@ export function EditGuide({ tools, next, percent, failure, onOpenVersion, fromLa
   };
 
   return (
-    <div id="edit-guide" data-guide-scroll="" className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 scroll-pb-28 scroll-pt-14 overflow-y-auto overscroll-contain pr-1">
-      <div id="editor-tabs-v3" role="tablist" aria-label="Notes and versions" onKeyDown={moveTab} className="sticky top-0 z-10 flex shrink-0 gap-1 bg-canvas pb-1">
-        {tabs.map((tab) => (
-          <button
-            key={tab.id} id={`tab-${tab.id}`} type="button" role="tab" aria-selected={editor.tab === tab.id} aria-controls="edit-guide-panel" tabIndex={editor.tab === tab.id ? 0 : -1}
-            onClick={() => editor.setTab(tab.id)}
-            className={`inline-flex h-11 items-center rounded-full px-4 text-[14px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-brand-ink md:h-10 ${editor.tab === tab.id ? "bg-ink text-white" : "text-muted hover:bg-surface hover:text-ink"}`}
-          >{tab.label}</button>
-        ))}
+    <div id="edit-guide" data-guide-scroll="" className="flex min-h-0 min-w-0 flex-1 flex-col scroll-pt-14 scroll-pb-28 overflow-y-auto overscroll-contain [scrollbar-width:thin]">
+      <div id="editor-tabs-v3" role="tablist" aria-label="Notes and versions" onKeyDown={moveTab} className="sticky top-0 z-10 flex shrink-0 gap-5 border-b border-line bg-canvas md:bg-panel md:px-4">
+        {tabs.map((tab) => {
+          const on = editor.tab === tab.id;
+          return (
+            <button
+              key={tab.id} id={`tab-${tab.id}`} type="button" role="tab" aria-selected={on} aria-controls="edit-guide-panel" tabIndex={on ? 0 : -1}
+              onClick={() => editor.setTab(tab.id)}
+              className={`relative -mb-px inline-flex h-11 items-center gap-1.5 border-b-2 text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-inset ${on ? "border-ink text-ink" : "border-transparent text-muted hover:text-ink"}`}
+            >
+              {tab.label}
+              <span className="sr-only"> ({tab.count})</span>
+              <span aria-hidden="true" className={`inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-[5px] px-1 text-[11px] font-semibold tabular-nums ${on ? "bg-ink text-canvas" : "bg-stage text-muted"}`}>{tab.count}</span>
+            </button>
+          );
+        })}
       </div>
-      <div id="edit-guide-panel" role="tabpanel" aria-label={editor.tab === "notes" ? "Notes" : "Versions"} className="flex min-w-0 flex-col gap-3">
+      <div id="edit-guide-panel" role="tabpanel" aria-label={editor.tab === "notes" ? "Notes" : "Versions"} className="flex min-w-0 flex-col gap-3 pt-3 pb-4 md:p-4">
         <p className="sr-only" aria-live="polite">{name === "home" ? "What do you want to change?" : ""}</p>
         {view}
       </div>

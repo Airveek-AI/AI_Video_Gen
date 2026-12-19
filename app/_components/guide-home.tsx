@@ -8,12 +8,12 @@ import { usePhone } from "./timeline-strip";
 import type { ChatEditor } from "./use-chat-editor";
 
 const icons: Record<CardId, ReactNode> = {
-  captions: <Subtitles aria-hidden="true" size={18} />,
-  text: <Type aria-hidden="true" size={18} />,
-  cut: <Scissors aria-hidden="true" size={18} />,
-  music: <Music2 aria-hidden="true" size={18} />,
-  zoom: <ZoomIn aria-hidden="true" size={18} />,
-  ask: <Sparkles aria-hidden="true" size={18} />,
+  captions: <Subtitles aria-hidden="true" size={16} />,
+  text: <Type aria-hidden="true" size={16} />,
+  cut: <Scissors aria-hidden="true" size={16} />,
+  music: <Music2 aria-hidden="true" size={16} />,
+  zoom: <ZoomIn aria-hidden="true" size={16} />,
+  ask: <Sparkles aria-hidden="true" size={16} />,
 };
 const paths: Record<CardId, GuidePath> = { captions: "captions", text: "text", cut: "cut", music: "music", zoom: "zoom", ask: "ask" };
 
@@ -32,10 +32,10 @@ export function GuideHome({ editor, waitingFor }: { editor: ChatEditor; waitingF
         {dimmed ? (
           <p className="mt-1 text-[13px] leading-5 text-muted">You can make more changes when {waitingFor} is ready.</p>
         ) : (
-          <p className="mt-2 text-[15px] leading-6 text-muted max-md:hidden">Pick one. We’ll show you only what you need.</p>
+          <p className="mt-1 text-[13px] leading-5 text-muted max-md:hidden">Pick one. We’ll show you only what you need.</p>
         )}
       </div>
-      <div className="grid grid-cols-2 gap-2 md:gap-3">
+      <div className="grid grid-cols-2 gap-2">
         {cards.map((card) => (
           <button
             key={card.id}
@@ -47,19 +47,19 @@ export function GuideHome({ editor, waitingFor }: { editor: ChatEditor; waitingF
             onPointerLeave={() => editor.setGlow([])}
             onFocus={() => editor.setGlow(card.lanes)}
             onBlur={() => editor.setGlow([])}
-            className="flex min-h-14 min-w-0 items-center gap-3 rounded-xl border border-line bg-white p-3 text-left enabled:hover:border-stone-400 enabled:focus-visible:border-ink md:min-h-[4.5rem] md:p-3.5"
+            className="group flex min-h-14 min-w-0 items-start gap-3 rounded-[12px] border border-line bg-panel p-3 text-left outline-none enabled:hover:border-stone-300 enabled:hover:bg-stage/50 focus-visible:ring-2 focus-visible:ring-ink md:min-h-[4.25rem]"
           >
-            <span className={`grid size-9 shrink-0 place-items-center rounded-lg md:size-10 ${"bg-surface text-ink"}`}>{icons[card.id]}</span>
-            <span className="min-w-0">
-              <span className="block text-[15px] leading-5 font-medium">{card.title}</span>
-              <span className="block text-[13px] leading-4 text-muted max-md:line-clamp-2 md:leading-5">{card.line}</span>
+            <span className="grid size-8 shrink-0 place-items-center rounded-[8px] bg-stage text-ink">{icons[card.id]}</span>
+            <span className="min-w-0 pt-px">
+              <span className="block text-[14px] leading-5 font-medium">{card.title}</span>
+              <span className="block text-[12px] leading-4 text-muted max-md:line-clamp-2">{card.line}</span>
             </span>
           </button>
         ))}
       </div>
       {!dimmed && (
-        <p className="flex items-center gap-1 text-[13px] leading-5 text-muted">
-          <ChevronRight aria-hidden="true" size={14} className="shrink-0" />
+        <p className="flex items-center gap-1 text-[12px] leading-4 text-muted">
+          <ChevronRight aria-hidden="true" size={13} className="shrink-0" />
           {phone ? "Or tap a block on the timeline above." : "Or click any block on the timeline below."}
         </p>
       )}

@@ -1,42 +1,63 @@
-/* The editor's optional dark look. Every colour in the editor is a theme variable, so the editor section only has to
-   redefine them; a few classes that cannot follow the variables are set by hand. */
+/* The editor's look. `.editor-ui` is the editor's column (the editor, its notes bar and the chat box under it): secondary text is a
+   shade darker there, so it stays above 4.5:1 on the stage tint too. */
+.editor-ui {
+  --color-muted: #67645e;
+}
+
+/* The optional dark look. Every colour in the editor is a theme variable, so the column only has to redefine them; a few
+   classes that cannot follow the variables are set by hand. It covers the whole column, so nothing light is left under it. */
 .editor-dark {
   color-scheme: dark;
-  --color-canvas: #14130f;
+  --color-canvas: #121110;
   --color-ink: #f3f1ee;
-  --color-muted: #aaa59d;
-  --color-surface: #25231f;
-  --color-line: #3d3a35;
-  --color-stone-50: #1c1b18;
-  --color-stone-100: #25231f;
-  --color-stone-200: #2f2d29;
+  --color-muted: #a8a39b;
+  --color-surface: #23211e;
+  --color-stage: #1d1c19;
+  --color-panel: #1a1917;
+  --color-line: #33302c;
+  --color-note: #f5b53d;
+  --color-stone-50: #1d1c19;
+  --color-stone-100: #23211e;
+  --color-stone-200: #2c2a26;
   --color-stone-300: #45423c;
+  --color-stone-400: #5c5851;
+  --color-stone-500: #a8a39b;
+  --color-stone-600: #c9c5bf;
   --color-stone-700: #e2dfda;
   --color-stone-800: #ece9e5;
   --color-lime-50: #1a2510;
   --color-lime-100: #22331a;
   --color-lime-200: #2f4720;
   --color-lime-300: #4d7a22;
+  --color-lime-600: #84cc16;
   --color-lime-700: #bef264;
   --color-lime-800: #d9f99d;
   --color-amber-100: #3a2c0c;
   --color-amber-800: #fcd34d;
-  --color-yellow-100: #352f0c;
-  --color-yellow-300: #7a6a14;
-  --color-sky-100: #11303f;
-  --color-sky-300: #2c7aa0;
-  --color-violet-100: #2a2147;
-  --color-violet-300: #6d55b8;
+  --color-sky-600: #38bdf8;
+  --color-violet-600: #a78bfa;
   --color-red-50: #3a1616;
   --color-red-700: #fca5a5;
   background: var(--color-canvas);
   color: var(--color-ink);
 }
 .editor-dark .bg-white,
-.editor-dark .hover\:bg-white:hover { background-color: var(--color-surface); }
+.editor-dark .hover\:bg-white:hover { background-color: var(--color-panel); }
 .editor-dark .hover\:bg-line:hover { background-color: var(--color-line); }
 /* Buttons that were dark with white text are light now, so their text goes dark. */
-.editor-dark [class*="bg-ink"]:not([aria-pressed="false"]) { color: var(--color-canvas) !important; }
+.editor-dark [class~="bg-ink"]:not([aria-pressed="false"]) { color: var(--color-canvas) !important; }
 /* Brand-ink text on a dark card is light; on a brand-coloured button it stays dark. */
 .editor-dark .text-brand-ink:not([class*="bg-brand"]) { color: #bef264; }
-.editor-dark video { background: #000; }
+
+/* The notes bar and the chat box read as one card when nothing sits between them: the bar is the card's top row. */
+.editor-ui #composer-dock:has(#edit-tray):not(:has(#selection-chip, #change-target-chip)) #edit-tray {
+  margin-bottom: 0;
+  border-bottom-width: 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.editor-ui #composer-dock:has(#edit-tray):not(:has(#selection-chip, #change-target-chip)) #prompt-form {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  border-top-color: var(--color-line);
+}

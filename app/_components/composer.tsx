@@ -141,10 +141,57 @@ export function Composer({
     });
   }
 
+  // The editor's chat box is one row (add, text, send) while it only asks for a change; anything more uses the full box.
+  const compact = inEditor && changeMode && !style;
+  const field = (
+    <textarea
+      id="prompt-input"
+      ref={input}
+      aria-label="Prompt"
+      rows={1}
+      placeholder={placeholder}
+      value={prompt}
+      disabled={locked}
+      onChange={(event) => setPrompt(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && selection && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          selection.onClear();
+          return;
+        }
+        if (event.nativeEvent.isComposing || event.key !== "Enter" || event.shiftKey || !hasDraft) return;
+        if (window.matchMedia("(pointer: coarse)").matches && !event.metaKey && !event.ctrlKey) return;
+        event.preventDefault();
+        void sendDraft();
+      }}
+      className={`field-sizing-content block max-h-48 ${compact ? "min-h-10 px-2 pt-2 md:text-[14px] md:leading-6" : inEditor ? "min-h-11 px-5 pt-2.5" : startMode ? "min-h-14 px-5 pt-3" : "min-h-14 px-5 pt-4"} w-full resize-none overflow-y-auto overscroll-contain border-none bg-transparent pb-2 text-base leading-6 break-words whitespace-pre-wrap caret-brand-ink outline-none [scrollbar-color:#c7c5bf_transparent] [scrollbar-width:thin] placeholder:truncate placeholder:text-muted max-md:placeholder:text-clip`}
+    />
+  );
+  const addMenu = (
+    <Menu
+      id="composer-add" label="Add files or a style" triggerClass={inEditor ? "grid size-11 shrink-0 place-items-center rounded-[10px] text-muted hover:bg-stage hover:text-ink aria-expanded:bg-stage disabled:pointer-events-none disabled:opacity-50 md:size-9" : "grid size-9 shrink-0 place-items-center rounded-full hover:bg-surface aria-expanded:bg-surface disabled:pointer-events-none disabled:opacity-50"} disabled={locked}
+      trigger={<Plus aria-hidden="true" size={18} />}
+      items={[
+        { id: "attach-files", label: "Add files", icon: Film, onSelect: onChooseFiles },
+        { id: "composer-add-style", label: "Style", icon: Sparkles, onSelect: onChooseStyle },
+        { id: "composer-add-assets", label: "Assets", hint: "Coming soon", icon: ImagePlus, disabled: true, onSelect: () => undefined },
+      ]}
+    />
+  );
+  const sendButton = (
+    stopping ? (
+      <button id="cancel-upload" type="button" aria-label="Stop upload" className={`${changeMode ? "ml-auto " : ""}grid size-9 shrink-0 place-items-center rounded-full bg-ink text-white hover:opacity-90`} onClick={onCancelUpload}>
+        <Square aria-hidden="true" size={12} className="fill-white text-white" />
+      </button>
+    ) : (
+      <button id="send-prompt" type="submit" title={inEditor ? "Ask AI (↵)" : undefined} className={`${changeMode ? "ml-auto " : ""}${inEditor ? "grid size-11 shrink-0 place-items-center rounded-[10px] bg-ink text-white enabled:hover:opacity-90 disabled:cursor-not-allowed disabled:bg-stage disabled:text-muted md:size-9" : "grid h-9 size-9 shrink-0 place-items-center rounded-full bg-brand text-brand-ink enabled:hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-surface disabled:text-[#a1a09b]"}`} disabled={!hasContent || locked || (busy !== null && files.length === 0)} aria-label="Send"><ArrowUp aria-hidden="true" size={18} /></button>
+    )
+  );
+
   return (
-    <div id="composer" className="relative mx-auto w-full max-w-[768px]">
+    <div id="composer" className={`relative mx-auto w-full ${inEditor ? "" : "max-w-[768px]"}`}>
       {changeMode && selection && (
-        <p id="selection-chip" className={`${inEditor ? "mb-1.5 h-8" : "mb-2 h-9"} flex w-fit max-w-full items-center gap-1.5 rounded-full bg-surface py-1 pr-2 pl-3.5 text-[13px]`}>
+        <p id="selection-chip" className={`${inEditor ? "mb-1.5 h-8 rounded-[8px] bg-stage pl-2.5 font-medium" : "mb-2 h-9 rounded-full bg-surface pl-3.5"} flex w-fit max-w-full items-center gap-1.5 py-1 pr-2 text-[13px]`}>
           <span className="sr-only">Selected: </span>
           <span className="truncate">{selection.label}</span>
           <button id="selection-chip-clear" type="button" aria-label="Clear the selection" className="relative grid size-5 shrink-0 place-items-center rounded-full text-muted after:absolute after:-inset-3 hover:text-ink" onClick={selection.onClear}><X aria-hidden="true" size={12} /></button>
@@ -166,7 +213,7 @@ export function Composer({
       <form
         id="prompt-form"
         aria-label="Video prompt"
-        className={`relative flex w-full flex-col overflow-clip rounded-[28px] border border-line bg-white shadow-[0_4px_24px_-6px_#0000001a] focus-within:border-stone-300 ${dragging ? "outline-2 outline-offset-2 outline-dashed outline-brand-ink" : ""}`}
+        className={`relative flex w-full flex-col overflow-clip border border-line ${inEditor ? "rounded-[14px] bg-panel focus-within:border-stone-400" : "rounded-[28px] bg-white shadow-[0_4px_24px_-6px_#0000001a] focus-within:border-stone-300"} ${dragging ? "outline-2 outline-offset-2 outline-dashed outline-brand-ink" : ""}`}
         onSubmit={submit}
         onDragOver={(event) => {
           if (locked || !event.dataTransfer.types.includes("Files")) return;
@@ -195,42 +242,20 @@ export function Composer({
             ))}
           </div>
         )}
-        <textarea
-          id="prompt-input"
-          ref={input}
-          aria-label="Prompt"
-          rows={1}
-          placeholder={placeholder}
-          value={prompt}
-          disabled={locked}
-          onChange={(event) => setPrompt(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && selection && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              selection.onClear();
-              return;
-            }
-            if (event.nativeEvent.isComposing || event.key !== "Enter" || event.shiftKey || !hasDraft) return;
-            if (window.matchMedia("(pointer: coarse)").matches && !event.metaKey && !event.ctrlKey) return;
-            event.preventDefault();
-            void sendDraft();
-          }}
-          className={`field-sizing-content block max-h-48 ${inEditor ? "min-h-11 pt-2.5" : startMode ? "min-h-14 pt-3" : "min-h-14 pt-4"} w-full resize-none overflow-y-auto overscroll-contain border-none bg-transparent px-5 pb-2 text-base leading-6 break-words whitespace-pre-wrap caret-brand-ink outline-none [scrollbar-color:#c7c5bf_transparent] [scrollbar-width:thin] placeholder:truncate placeholder:text-muted max-md:placeholder:text-clip`}
-        />
+        {!compact && field}
         {startMode && style && styleSource?.title && <p id="style-source-note" className="px-5 pb-1 text-xs text-muted">Style from Explore: {styleSource.title}</p>}
         {style && styleSource?.removed && <p id="style-source-removed" role="status" className="px-5 pb-1 text-xs text-muted">This video was removed. We’ll use the {style.label} style.</p>}
         {fileError && <p className="px-5 pb-1 text-xs text-red-700" role="alert">{fileError}</p>}
         {lengthError?.files === files && <p className="px-5 pb-1 text-xs text-red-700" role="alert">{lengthError.text}</p>}
+        {compact ? (
+          <div role="group" aria-label="Prompt actions" className="flex min-w-0 items-end gap-1 p-1">
+            {addMenu}
+            <div className="min-w-0 flex-1">{field}</div>
+            {sendButton}
+          </div>
+        ) : (
         <div role="group" aria-label="Prompt actions" className="flex min-w-0 items-center gap-2 px-3 pb-3">
-          <Menu
-            id="composer-add" label="Add files or a style" triggerClass="grid size-9 shrink-0 place-items-center rounded-full hover:bg-surface aria-expanded:bg-surface disabled:pointer-events-none disabled:opacity-50" disabled={locked}
-            trigger={<Plus aria-hidden="true" size={18} />}
-            items={[
-              { id: "attach-files", label: "Add files", icon: Film, onSelect: onChooseFiles },
-              { id: "composer-add-style", label: "Style", icon: Sparkles, onSelect: onChooseStyle },
-              { id: "composer-add-assets", label: "Assets", hint: "Coming soon", icon: ImagePlus, disabled: true, onSelect: () => undefined },
-            ]}
-          />
+          {addMenu}
           {style && !startMode && (
             <span id="applied-style" title={styleSource?.title ? `Style from Explore: ${styleSource.title}` : undefined} className={`flex h-9 min-w-0 ${styleSource?.title ? "max-w-44 md:max-w-80" : "max-w-44"} items-center gap-1.5 rounded-full bg-surface py-1 pr-2 pl-1 text-[13px] leading-4`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -253,14 +278,9 @@ export function Composer({
               }))}
             />
           )}
-          {stopping ? (
-            <button id="cancel-upload" type="button" aria-label="Stop upload" className={`${changeMode ? "ml-auto " : ""}grid size-9 shrink-0 place-items-center rounded-full bg-ink text-white hover:opacity-90`} onClick={onCancelUpload}>
-              <Square aria-hidden="true" size={12} className="fill-white text-white" />
-            </button>
-          ) : (
-            <button id="send-prompt" type="submit" className={`${changeMode ? "ml-auto " : ""}grid h-9 size-9 shrink-0 place-items-center rounded-full bg-brand text-brand-ink enabled:hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-surface disabled:text-[#a1a09b]`} disabled={!hasContent || locked || (busy !== null && files.length === 0)} aria-label="Send"><ArrowUp aria-hidden="true" size={18} /></button>
-          )}
+          {sendButton}
         </div>
+        )}
       </form>
       {startMode && <p id="start-hint" className="px-4 pt-2 text-center text-xs text-muted">Only your raw video is needed. Style and assets are optional.</p>}
       {conversation && !inEditor && <p className="hidden pt-2 text-center text-xs text-muted md:block">Airveek can make mistakes. Watch your video before you post it.</p>}

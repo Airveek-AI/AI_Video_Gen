@@ -73,7 +73,7 @@ export function WordPicker({ editor, mode, hint, marks = null }: Props) {
 
   if (!timeline || !pending) return null;
   if (timeline.words.length === 0) {
-    return <p id="transcript-empty" className="rounded-2xl bg-surface p-4 text-[15px] leading-6">We didn’t hear any words in this video.</p>;
+    return <p id="transcript-empty" className="rounded-[12px] bg-stage p-4 text-[14px] leading-5">We didn’t hear any words in this video.</p>;
   }
 
   const inSelection = (word: Word) => selection !== null && word.i <= selection.b && last(word) >= selection.a;
@@ -139,7 +139,7 @@ export function WordPicker({ editor, mode, hint, marks = null }: Props) {
   return (
     <div id="word-picker" onKeyDown={onKeyDown} className="flex min-w-0 flex-col gap-2">
       <p id="word-hint" className="text-[13px] leading-5 text-muted">{hint}</p>
-      <div ref={list} className="flex min-w-0 flex-col gap-1 rounded-2xl border border-line bg-white p-2">
+      <div ref={list} className="flex min-w-0 flex-col gap-1 rounded-[12px] border border-line bg-panel p-2">
         {phrases.map((phrase) => (
           <p key={phrase[0]!.i} className="flex flex-wrap items-center gap-x-0.5">
             {phrase.map((word) => {
@@ -160,7 +160,7 @@ export function WordPicker({ editor, mode, hint, marks = null }: Props) {
                   onPointerDown={(event) => onWordDown(event, word)}
                   onPointerEnter={(event) => onWordEnter(event, word)}
                   className={[
-                    "relative inline-flex select-none items-center justify-center rounded-md px-1 text-[15px] leading-8 [-webkit-touch-callout:none] hover:bg-surface max-md:min-h-11 max-md:min-w-11 max-md:px-1.5",
+                    "relative inline-flex select-none items-center justify-center rounded-md px-1 text-[15px] leading-8 [-webkit-touch-callout:none] hover:bg-stage max-md:min-h-11 max-md:min-w-11 max-md:px-1.5",
                     selected ? "bg-brand/50 hover:bg-brand/60" : "",
                     isHighlighted(word, pending) ? "font-semibold" : "",
                     playing ? "underline decoration-brand-ink decoration-2 underline-offset-4" : "",

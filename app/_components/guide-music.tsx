@@ -5,7 +5,7 @@ import { LEVELS, type Level, type Mood } from "../_lib/edit-tray";
 import { Hint, Problem, Step, type GuideTools } from "./guide-parts";
 import { useState } from "react";
 
-const choice = "flex min-h-14 flex-col items-start justify-center rounded-xl border bg-white px-3.5 py-2 text-left disabled:opacity-50";
+const choice = "flex min-h-14 flex-col items-start justify-center rounded-[10px] border bg-panel px-3.5 py-2 text-left disabled:opacity-50";
 
 // The level closest to the number the engine wrote.
 function nearest(level: number): Level {
@@ -31,8 +31,8 @@ export function GuideMusic({ editor, onOpenSettings }: Pick<GuideTools, "editor"
     <Step id="guide-music" title="Music" crumb="What do you want to change?" onBack={editor.back}>
       {off ? (
         <div className="flex flex-col items-start gap-2">
-          <p className="text-[15px] leading-6">Music is off for this video.</p>
-          <button id="guide-music-settings" type="button" onClick={onOpenSettings} className="inline-flex min-h-11 items-center rounded-full border border-line bg-white px-4 text-[13px] font-medium hover:bg-surface">Open Edit settings</button>
+          <p className="text-[14px] leading-5">Music is off for this video.</p>
+          <button id="guide-music-settings" type="button" onClick={onOpenSettings} className="inline-flex min-h-11 items-center rounded-[10px] border border-line bg-panel px-4 text-[13px] font-medium hover:bg-stage">Open Edit settings</button>
         </div>
       ) : (
         <>
@@ -55,7 +55,7 @@ export function GuideMusic({ editor, onOpenSettings }: Pick<GuideTools, "editor"
               {LEVEL_CHOICES.map((item) => (
                 <button key={item.id} id={`music-level-${item.id}`} type="button" role="radio" aria-checked={level === item.id} disabled={editor.readOnly}
                   onClick={() => set({ level: item.id })}
-                  className={`flex min-h-11 items-center justify-center rounded-xl border bg-white px-2 text-[13px] font-medium disabled:opacity-50 ${level === item.id ? "border-ink" : "border-line hover:border-stone-400"}`}>{item.title}</button>
+                  className={`flex min-h-11 items-center justify-center rounded-[10px] border bg-panel px-2 text-[13px] font-medium disabled:opacity-50 ${level === item.id ? "border-ink" : "border-line hover:border-stone-400"}`}>{item.title}</button>
               ))}
             </div>
           </div>

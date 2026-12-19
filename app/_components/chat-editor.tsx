@@ -1,8 +1,9 @@
 "use client";
 
-import { ArrowLeft, Check, LoaderCircle, Moon, Sun } from "lucide-react";
+import { ArrowLeft, Check, CircleAlert, Eye, LoaderCircle, Moon, Sun, type LucideIcon } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { pathOfScene } from "../_lib/edit-guide";
+import { setEditorDark, useEditorDark } from "../_lib/editor-look";
 import { clock as clockText } from "../_lib/timeline";
 import { versionTitle } from "../_lib/notes";
 import type { VersionEntry } from "./versions-panel";
@@ -44,22 +45,30 @@ function Skeleton() {
     const timer = window.setTimeout(() => setSlow(true), 3000);
     return () => window.clearTimeout(timer);
   }, []);
+  const bar = "rounded-md bg-stage motion-safe:animate-pulse";
   return (
-    <div id="editor-loading" role="status" aria-label="Loading the timeline" className="flex flex-col gap-1.5 rounded-2xl border border-line bg-white p-2">
-      <div className="grid grid-cols-2 gap-2">
-        {Array.from({ length: 6 }, (_, at) => <div key={at} className="h-14 rounded-xl bg-surface motion-safe:animate-pulse" />)}
-      </div>
-      <div className="h-7 rounded-md bg-surface motion-safe:animate-pulse" />
-      {slow && <p className="text-center text-[13px] text-muted">Still loading…</p>}
+    <div id="editor-loading" role="status" aria-label="Loading the timeline" className="flex flex-col gap-4 p-1 md:p-4">
+      <div className="flex gap-2"><div className={`h-8 w-24 ${bar}`} /><div className={`h-8 w-24 ${bar}`} /></div>
+      <div className={`h-4 w-40 ${bar}`} />
+      {Array.from({ length: 4 }, (_, at) => (
+        <div key={at} className="flex items-center gap-3">
+          <div className={`h-16 w-9 shrink-0 ${bar}`} />
+          <div className="flex flex-1 flex-col gap-2"><div className={`h-3 w-24 ${bar}`} /><div className={`h-3.5 w-3/4 ${bar}`} /></div>
+        </div>
+      ))}
+      {slow && <p className="text-[13px] text-muted">Still loading…</p>}
     </div>
   );
 }
 
-function Message({ id, children, action }: { id: string; children: ReactNode; action?: ReactNode }) {
+// A whole-panel message: what happened, in one line of title and one of help, and the way forward if there is one.
+function Message({ id, title, icon: Icon, children, action }: { id: string; title: string; icon: LucideIcon; children: ReactNode; action?: ReactNode }) {
   return (
-    <div id={id} className="flex flex-col items-start gap-3 rounded-2xl bg-surface p-4 text-[15px] leading-6">
-      <p>{children}</p>
-      {action}
+    <div id={id} className="flex flex-col items-start gap-1.5 p-1 md:m-auto md:max-w-[26rem] md:items-center md:p-6 md:text-center">
+      <span aria-hidden="true" className="mb-2 grid size-10 place-items-center rounded-full bg-stage text-muted max-md:hidden"><Icon size={18} /></span>
+      <p className="text-[15px] leading-5 font-semibold tracking-[-0.01em]">{title}</p>
+      <p className="text-[14px] leading-5 text-muted">{children}</p>
+      {action && <div className="mt-2">{action}</div>}
     </div>
   );
 }
@@ -79,30 +88,11 @@ const watchOnline = (notify: () => void) => {
 };
 const useOffline = () => useSyncExternalStore(watchOnline, () => !navigator.onLine, () => false);
 
-// The dark look is optional and remembered per device. A blocked localStorage still remembers it until the page is closed.
-const DARK_KEY = "airveek-editor-dark";
-const darkListeners = new Set<() => void>();
-let memoryDark: boolean | null = null;
-const readDark = () => {
-  if (memoryDark !== null) return memoryDark;
-  try { return localStorage.getItem(DARK_KEY) === "1"; } catch { return false; }
-};
-function writeDark(on: boolean) {
-  memoryDark = on;
-  try { localStorage.setItem(DARK_KEY, on ? "1" : "0"); } catch { /* remembered until the page closes */ }
-  darkListeners.forEach((notify) => notify());
-}
-const watchDark = (notify: () => void) => {
-  darkListeners.add(notify);
-  return () => { darkListeners.delete(notify); };
-};
-const useDark = () => useSyncExternalStore(watchDark, readDark, () => false);
-
 export function ChatEditor({ editor, progress, notice, announce, next, percent, failure, ask, onOpenSettings, onOpenVersion, fromLabel, trayHost, onApply, applying, versions }: Props) {
   const { status, timeline, readOnlyReason, busy } = editor;
   const phone = usePhone();
   const offline = useOffline();
-  const dark = useDark();
+  const dark = useEditorDark();
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -155,19 +145,19 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
   const finalFile = editor.final;
 
   const panelNode = (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1 md:gap-2">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {status === "error" && (
-        <Message id="editor-error" action={<button id="editor-retry" type="button" onClick={editor.retry} className="h-11 rounded-full bg-white px-4 text-[13px] font-medium hover:bg-line md:h-10">Try again</button>}>
-          <span role="alert">{editor.error || "Couldn’t load the timeline."}</span>
+        <Message id="editor-error" title="Couldn’t load the timeline" icon={CircleAlert} action={<button id="editor-retry" type="button" onClick={editor.retry} className="h-11 rounded-[10px] bg-ink px-4 text-[13px] font-medium text-white hover:opacity-90 md:h-9">Try again</button>}>
+          <span role="alert">{editor.error || "Check your connection, then try again."}</span>
         </Message>
       )}
       {status === "empty" && (
-        <Message id="editor-empty">Editing works for versions made from now on. Ask for any change in the chat below.</Message>
+        <Message id="editor-empty" title="This version can’t be edited here" icon={Eye}>Editing works for versions made from now on. Ask for any change in the chat below.</Message>
       )}
       {status === "readonly" && (
-        <Message id="editor-readonly">
+        <Message id="editor-readonly" title={readOnlyReason === "expired" ? "This version is too old to edit" : "View only for now"} icon={Eye}>
           {readOnlyReason === "expired"
-            ? "This version is too old to edit. Make a new video from the clip."
+            ? "Make a new video from the clip to keep editing."
             : "Editing High-quality videos is coming. Upload again with your change in the request."}
         </Message>
       )}
@@ -179,21 +169,27 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
   );
   const timelineNode = status === "loading" ? null : showTimeline && <TimelineStrip editor={editor} />;
 
+  const iconButton = "grid size-8 shrink-0 place-items-center rounded-[10px] text-muted outline-none hover:bg-stage hover:text-ink focus-visible:ring-2 focus-visible:ring-ink max-md:size-11";
+  const title = editor.base ? versionTitle(editor.label, editor.base) : editor.label;
+
   return (
-    <section id="chat-editor" aria-label="Video editor" aria-busy={making || undefined} className={`relative flex min-h-0 min-w-0 flex-1 flex-col gap-1 motion-safe:animate-[chat-enter_260ms_ease-out_both] md:gap-2 ${dark ? "editor-dark rounded-2xl p-2" : ""}`}>
-      <div id="editor-bar" className="flex min-w-0 shrink-0 items-center gap-3">
-        <button id="editor-close" type="button" onClick={editor.close} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-line bg-white px-3 text-[13px] font-medium hover:bg-surface max-md:w-9 max-md:justify-center max-md:px-0">
-          <ArrowLeft aria-hidden="true" size={15} /><span className="max-md:sr-only">Back to chat</span>
+    <section id="chat-editor" aria-label="Video editor" aria-busy={making || undefined} className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-2 motion-safe:animate-[chat-enter_220ms_ease-out_both] md:gap-3">
+      <div id="editor-bar" className="flex h-11 min-w-0 shrink-0 items-center gap-2 md:h-10">
+        <button id="editor-close" type="button" onClick={editor.close} className="-ml-2 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] px-2 text-[13px] font-medium text-muted outline-none hover:bg-stage hover:text-ink focus-visible:ring-2 focus-visible:ring-ink max-md:-ml-3 max-md:size-11 max-md:justify-center max-md:px-0">
+          <ArrowLeft aria-hidden="true" size={16} /><span className="max-md:sr-only">Back to chat</span>
         </button>
-        <p className="min-w-0 truncate text-[15px] font-medium">
-          Editing {editor.base ? versionTitle(editor.label, editor.base) : editor.label}{timeline ? ` · ${clockText(timeline.duration)}` : ""}
+        <span aria-hidden="true" className="h-4 w-px shrink-0 bg-line max-md:hidden" />
+        <p className="flex min-w-0 items-baseline gap-2 text-[15px] leading-5 font-semibold tracking-[-0.01em] md:pl-1">
+          {editor.base?.title && <span className="min-w-0 max-w-[22rem] truncate font-medium text-muted max-md:hidden">{editor.base.title}<span aria-hidden="true" className="px-2 text-stone-300">/</span></span>}
+          <span className="shrink-0 truncate"><span className="sr-only">Editing </span>{title}</span>
+          {timeline && <span className="shrink-0 text-[13px] font-medium text-muted tabular-nums">{clockText(timeline.duration)}</span>}
         </p>
         <p id="editor-status" role="status" className="ml-auto flex min-w-0 items-center gap-2 truncate text-[13px] text-muted">
-          {making && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-brand-ink motion-safe:animate-pulse" />}
-          <span className={`truncate ${!making && announce && !offline ? "text-brand-ink font-medium" : ""}`}>{statusText || announce || ""}</span>
+          {making && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-lime-600 motion-safe:animate-pulse" />}
+          <span className={`truncate ${!making && announce && !offline ? "font-medium text-ink" : ""}`}>{statusText || announce || ""}</span>
         </p>
         {finalFile && (
-          <p id="final-file-status" role="status" className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium ${finalFile === "ready" ? "bg-lime-100 text-lime-800" : "bg-surface text-muted"}`}>
+          <p id="final-file-status" role="status" className={`inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[6px] px-2 text-[12px] font-medium ${finalFile === "ready" ? "bg-lime-100 text-lime-800" : "bg-stage text-muted"}`}>
             {finalFile === "ready" ? <Check aria-hidden="true" size={12} /> : <LoaderCircle aria-hidden="true" size={12} className="motion-safe:animate-spin" />}
             {finalFile === "ready" ? "Final file ready" : "Making the final file…"}
           </p>
@@ -204,26 +200,26 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
           aria-pressed={dark}
           aria-label="Dark look"
           title={dark ? "Switch to the light look" : "Switch to the dark look"}
-          onClick={() => writeDark(!dark)}
-          className="grid size-9 shrink-0 place-items-center rounded-full border border-line bg-white text-ink hover:bg-surface"
-        >{dark ? <Sun aria-hidden="true" size={15} /> : <Moon aria-hidden="true" size={15} />}</button>
+          onClick={() => setEditorDark(!dark)}
+          className={`${iconButton} max-md:-mr-2`}
+        >{dark ? <Sun aria-hidden="true" size={16} /> : <Moon aria-hidden="true" size={16} />}</button>
       </div>
 
-      {notice && <p role="alert" className="shrink-0 rounded-xl bg-red-50 px-4 py-2 text-[13px] leading-5 text-red-700">{notice}</p>}
+      {notice && <p role="alert" className="shrink-0 rounded-[10px] bg-red-50 px-4 py-2 text-[13px] leading-5 text-red-700">{notice}</p>}
 
       {phone ? (
         <>
-          <div className="flex shrink-0 justify-center"><EditorPlayer editor={editor} note={note} next={next} /></div>
+          <div className="shrink-0"><EditorPlayer editor={editor} note={note} next={next} /></div>
           {timelineNode && <div className="shrink-0">{timelineNode}</div>}
           {panelNode}
         </>
       ) : (
         <>
-          {/* Row 1: the player (as tall as the row allows, never cut) and the guide, which scrolls by itself. */}
+          {/* Row 1: the player on its stage (as tall as the row allows, never cut) and the panel, which scrolls by itself. */}
           <div id="editor-row" className="relative min-h-0 flex-1 [container-type:size]">
-            <div className="grid size-full min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-4">
+            <div className="grid size-full min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-3">
               <div className="min-h-0"><EditorPlayer editor={editor} note={note} next={next} /></div>
-              {panelNode}
+              <div id="editor-panel" className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[14px] border border-line bg-panel">{panelNode}</div>
             </div>
           </div>
           {/* Row 2: the timeline, compact. */}

@@ -10,6 +10,10 @@
   --color-brand: oklch(0.897 0.196 126.665);
   --color-brand-ink: oklch(0.405 0.101 131.063);
   --color-brand-hover: oklch(0.86 0.197 126.665);
+  /* The editor's surfaces: the player stage and track rows, the panels, and the colour of a note waiting to apply. */
+  --color-stage: #f1f0ed;
+  --color-panel: #ffffff;
+  --color-note: #f59e0b;
 }
 
 @layer base {
