@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getEditSettings, LOGO_MAX_BYTES, LOGO_TYPES, readSettingsProfile, removeLogo, setEditSettings, uploadLogo, type EditSettings, type SettingKey } from "../_lib/edit-settings";
+import { getEditSettings, LOGO_MAX_BYTES, LOGO_TYPES, readSettingsProfile, removeLogo, resetChatFeel, setEditSettings, uploadLogo, type EditSettings, type SettingKey } from "../_lib/edit-settings";
 import { videoErrorText } from "../_lib/video-rules";
 
-type Loaded = { key: string; settings: EditSettings; hasLogo: boolean; fresh: boolean | null };
+type Loaded = { key: string; settings: EditSettings; hasLogo: boolean; fresh: boolean | null; feelLabel: string | null };
 export type EditSettingsState = {
   status: "loading" | "ready" | "error";
   settings: EditSettings | null;
@@ -12,6 +12,10 @@ export type EditSettingsState = {
   fresh: boolean | null;
   error: string;
   logoBusy: boolean;
+  // The label of the open chat's remembered feel, or null; resetFeel forgets it.
+  feelLabel: string | null;
+  feelBusy: boolean;
+  resetFeel: () => Promise<void>;
   toggle: (key: SettingKey, on: boolean) => void;
   save: (partial: Partial<EditSettings>, chat?: string) => Promise<void>;
   chooseLogo: (file: File) => Promise<void>;
@@ -28,6 +32,7 @@ export function useEditSettings(userId: string | undefined, chat: string | undef
   const [attempt, setAttempt] = useState(0);
   const [logoPreview, setLogoPreview] = useState<{ owner: string; url: string } | null>(null);
   const [logoBusy, setLogoBusy] = useState(false);
+  const [feelBusy, setFeelBusy] = useState(false);
   const pending = useRef(new Map<SettingKey, number>());
   const current = useRef({ key, userId, chat });
   useEffect(() => { current.current = { key, userId, chat }; }, [key, userId, chat]);
@@ -37,11 +42,11 @@ export function useEditSettings(userId: string | undefined, chat: string | undef
     if (!userId) return;
     const controller = new AbortController();
     Promise.all([getEditSettings(userId, chat), readSettingsProfile(userId, controller.signal).catch(() => null)]).then(
-      ([settings, profile]) => {
+      ([{ settings, feelLabel }, profile]) => {
         if (controller.signal.aborted) return;
         setFailedKey("");
         setLoaded((previous) => ({
-          key, settings, hasLogo: profile?.hasLogo ?? (previous?.key.startsWith(`${userId}|`) ? previous.hasLogo : false),
+          key, settings, feelLabel: chat ? feelLabel : null, hasLogo: profile?.hasLogo ?? (previous?.key.startsWith(`${userId}|`) ? previous.hasLogo : false),
           fresh: profile ? profile.fresh : null,
         }));
       },
@@ -62,7 +67,8 @@ export function useEditSettings(userId: string | undefined, chat: string | undef
       if (!previous) return previous;
       const next = { ...full };
       for (const pendingKey of pending.current.keys()) next[pendingKey] = previous.settings[pendingKey];
-      return { ...previous, key: forKey, settings: next, fresh: false };
+      // A save answers with the switches only: the chat's feel stays as loaded.
+      return { ...previous, key: forKey, settings: next, fresh: false, feelLabel: previous.key === forKey ? previous.feelLabel : null };
     });
   }, []);
 
@@ -145,10 +151,27 @@ export function useEditSettings(userId: string | undefined, chat: string | undef
     }
   }, [logoBusy, merge]);
 
+  const resetFeel = useCallback(async () => {
+    const owner = current.current.userId;
+    const forChat = current.current.chat;
+    const forKey = current.current.key;
+    if (!owner || !forChat || feelBusy) return;
+    setError("");
+    setFeelBusy(true);
+    try {
+      await resetChatFeel(owner, forChat);
+      setLoaded((previous) => previous && previous.key === forKey ? { ...previous, feelLabel: null } : previous);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : videoErrorText(""));
+    } finally {
+      setFeelBusy(false);
+    }
+  }, [feelBusy]);
+
   const retry = useCallback(() => { setFailedKey(""); setAttempt((value) => value + 1); }, []);
 
   return {
     status, settings: ofChat?.settings ?? null, hasLogo: mine?.hasLogo ?? false, logoPreview: mine && logoPreview && logoPreview.owner === userId ? logoPreview.url : null,
-    fresh: mine?.fresh ?? null, error, logoBusy, toggle, save, chooseLogo, dropLogo, retry,
+    fresh: mine?.fresh ?? null, error, logoBusy, feelLabel: ofChat?.feelLabel ?? null, feelBusy, resetFeel, toggle, save, chooseLogo, dropLogo, retry,
   };
 }

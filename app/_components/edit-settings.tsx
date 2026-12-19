@@ -95,6 +95,15 @@ export function EditSettingsPanel({ scope, state, styleLabel, onChooseStyle }: P
               onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void state.chooseLogo(file); }} />
           </div>
         </div>
+        {state.feelLabel && (
+          <Line label="Feel" hint={`Vague requests lean to: ${state.feelLabel}`}>
+            <button id={sid("settings-feel-reset")} type="button" disabled={state.feelBusy} onClick={() => void state.resetFeel()}
+              aria-label={`Reset the feel: ${state.feelLabel}`}
+              className="inline-flex h-8 shrink-0 items-center rounded-full bg-surface px-3 text-xs font-medium hover:bg-line disabled:opacity-50">
+              {state.feelBusy ? "Resetting…" : "Reset"}
+            </button>
+          </Line>
+        )}
         <button id={sid("setting-style")} type="button" onClick={onChooseStyle} className="flex w-full items-center justify-between gap-3 py-2.5 text-left">
           <span className="min-w-0">
             <span className="block text-sm leading-5">Style</span>

@@ -17,9 +17,23 @@ function parseSettings(data: unknown): EditSettings {
   return Object.fromEntries(SETTING_KEYS.map((key) => [key, raw[key] === true])) as EditSettings;
 }
 
-// The switches of a chat (any video of it); with no chat, those of the next new chat.
-export async function getEditSettings(userId: string, chat?: string): Promise<EditSettings> {
-  return parseSettings(await callVideoFunction(userId, { action: "settings", ...(chat ? { chat } : {}) }, 30_000));
+// The label of the chat's remembered feel (the meaning the creator chose for a vague request), or null.
+export function parseFeelLabel(data: unknown): string | null {
+  const raw = isRecord(data) && isRecord(data.settings) ? data.settings.feel_label : undefined;
+  return typeof raw === "string" && raw.trim() !== "" ? raw.slice(0, 40) : null;
+}
+
+export type ChatSettings = { settings: EditSettings; feelLabel: string | null };
+
+// The switches of a chat (any video of it); with no chat, those of the next new chat. Also the chat's remembered feel.
+export async function getEditSettings(userId: string, chat?: string): Promise<ChatSettings> {
+  const data = await callVideoFunction(userId, { action: "settings", ...(chat ? { chat } : {}) }, 30_000);
+  return { settings: parseSettings(data), feelLabel: parseFeelLabel(data) };
+}
+
+// Forgets the chat's remembered feel, so the next vague request is asked about again.
+export async function resetChatFeel(userId: string, chat: string): Promise<EditSettings> {
+  return parseSettings(await callVideoFunction(userId, { action: "settings", chat, feel: null }, 30_000));
 }
 
 // Changes some switches. Returns the complete settings; they apply to edits not started yet.
