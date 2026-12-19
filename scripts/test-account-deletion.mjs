@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accountDeletionHandler, removeUserFiles, removeUserLive, removeUserLogos, removeUserObjects, templateObjects, withPreviewObjects } from "../supabase/functions/delete-account/handler.ts";
+import { accountDeletionHandler, removeUserFiles, removeUserLive, removeUserLogos, removeUserObjects, removeUserProjects, templateObjects, withPreviewObjects } from "../supabase/functions/delete-account/handler.ts";
 
 const origin = "https://airveek.example";
 const user = "7368b4bc-4c12-4222-882a-6b51622c0b64";
@@ -199,4 +199,18 @@ test("removeUserLive deletes everything under live/<user>/ (every pack and the s
   const left = [];
   await removeUserLive(user, { listObjects: async () => keys.slice(0, 3), deleteObject: async (key) => { if (key.endsWith("live.json")) throw new Error("no delete"); left.push(key); } });
   assert.equal(left.length, 2, "the other objects are still removed");
+});
+
+test("removeUserProjects deletes everything under projects/<user>/ and nothing outside it, and never fails", async () => {
+  const user = "7368b4bc-4c12-4222-882a-6b51622c0b64";
+  const asked = [];
+  const deleted = [];
+  const keys = [`projects/${user}/c1/b/${"a".repeat(64)}`, `projects/${user}/c1/v/v1.json`, `projects/${user}x/c/v/v.json`, `live/${user}/x`, `projects/${user}/../other/x`];
+  await removeUserProjects(user, { listObjects: async (prefix) => { asked.push(prefix); return keys; }, deleteObject: async (key) => { deleted.push(key); } });
+  assert.deepEqual(asked, [`projects/${user}/`]);
+  assert.deepEqual(deleted.sort(), keys.slice(0, 2).sort());
+  await removeUserProjects(user, { listObjects: async () => { throw new Error("no list"); }, deleteObject: async () => {} });
+  const left = [];
+  await removeUserProjects(user, { listObjects: async () => keys.slice(0, 2), deleteObject: async (key) => { if (key.endsWith(".json")) throw new Error("no delete"); left.push(key); } });
+  assert.equal(left.length, 1, "the other objects are still removed");
 });

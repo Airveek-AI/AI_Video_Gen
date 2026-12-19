@@ -195,6 +195,18 @@ Deno.serve(videoUploadHandler({
       // A pack is there while the version is being made (the early timeline) and when it is done.
       return video.status === "processing" || video.status === "done" ? liveOf(video.live) : null;
     },
+    async archiveRef(userId, videoId) {
+      const { data, error } = await admin.from("airveek_videos").select("id, root").eq("id", videoId).eq("user_id", userId).maybeSingle();
+      rpcError(error);
+      if (!data) return null;
+      const video = rowOf(data);
+      return { chat: textOf(video.root ?? video.id) };
+    },
+    async chatVideos(userId, chat) {
+      const { data, error } = await admin.from("airveek_videos").select("id").eq("user_id", userId).or(`id.eq.${chat},root.eq.${chat}`);
+      rpcError(error);
+      return (data ?? []).map((row) => textOf(rowOf(row).id));
+    },
     async resultFile(userId, videoId) {
       const { data, error } = await admin.from("airveek_videos").select("title, status, result_path, proxy:timeline->proxy, frames:timeline->frames")
         .eq("id", videoId).eq("user_id", userId).maybeSingle();

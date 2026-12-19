@@ -43,6 +43,8 @@ function fake(overrides = {}) {
     finishDelete: async () => {},
     resultFile: async () => ({ path: resultPath, title: "My clip" }),
     liveRef: async () => null,
+    archiveRef: async () => null,
+    chatVideos: async () => [],
     answer: async (_userId, _videoId, answers) => answers,
     changeVideo: async () => changedId,
     useStyle: async () => {},
@@ -366,8 +368,9 @@ test("delete aborts each multipart upload before deleting its object, then remov
   assert.equal(response.status, 204);
   assert.equal(response.body, null);
   assert.equal(log[1], `liveRef|${user}|${video}`, "the live keys are read before the row is marked deleting");
-  assert.equal(log[2], `beginDelete|${user}|${video}`);
-  assert.equal(log.at(-1), `finishDelete|${user}|${video}`);
+  assert.equal(log[2], `archiveRef|${user}|${video}`);
+  assert.equal(log[3], `beginDelete|${user}|${video}`);
+  assert.ok(log.indexOf(`finishDelete|${user}|${video}`) > log.indexOf(`beginDelete|${user}|${video}`));
   for (const file of files) {
     const abort = log.indexOf(`abortUpload|${file.path}|${file.uploadId}`);
     const removed = log.indexOf(`deleteObject|${file.path}`);
@@ -378,7 +381,7 @@ test("delete aborts each multipart upload before deleting its object, then remov
 test("delete of a missing video, or of objects with no upload id, still succeeds", async () => {
   const missing = fake({ db: { beginDelete: async () => [] } });
   assert.equal((await call(missing.handler, { action: "delete", video })).status, 204);
-  assert.deepEqual(missing.log.slice(1), [`liveRef|${user}|${video}`, `beginDelete|${user}|${video}`, `finishDelete|${user}|${video}`]);
+  assert.deepEqual(missing.log.slice(1), [`liveRef|${user}|${video}`, `archiveRef|${user}|${video}`, `beginDelete|${user}|${video}`, `finishDelete|${user}|${video}`]);
 
   const noUploads = fake({ db: { beginDelete: async () => [{ path: files[0].path, uploadId: null }] } });
   assert.equal((await call(noUploads.handler, { action: "delete", video })).status, 204);
@@ -389,7 +392,7 @@ test("delete of a missing video, or of objects with no upload id, still succeeds
 test("delete refuses a processing video without touching storage", async () => {
   const { handler, log } = fake({ db: { beginDelete: async () => { throw new Error("video_busy"); } } });
   assert.deepEqual((await call(handler, { action: "delete", video })).body, { error: "video_busy" });
-  assert.deepEqual(log, [`userId|${token}`, `liveRef|${user}|${video}`, `beginDelete|${user}|${video}`]);
+  assert.deepEqual(log, [`userId|${token}`, `liveRef|${user}|${video}`, `archiveRef|${user}|${video}`, `beginDelete|${user}|${video}`]);
 });
 
 test("delete never runs more than ten removals at once", async () => {
@@ -533,6 +536,44 @@ test("delete also removes the video's live objects: the keys of its timeline and
   const keysOnly = fake({ db: { liveRef: async () => liveRef() } });
   assert.equal((await call(keysOnly.handler, { action: "delete", video })).status, 204);
   assert.ok(keysOnly.log.includes(`deleteObject|live/${user}/${video}/mxu8bwdb-39ee2beb/live.json`), "without listing support the timeline's keys go");
+});
+
+test("delete reconciles the chat's project archive after the delete: manifests of videos that are gone, and the whole folder when none is left", async () => {
+  const chat = "5f0c5e0e-1111-4222-8333-444455556666";
+  const other = "11111111-1111-4111-8111-111111111111";
+  const kept = "22222222-2222-4222-8222-222222222222";
+  const child = "33333333-3333-4333-8333-333333333333";
+  const folder = `projects/${user}/${chat}/`;
+  const blob = `${folder}b/${"a".repeat(64)}`;
+  const listed = [blob, `${folder}v/${chat}.json`, `${folder}v/${video}.json`, `${folder}v/${child}.json`, `${folder}v/${kept}.json`, `projects/${user}/${other}/b/x`, `${folder}../x`];
+  const deleted = (log) => log.filter((line) => line.startsWith("deleteObject|projects/")).map((line) => line.slice("deleteObject|".length));
+  // a middle version with a descendant: both go, the root's and the sibling's manifests stay
+  const middle = fake({ db: { archiveRef: async () => ({ chat }), chatVideos: async () => [chat, kept] }, storage: { listObjects: async (prefix) => (prefix === folder ? listed : []) } });
+  assert.equal((await call(middle.handler, { action: "delete", video })).status, 204);
+  assert.deepEqual(deleted(middle.log).sort(), [`${folder}v/${video}.json`, `${folder}v/${child}.json`].sort());
+  assert.ok(middle.log.indexOf(`finishDelete|${user}|${video}`) < middle.log.indexOf(`chatVideos|${user}|${chat}`), "it reads what is left after the delete");
+  // the chat's first video: the whole tree is gone, so the whole folder goes (never other chats, never "..")
+  const root = fake({ db: { archiveRef: async () => ({ chat }), chatVideos: async () => [] }, storage: { listObjects: async (prefix) => (prefix === folder ? listed : []) } });
+  assert.equal((await call(root.handler, { action: "delete", video: chat })).status, 204);
+  assert.deepEqual(deleted(root.log).sort(), listed.slice(0, 5).sort());
+  assert.ok(!root.log.some((line) => line.startsWith("deleteObject|") && (line.includes("..") || line.includes(`projects/${user}/${other}/`))));
+  // nothing of the chat was deleted: nothing to remove
+  const same = fake({ db: { archiveRef: async () => ({ chat }), chatVideos: async () => [chat, video, child, kept] }, storage: { listObjects: async () => listed } });
+  assert.equal((await call(same.handler, { action: "delete", video })).status, 204);
+  assert.deepEqual(deleted(same.log), []);
+  const unsafe = fake({ db: { archiveRef: async () => ({ chat: "../x" }) } });
+  assert.equal((await call(unsafe.handler, { action: "delete", video })).status, 204);
+  assert.ok(!unsafe.log.some((line) => line.includes("projects/")));
+  const broken = fake({
+    db: { archiveRef: async () => ({ chat }) },
+    storage: { listObjects: async () => { throw new Error("no list"); }, deleteObject: async (path) => { if (path.startsWith("projects/")) throw new Error("r2 down"); } },
+  });
+  assert.equal((await call(broken.handler, { action: "delete", video })).status, 204);
+  const failedRead = fake({ db: { archiveRef: async () => { throw new Error("db down"); } } });
+  assert.equal((await call(failedRead.handler, { action: "delete", video })).status, 204);
+  const failedLeft = fake({ db: { archiveRef: async () => ({ chat }), chatVideos: async () => { throw new Error("db down"); } }, storage: { listObjects: async () => listed } });
+  assert.equal((await call(failedLeft.handler, { action: "delete", video })).status, 204);
+  assert.deepEqual(deleted(failedLeft.log), []);
 });
 
 test("delete also removes the light preview and scene pictures of each result object, and their failures never block it", async () => {

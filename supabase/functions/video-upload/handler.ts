@@ -46,6 +46,10 @@ export type Database = {
   // The version's live pack (the film drawn in the browser): `timeline.live` as saved, while the version is being made (its early
   // timeline) or done. Null when it is not the user's, has no pack, or the timeline was dropped (failed, deleting).
   liveRef(userId: string, videoId: string): Promise<LiveRef | null>;
+  // The chat of a video of the user (its root, or its own id) and whether no other video of that chat remains. Null when it is not the user's.
+  archiveRef(userId: string, videoId: string): Promise<{ chat: string } | null>;
+  /** Ids of the videos of a chat that still exist (the chat's root and every version under it). */
+  chatVideos(userId: string, chat: string): Promise<string[]>;
   // Merged answers of the user's open video.
   answer(userId: string, videoId: string, answers: Record<string, string>): Promise<Record<string, string>>;
   // Starts a change from a finished video the user can still change. Returns the new video's id.
@@ -223,6 +227,23 @@ async function removeLive(deps: Dependencies, userId: string, videoId: string, r
   for (let at = 0; at < list.length; at += 10) await Promise.all(list.slice(at, at + 10).map((key) => deps.storage.deleteObject(key).catch(() => undefined)));
 }
 
+// Reconciles a chat's project archive (projects/<user>/<chat>/..., written by the worker) after a delete, best effort and never blocking it.
+// Deleting a chat's first video removes the whole tree and deleting a middle version removes its descendants, so it asks the database which
+// videos of the chat are left AFTER the delete: a manifest whose video is gone is removed, and with none left the whole folder goes.
+// Only uuid segments are ever used.
+async function removeArchive(deps: Dependencies, userId: string, ref: { chat: string } | null) {
+  if (!ref || !uuid.test(userId) || !uuid.test(ref.chat)) return;
+  const folder = `projects/${userId}/${ref.chat}/`;
+  try {
+    const left = new Set(await deps.db.chatVideos(userId, ref.chat));
+    for (const key of (await deps.storage.listObjects?.(folder)) ?? []) {
+      if (!key.startsWith(folder) || key.includes("..")) continue;
+      const m = /^v\/([0-9a-f-]{36})\.json$/.exec(key.slice(folder.length));
+      if (left.size === 0 || (m && !left.has(m[1]))) await deps.storage.deleteObject(key).catch(() => undefined);
+    }
+  } catch { console.error("A project archive object could not be removed"); }
+}
+
 // The light preview and the scene pictures of a result object sit under the proxy/ prefix of the same key
 // ("<user>/<video>/result-<claim>.mp4" -> "proxy/<key>" and "proxy/<key without .mp4>-scenes.jpg"). Other keys have none.
 export function previewPaths(resultPath: string): { proxy: string; frames: string } | null {
@@ -234,6 +255,7 @@ export function previewPaths(resultPath: string): { proxy: string; frames: strin
 async function removeVideo(deps: Dependencies, userId: string, videoId: string, extra: StoredFile[] = []) {
   // Read before the delete starts: marking the row as deleting drops its timeline, and with it the list of live keys.
   const liveRef = await deps.db.liveRef(userId, videoId).catch(() => null);
+  const archiveRef = await deps.db.archiveRef(userId, videoId).catch(() => null);
   const rows = await deps.db.beginDelete(userId, videoId);
   const byPath = new Map<string, StoredFile>();
   for (const row of [...rows, ...extra]) {
@@ -245,6 +267,7 @@ async function removeVideo(deps: Dependencies, userId: string, videoId: string, 
   await Promise.all(previews.map((path) => deps.storage.deleteObject(path).catch(() => undefined)));
   await removeLive(deps, userId, videoId, liveRef);
   await deps.db.finishDelete(userId, videoId);
+  await removeArchive(deps, userId, archiveRef);
 }
 
 async function start(deps: Dependencies, userId: string, body: Record<string, unknown>) {

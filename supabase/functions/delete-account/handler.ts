@@ -96,6 +96,20 @@ export async function removeUserLive(userId: string, storage: Pick<RemoveStorage
   }
 }
 
+// The user's project archives (projects/<user>/...: every chat's files and version manifests), found by listing the prefix. Best effort,
+// like removeUserLive: a failure is logged and never fails the account deletion.
+export async function removeUserProjects(userId: string, storage: Pick<RemoveStorage, "deleteObject"> & { listObjects(prefix: string): Promise<string[]> }) {
+  const prefix = `projects/${userId}/`;
+  try {
+    const keys = (await storage.listObjects(prefix)).filter((key) => key.startsWith(prefix) && !key.includes(".."));
+    for (let index = 0; index < keys.length; index += 10) {
+      await Promise.all(keys.slice(index, index + 10).map((key) => storage.deleteObject(key).catch(() => console.error("A project archive object could not be removed"))));
+    }
+  } catch {
+    console.error("The project archive objects could not be listed");
+  }
+}
+
 // The user's logo is one of three keys, depending on its type; a missing object counts as removed.
 export async function removeUserLogos(userId: string, storage: Pick<RemoveStorage, "deleteObject">) {
   for (const extension of ["png", "jpg", "webp"]) await storage.deleteObject(`users/${userId}/logo.${extension}`);
