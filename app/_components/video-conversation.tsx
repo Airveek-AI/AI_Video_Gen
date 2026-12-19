@@ -6,6 +6,7 @@ import { chatIdOf, chatsOf, versionNumber } from "../_lib/video-chats";
 import { firstQuestions, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
 import type { Video } from "../_lib/videos";
 import { VersionHistory } from "./version-history";
+import { VideoFeel } from "./video-feel";
 import { VideoProgress } from "./video-progress";
 import { VideoQuestions } from "./video-questions";
 import { VideoView, type ExploreControls } from "./video-view";
@@ -96,6 +97,8 @@ export function VideoConversation({ turns, userId, uploadKey, uploadProgress, qu
                         <li id={`chat-turn-${turn.id}`} key={turn.key} className="flex min-w-0 flex-col gap-4">
                             <SentMessage message={turn} />
                             {showProgress && <VideoProgress video={turn} userId={userId} file={turn.previewFile} uploadProgress={uploadingNow ? uploadProgress : null} />}
+                            {/* The feel question goes first, for first videos and changes alike (a change shows only this one). */}
+                            {questions && turn.feelQuestion && <VideoFeel video={turn} local={answers[turn.key]?.feel} onAnswer={(value) => onAnswer(turn, "feel", value)} />}
                             {showQuestions && (
                                 <VideoQuestions
                                     video={turn}

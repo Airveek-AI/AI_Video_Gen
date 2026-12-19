@@ -522,7 +522,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     const key = `turn-${turnCount.current}`;
     const turn: Turn = {
       id: PENDING_ID, key, prompt: text, style: null, files: [], title: parent.title, status: "queued", step: null, error: null,
-      createdAt: new Date().toISOString(), notes: null, resultSeconds: null, originalsRemoved: false, answers: {}, questions: null, previewAt: null,
+      createdAt: new Date().toISOString(), notes: null, resultSeconds: null, originalsRemoved: false, answers: {}, questions: null, feelQuestion: null, previewAt: null,
       parent: parent.id, root, changeable: false, quality: parent.quality,
     };
     setTouched(true);
@@ -595,7 +595,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       previewFile: files.find((file) => mediaType(file)?.startsWith("video/")),
       title: message.prompt.split("\n")[0]?.slice(0, 80) || message.files[0]?.name || "Untitled video",
       status: "uploading", step: null, error: null, createdAt: new Date().toISOString(),
-      notes: null, resultSeconds: null, originalsRemoved: false, answers: inherited, questions: null, previewAt: null,
+      notes: null, resultSeconds: null, originalsRemoved: false, answers: inherited, questions: null, feelQuestion: null, previewAt: null,
       parent: null, root: chat ?? null, changeable: false, quality,
     };
     if (!inChat) measureDock();
