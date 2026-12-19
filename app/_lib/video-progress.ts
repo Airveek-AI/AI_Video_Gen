@@ -5,6 +5,8 @@ export const STAGE_TITLES = ["Uploading your video", "Listening to your video", 
 
 // Every step text the worker writes, in the order it writes them (SPEC section 2), with its stage and percent.
 const STEPS: ReadonlyArray<{ text: string; stage: number; percent: number }> = [
+  // A video sent with the creator's own style that is still being made waits for it, before anything else.
+  { text: "Waiting for your style to be ready", stage: 1, percent: 15 },
   { text: "Getting your files", stage: 1, percent: 16 },
   { text: "Joining your videos", stage: 1, percent: 18 },
   { text: "Preparing your video", stage: 1, percent: 20 },

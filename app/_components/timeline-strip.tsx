@@ -1,9 +1,9 @@
 "use client";
 
-import { Music2, Sparkles, Subtitles, Type } from "lucide-react";
+import { AudioLines, Film, Music2, Sparkles, Subtitles, Type } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { graphicText, mergeRanges, pathOfScene, spanText, type Lane, type Range } from "../_lib/edit-guide";
-import { clock as clockText, wordAt, wordsIn, type Scene, type Timeline } from "../_lib/timeline";
+import { clock as clockText, sceneAt, wordAt, wordsIn, type Scene, type Timeline } from "../_lib/timeline";
 import { timeOf } from "../_lib/notes";
 import { useEditorTime, type ChatEditor } from "./use-chat-editor";
 
@@ -207,6 +207,44 @@ function SfxLane({ editor, timeline, x, phone, height }: { editor: ChatEditor; t
   );
 }
 
+const MAX_TILES = 200;
+
+// A film strip under the lanes: the one-picture-per-graphic image (or the strip picture of older versions) laid out in time,
+// one tile per slot. It is only a drawing, so it takes no taps; the track under it still scrubs.
+function FilmLane({ editor, timeline, pps, height }: { editor: ChatEditor; timeline: Timeline; pps: number; height: number }) {
+  const { frames, strip } = timeline;
+  const tiled = editor.frames && frames ? { url: editor.frames, w: frames.w, h: frames.h } : editor.strip && strip ? { url: editor.strip, w: strip.w, h: strip.h } : null;
+  const tile = tiled ? Math.round(height * (tiled.w / tiled.h)) : 0;
+  const count = tile > 0 ? Math.ceil((timeline.duration * pps) / tile) : 0;
+  if (!tiled || count < 1 || count > MAX_TILES) return null;
+  return (
+    <>
+      {Array.from({ length: count }, (_, at) => {
+        const t = Math.min(timeline.duration, ((at + 0.5) * tile) / pps);
+        if (tiled.url === editor.frames && frames) {
+          const scene = sceneAt(timeline, t) ?? timeline.scenes[t < (timeline.scenes[0]?.t0 ?? 0) ? 0 : timeline.scenes.length - 1];
+          const index = Math.max(0, scene ? timeline.scenes.indexOf(scene) : 0);
+          return <Frame key={at} url={tiled.url} count={frames.at.length} index={index} width={tile} />;
+        }
+        const tiles = strip?.tiles ?? 1;
+        const index = Math.min(tiles - 1, Math.floor(t / (strip?.every ?? 1)));
+        return <span key={at} aria-hidden="true" className="h-full shrink-0 bg-no-repeat" style={{ width: tile, backgroundImage: `url(${tiled.url})`, backgroundSize: `${tile * tiles}px ${height}px`, backgroundPosition: `${-index * tile}px 0` }} />;
+      })}
+    </>
+  );
+}
+
+// The thin sound picture: one filled shape from the peaks the server worked out, mirrored around the middle.
+function WaveLane({ wave }: { wave: number[] }) {
+  const top = wave.map((peak, at) => `${at},${50 - Math.max(2, peak) / 2}`).join(" L");
+  const bottom = wave.map((peak, at) => `${at},${50 + Math.max(2, peak) / 2}`).reverse().join(" L");
+  return (
+    <svg aria-hidden="true" viewBox={`0 0 ${wave.length - 1} 100`} preserveAspectRatio="none" className="size-full text-stone-400">
+      <path d={`M${top} L${bottom}Z`} fill="currentColor" />
+    </svg>
+  );
+}
+
 // The band the creator is drawing in Comment mode, or the part marked on a phone, up to the playhead.
 function MarkBand({ editor, from, x, top, height }: { editor: ChatEditor; from: number; x: (t: number) => number; top: number; height: number }) {
   const time = useEditorTime(editor);
@@ -319,7 +357,7 @@ export function TimelineStrip({ editor }: { editor: ChatEditor }) {
   // Which lane a press landed on (by its height in the track), for the tag a drag starts with.
   function laneAt(event: PointerEvent<HTMLDivElement>): "text" | "captions" | "sfx" | "music" | null {
     const y = event.clientY - event.currentTarget.getBoundingClientRect().top;
-    if (y < lanesTop) return null;
+    if (y < lanesTop || y >= lanesEnd) return null;
     if (y < lanesTop + sceneH + laneGap) return "text";
     if (y < lanesTop + sceneH + laneGap + captionsH + laneGap) return "captions";
     if (hasSfx && y < lanesTop + sceneH + captionsH + sfxH + 3 * laneGap) return "sfx";
@@ -391,7 +429,12 @@ export function TimelineStrip({ editor }: { editor: ChatEditor }) {
     if (!commenting) return;
     editor.startDraft({ t0: editor.clock.get(), t1: duration, lane: "music" }, "music");
   }
-  const trackH = rulerH + laneGap + sceneH + laneGap + captionsH + (hasSfx ? laneGap + sfxH : 0) + laneGap + soundH;
+  const film = Boolean(timeline.frames && editor.frames) || Boolean(timeline.strip && editor.strip);
+  const filmH = film ? (phone ? 24 : 30) : 0;
+  const wave = timeline.wave;
+  const waveH = wave ? (phone ? 16 : 20) : 0;
+  const lanesEnd = rulerH + laneGap + sceneH + laneGap + captionsH + (hasSfx ? laneGap + sfxH : 0) + laneGap + soundH;
+  const trackH = lanesEnd + (film ? laneGap + filmH : 0) + (wave ? laneGap + waveH : 0);
   const touchPad = phone ? 13 : 0;
   const lanesTop = rulerH + laneGap;
   const ticks = Array.from({ length: Math.floor(duration) + 1 }, (_, second) => second);
@@ -429,6 +472,18 @@ export function TimelineStrip({ editor }: { editor: ChatEditor }) {
             <Music2 aria-hidden="true" size={phone ? 13 : 12} className="shrink-0 text-muted" />
             {!phone && <span>Music</span>}
           </div>
+          {film && (
+            <div className="flex items-center gap-1.5 text-[11px] leading-3 font-medium" style={{ height: filmH, marginTop: laneGap }}>
+              <Film aria-hidden="true" size={phone ? 13 : 12} className="shrink-0 text-muted" />
+              {!phone && <span>Video</span>}
+            </div>
+          )}
+          {wave && (
+            <div className="flex items-center gap-1.5 text-[11px] leading-3 font-medium" style={{ height: waveH, marginTop: laneGap }}>
+              <AudioLines aria-hidden="true" size={phone ? 13 : 12} className="shrink-0 text-muted" />
+              {!phone && <span>Audio</span>}
+            </div>
+          )}
         </div>
         <div className="relative min-w-0 flex-1">
           <div ref={scroller} onScroll={onScroll} className="overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:none]">
@@ -483,6 +538,12 @@ export function TimelineStrip({ editor }: { editor: ChatEditor }) {
               >
                 <p className={phone ? "sr-only" : "truncate px-2 text-[10px] leading-[14px] text-stone-700"}>{musicLabel}</p>
               </div>
+              {film && (
+                <div id="timeline-film" aria-hidden="true" className="flex overflow-hidden rounded-md bg-surface" style={{ height: filmH, marginTop: laneGap }}>
+                  <FilmLane editor={editor} timeline={timeline} pps={pps} height={filmH} />
+                </div>
+              )}
+              {wave && <div id="timeline-wave" aria-hidden="true" className="rounded-md bg-surface" style={{ height: waveH, marginTop: laneGap }}><WaveLane wave={wave} /></div>}
 
               {pins.map((pin) => pin.span && (
                 <div key={`band-${pin.n}`} id={`timeline-note-band-${pin.n}`} aria-hidden="true" className={`pointer-events-none absolute border-x-2 border-amber-500/70 bg-amber-300/10 ${editor.selectedNote === pin.id ? "bg-amber-300/20" : ""}`} style={{ top: lanesTop, left: pin.span.t0 * pps + pad, width: Math.max(4, (pin.span.t1 - pin.span.t0) * pps), height: trackH - lanesTop }} />

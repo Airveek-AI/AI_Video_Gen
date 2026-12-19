@@ -9,3 +9,6 @@ next-env.d.ts
 supabase/.temp/
 !.env.example
 .vercel
+
+# Deno writes this when the Edge functions are type-checked; no lock file is kept for them
+deno.lock

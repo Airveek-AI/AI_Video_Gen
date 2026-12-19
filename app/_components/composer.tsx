@@ -1,9 +1,11 @@
-import { ArrowUp, ChevronDown, FileVideo, Film, Plus, Sparkles, Square, X } from "lucide-react";
+import { ArrowUp, ChevronDown, FileVideo, Film, ImagePlus, Plus, Sparkles, Square, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from "react";
-import { mobileSuggestions, suggestions, type VideoStyle } from "../_lib/editor-data";
+import type { VideoStyle } from "../_lib/editor-data";
 import { fileKey, readDuration } from "../_lib/media";
+import type { OwnState } from "../_lib/own-styles";
 import { mediaType, qualities, totalLengthError, type VideoQuality } from "../_lib/video-rules";
 import { Menu } from "./menu";
+import { StartTiles } from "./start-tiles";
 
 type ComposerProps = {
   prompt: string;
@@ -11,6 +13,8 @@ type ComposerProps = {
   style?: VideoStyle;
   // The style came from a video on Explore: its title, or null while it loads or once it was removed.
   styleSource?: { title: string | null; removed: boolean };
+  // How the style is doing when it is the creator's own (still being made, ready or failed).
+  ownState?: OwnState;
   quality: VideoQuality;
   onQuality: (value: VideoQuality) => void;
   files: File[];
@@ -51,17 +55,17 @@ function resizePrompt(field: HTMLTextAreaElement) {
 }
 
 export function Composer({
-  prompt, setPrompt, style, styleSource, quality, onQuality, files, fileError, input, onChooseFiles,
+  prompt, setPrompt, style, styleSource, ownState, quality, onQuality, files, fileError, input, onChooseFiles,
   onDropFiles, onRemoveStyle, onRemoveFile, onSend, uploadProgress, onCancelUpload,
   conversation, canChange, busy, onChooseStyle, changeTarget, inEditor = false, selection,
 }: ComposerProps) {
-  const [suggestion, setSuggestion] = useState(0);
   const [dragging, setDragging] = useState(false);
-  const [mobile, setMobile] = useState(false);
-  const examples = mobile ? mobileSuggestions : suggestions;
+  // A new video starts with the three tiles (raw video, style, assets): only the raw video is required.
+  const startMode = !conversation;
+  const hasVideo = files.some((file) => mediaType(file)?.startsWith("video/"));
   const hasDraft = Boolean(prompt.trim() || style || files.length);
   // Apply lives in the notes bar; this button only sends what is typed.
-  const hasContent = hasDraft;
+  const hasContent = startMode ? hasVideo : hasDraft;
   const [checking, setChecking] = useState(false);
   // Nothing in the draft may change while it is being checked or uploaded.
   const locked = uploadProgress !== null || checking;
@@ -74,26 +78,15 @@ export function Composer({
     : selection && !selection.kind ? "Add to this note, or ask AI…"
     : selection ? `Or ask AI to change this ${selection.kind === "words" ? "caption" : selection.kind === "scene" ? "text on screen" : "part"}…`
     : "Or ask AI for any change to the whole video…";
-  const placeholder = uploadProgress !== null ? "Uploading your video…" : editorPlaceholder ? editorPlaceholder : conversation
+  const placeholder = uploadProgress !== null ? "Uploading your video…" : editorPlaceholder ? editorPlaceholder : startMode ? (files.length > 0 ? "How do you want to edit your video?" : "Add your raw video, then tell us how to edit it") : conversation
     ? busy && files.length === 0 ? (busy === "change" ? "Making your change…" : "Making your video…") : changeMode ? (selection ? "Ask AI to change this part…" : "Ask for a change…") : files.length > 0 ? "Describe your new video, or just hit send" : "Attach a clip to make a new video"
-    : style ? "Describe your video, or just hit send" : examples[suggestion % examples.length];
+    : "Attach a clip to make a new video";
   const stopping = uploadProgress !== null && uploadProgress < 1;
   const selectedQuality = qualities.find((item) => item.id === quality);
 
   useEffect(() => {
-    const phone = window.matchMedia("(width < 48rem)");
-    const sync = () => setMobile(phone.matches);
-    sync();
-    if (!phone.matches) input.current?.focus({ preventScroll: true });
-    phone.addEventListener("change", sync);
-    return () => phone.removeEventListener("change", sync);
+    if (!window.matchMedia("(width < 48rem)").matches) input.current?.focus({ preventScroll: true });
   }, [input]);
-
-  useEffect(() => {
-    if (conversation || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const timer = window.setInterval(() => setSuggestion((index) => (index + 1) % examples.length), mobile ? 9500 : 5200);
-    return () => window.clearInterval(timer);
-  }, [conversation, examples.length, mobile]);
 
   // Keep the fallback for browsers without native textarea field sizing.
   useLayoutEffect(() => {
@@ -189,7 +182,11 @@ export function Composer({
           if (!locked) onDropFiles(event.dataTransfer.files);
         }}
       >
-        {files.length > 0 && (
+        {startMode && (
+          <StartTiles files={files} style={style} ownState={ownState} locked={locked} rawError={Boolean(fileError || lengthError?.files === files)}
+            onChooseFiles={onChooseFiles} onClearFiles={() => files.forEach(onRemoveFile)} onChooseStyle={onChooseStyle} onClearStyle={onRemoveStyle} />
+        )}
+        {(startMode ? files.length > 1 : files.length > 0) && (
           <div role="group" className="flex flex-wrap gap-2 px-5 pt-4" aria-label="Attached media">
             {files.map((file, index) => (
               <button id={`editor-remove-attachment-${index + 1}`} type="button" disabled={locked} className="flex max-w-52 items-center gap-1.5 rounded-xl border border-line bg-canvas px-2.5 py-1.5 text-[13px] hover:bg-surface disabled:opacity-50" key={fileKey(file)} title={file.name} aria-label={`Remove attachment ${file.name}`} onClick={() => onRemoveFile(file)}>
@@ -218,8 +215,9 @@ export function Composer({
             event.preventDefault();
             void sendDraft();
           }}
-          className={`field-sizing-content block max-h-48 ${inEditor ? "min-h-11 pt-2.5" : "min-h-14 pt-4"} w-full resize-none overflow-y-auto overscroll-contain border-none bg-transparent px-5 pb-2 text-base leading-6 break-words whitespace-pre-wrap caret-brand-ink outline-none [scrollbar-color:#c7c5bf_transparent] [scrollbar-width:thin] placeholder:truncate placeholder:text-muted max-md:placeholder:text-clip`}
+          className={`field-sizing-content block max-h-48 ${inEditor ? "min-h-11 pt-2.5" : startMode ? "min-h-14 pt-3" : "min-h-14 pt-4"} w-full resize-none overflow-y-auto overscroll-contain border-none bg-transparent px-5 pb-2 text-base leading-6 break-words whitespace-pre-wrap caret-brand-ink outline-none [scrollbar-color:#c7c5bf_transparent] [scrollbar-width:thin] placeholder:truncate placeholder:text-muted max-md:placeholder:text-clip`}
         />
+        {startMode && style && styleSource?.title && <p id="style-source-note" className="px-5 pb-1 text-xs text-muted">Style from Explore: {styleSource.title}</p>}
         {style && styleSource?.removed && <p id="style-source-removed" role="status" className="px-5 pb-1 text-xs text-muted">This video was removed. We’ll use the {style.label} style.</p>}
         {fileError && <p className="px-5 pb-1 text-xs text-red-700" role="alert">{fileError}</p>}
         {lengthError?.files === files && <p className="px-5 pb-1 text-xs text-red-700" role="alert">{lengthError.text}</p>}
@@ -229,10 +227,11 @@ export function Composer({
             trigger={<Plus aria-hidden="true" size={18} />}
             items={[
               { id: "attach-files", label: "Add files", icon: Film, onSelect: onChooseFiles },
-              { id: "choose-style", label: "Choose a style", icon: Sparkles, onSelect: onChooseStyle },
+              { id: "composer-add-style", label: "Style", icon: Sparkles, onSelect: onChooseStyle },
+              { id: "composer-add-assets", label: "Assets", hint: "Coming soon", icon: ImagePlus, disabled: true, onSelect: () => undefined },
             ]}
           />
-          {style && (
+          {style && !startMode && (
             <span id="applied-style" title={styleSource?.title ? `Style from Explore: ${styleSource.title}` : undefined} className={`flex h-9 min-w-0 ${styleSource?.title ? "max-w-44 md:max-w-80" : "max-w-44"} items-center gap-1.5 rounded-full bg-surface py-1 pr-2 pl-1 text-[13px] leading-4`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               {style.poster ? <img src={style.poster} alt="" width={24} height={24} className="size-6 shrink-0 rounded-full object-cover" /> : <span aria-hidden="true" className="size-6 shrink-0 rounded-full bg-line" />}
@@ -263,6 +262,7 @@ export function Composer({
           )}
         </div>
       </form>
+      {startMode && <p id="start-hint" className="px-4 pt-2 text-center text-xs text-muted">Only your raw video is needed. Style and assets are optional.</p>}
       {conversation && !inEditor && <p className="hidden pt-2 text-center text-xs text-muted md:block">Airveek can make mistakes. Watch your video before you post it.</p>}
     </div>
   );

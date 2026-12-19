@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { isPin } from "../_lib/notes";
 import { useEditorTime, type ChatEditor } from "./use-chat-editor";
+import { HoverOutline, useHover } from "./player-hover";
 import { usePhone } from "./timeline-strip";
 
 // The engine lays every frame out on 1080 by 1920, so a point becomes a percentage of the 9:16 player.
@@ -47,6 +48,7 @@ export function PlayerPins({ editor, next }: { editor: ChatEditor; next: string 
   // The hint goes for good after the first pin.
   const [seen, setSeen] = useState(false);
   if (draft && !seen) setSeen(true);
+  const hovering = useHover(editor, tool === "comment" && canNote && !draft && status === "ready");
   if (status !== "ready") return null;
   const commenting = tool === "comment";
   const draftPin = draft && isPin(draft.at) ? draft.at : null;
@@ -60,6 +62,8 @@ export function PlayerPins({ editor, next }: { editor: ChatEditor; next: string 
           id="player-comment-layer"
           aria-hidden="true"
           className="absolute inset-0 z-[6] cursor-crosshair touch-manipulation"
+          onPointerMove={hovering.onMove}
+          onPointerLeave={hovering.onLeave}
           onClick={(event) => {
             const rect = event.currentTarget.getBoundingClientRect();
             if (rect.width === 0 || rect.height === 0) return;
@@ -67,6 +71,7 @@ export function PlayerPins({ editor, next }: { editor: ChatEditor; next: string 
           }}
         />
       )}
+      <HoverOutline hover={hovering.hover} />
       <Pins editor={editor} />
       {draftPin && draftNumber > 0 && (
         <span aria-hidden="true" className={`${dot} z-[8] pointer-events-none ring-2 ring-white`} style={{ left: `${(draftPin.x / W) * 100}%`, top: `${(draftPin.y / H) * 100}%` }}>

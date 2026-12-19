@@ -3,7 +3,8 @@ import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   activeRun, canUnpublish, editTemplate, errorText, getTemplate, latestRun, listTemplates, MAX_NAME, MAX_REQUEST, POLL_MS, publishTemplate,
-  runActive, runExtract, runLabel, runTweak, setTemplateStatus, TEAM_HEADING_ID, TEAM_TEMPLATES_PATH, type Category, type TeamDetail, type TeamRole,
+  runActive, runExtract, runLabel, runTweak, setTemplateNiches, setTemplateStatus, MAX_NICHES, TEAM_HEADING_ID, TEAM_TEMPLATES_PATH,
+  type Category, type Niche, type TeamDetail, type TeamRole,
 } from "../_lib/team-templates";
 
 const pill = "inline-flex h-10 items-center justify-center gap-1.5 rounded-full px-4 text-[13px] font-medium whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50";
@@ -20,9 +21,12 @@ function when(value: string) {
 export function TemplateDetail({ userId, role, id }: { userId: string; role: TeamRole; id: string }) {
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [categories, setCategories] = useState<Category[]>([]);
+  const [niches, setNiches] = useState<Niche[]>([]);
+  // The industries ticked but not saved yet; null while nothing was changed.
+  const [pickedNiches, setPickedNiches] = useState<string[] | null>(null);
   const [round, setRound] = useState(0);
   const [picked, setPicked] = useState<number | null>(null);
-  const [busy, setBusy] = useState<"" | "save" | "tweak" | "publish" | "status" | "retry">("");
+  const [busy, setBusy] = useState<"" | "save" | "tweak" | "publish" | "status" | "retry" | "niches">("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [request, setRequest] = useState("");
@@ -47,7 +51,7 @@ export function TemplateDetail({ userId, role, id }: { userId: string; role: Tea
 
   useEffect(() => {
     let current = true;
-    listTemplates(userId).then((data) => { if (current) setCategories(data.categories); }, () => undefined);
+    listTemplates(userId).then((data) => { if (current) { setCategories(data.categories); setNiches(data.niches); } }, () => undefined);
     return () => { current = false; };
   }, [userId]);
 
@@ -101,6 +105,25 @@ export function TemplateDetail({ userId, role, id }: { userId: string; role: Tea
       setName(null);
       setCategory(null);
     }, "Saved.");
+  }
+
+  const savedNiches = detail.niches;
+  const nicheValue = pickedNiches ?? savedNiches;
+  const nichesDirty = pickedNiches !== null && (pickedNiches.length !== savedNiches.length || pickedNiches.some((item) => !savedNiches.includes(item)));
+  // An industry that was removed from the list stays visible while the template still has it, so it can be unticked.
+  const nicheOptions = [...niches, ...savedNiches.filter((id) => !niches.some((item) => item.id === id)).map((id): Niche => ({ id, name: id, moves: "" }))];
+
+  function toggleNiche(id: string) {
+    setPickedNiches(nicheValue.includes(id) ? nicheValue.filter((item) => item !== id) : nicheValue.length < MAX_NICHES ? [...nicheValue, id] : nicheValue);
+  }
+
+  function saveNiches(event: FormEvent) {
+    event.preventDefault();
+    if (!nichesDirty || !pickedNiches) return;
+    void act("niches", async () => {
+      await setTemplateNiches(userId, id, pickedNiches);
+      setPickedNiches(null);
+    }, "Industries saved.");
   }
 
   function tweak(event: FormEvent) {
@@ -195,6 +218,31 @@ export function TemplateDetail({ userId, role, id }: { userId: string; role: Tea
             </div>
             <div className="sm:col-span-2 sm:flex sm:justify-end">
               <button id="template-rename-save" type="submit" disabled={!dirty || busy !== ""} className={`${pill} bg-surface hover:bg-line`}>{busy === "save" ? "Saving…" : "Save"}</button>
+            </div>
+          </form>
+
+          <form id="template-industries" aria-label="Industries" onSubmit={saveNiches} className="flex flex-col gap-2">
+            <fieldset className="min-w-0">
+              <legend className="text-[13px] font-medium">Industries</legend>
+              <p className="mt-0.5 text-xs text-muted">Up to {MAX_NICHES}. Creators filter the style library by industry.</p>
+              {nicheOptions.length === 0 ? <p className="mt-2 text-sm text-muted">No industries are set up yet.</p> : (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {nicheOptions.map((item) => {
+                    const on = nicheValue.includes(item.id);
+                    const full = !on && nicheValue.length >= MAX_NICHES;
+                    return (
+                      <label key={item.id} className={`relative inline-flex h-10 cursor-pointer items-center gap-2 rounded-full border px-3.5 text-[13px] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ink ${on ? "border-ink bg-ink text-white" : "border-line bg-white hover:bg-surface"} ${full ? "cursor-not-allowed opacity-50" : ""}`}>
+                        <input id={`template-niche-${item.id}`} type="checkbox" checked={on} disabled={full} onChange={() => toggleNiche(item.id)} className="sr-only" />
+                        <span>{item.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </fieldset>
+            <div className="flex items-center justify-between gap-2">
+              <p role="status" className="text-xs text-muted">{nicheValue.length} of {MAX_NICHES} picked</p>
+              <button id="template-niches-save" type="submit" disabled={!nichesDirty || busy !== ""} className={`${pill} bg-surface hover:bg-line`}>{busy === "niches" ? "Saving…" : "Save industries"}</button>
             </div>
           </form>
 

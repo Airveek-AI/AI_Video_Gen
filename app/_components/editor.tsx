@@ -9,6 +9,7 @@ import { presets, styles, tutorialUrl, type VideoStyle } from "../_lib/editor-da
 import { dismissNudge, EXPLORE_PATH, EXPLORE_VIDEO_PATH, getExplore, isShareId, myShares, shareVideo, unshareVideo, type ExploreShare } from "../_lib/explore";
 import { TEAM_TEMPLATES_PATH } from "../_lib/team-templates";
 import { fileKey, isMedia } from "../_lib/media";
+import { ownStateOf } from "../_lib/own-styles";
 import { checkDraft, isActive, MAX_CHANGE, mediaType, videoErrorText, type VideoQuality } from "../_lib/video-rules";
 import { branchOf, canChangeFrom, changeBase, chatDefaults, chatIdOf, chatsOf, versionNumber, versionRows } from "../_lib/video-chats";
 import { answerIsOn, isSettingQuestion, setAnswer, settleAnswer, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
@@ -26,7 +27,7 @@ import { EditSettingsPanel } from "./edit-settings";
 import { EditorSidebar } from "./editor-sidebar";
 import { ExploreView } from "./explore-view";
 import { ShareDialog, UnshareDialog } from "./share-dialog";
-import { AllStyles, Gallery } from "./style-gallery";
+import { Gallery } from "./style-gallery";
 import { useChatEditor } from "./use-chat-editor";
 import { useEditSettings } from "./use-edit-settings";
 import { useTeamRole } from "./use-team-role";
@@ -35,6 +36,7 @@ import { TeamTemplates } from "./team-templates";
 import { Tutorial } from "./tutorial";
 import { UpgradeModal } from "./upgrade-modal";
 import { useMobileComposer } from "./use-mobile-composer";
+import { useOwnStyles } from "./use-own-styles";
 import { useVideos } from "./use-videos";
 import { PENDING_ID, VideoConversation, type Turn } from "./video-conversation";
 
@@ -44,6 +46,9 @@ const ChatEditor = dynamic(() => loadChatEditor().then((module) => module.ChatEd
   ssr: false,
   loading: () => <p role="status" className="p-4 text-[13px] text-muted">Loading the editor…</p>,
 });
+
+// The style picker (two sides: your own reference and the library) loads the first time it opens.
+const StylePicker = dynamic(() => import("./style-picker").then((module) => module.StylePicker), { ssr: false });
 
 type Modal = "styles" | "tutorial" | "login" | "signup" | "sidebar" | "settings" | "upgrade" | "credits";
 // The chat is open by its root's id, and local turns are the ones this session sent that the list may not have yet.
@@ -113,6 +118,9 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const team = useTeamRole(accountId);
   const list = useVideos(accountId);
   const templates = useTemplates();
+  const own = useOwnStyles(accountId, modal === "styles" || style?.own === true);
+  const ownOnTile = style?.own ? own.styles.find((item) => item.slug === style.id) : undefined;
+  const ownState = ownOnTile ? ownStateOf(ownOnTile) : undefined;
   const [conversation, setConversation] = useState<Conversation>();
   const current = conversation?.owner === accountId ? conversation : undefined;
   const turns = current?.turns ?? noTurns;
@@ -471,6 +479,16 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     router.replace("/", { scroll: false });
   }, [router]);
 
+  // Apply in the style picker: a style, or none ("Chosen for you").
+  function applyStyle(next: VideoStyle | undefined) {
+    if (uploading) return;
+    setTouched(true);
+    setStyleSource(undefined);
+    setStyle(next);
+    setModal(null);
+    focusComposer(true);
+  }
+
   function chooseStyle(item: VideoStyle) {
     if (uploading) return;
     setTouched(true);
@@ -607,6 +625,10 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     }
     if (base && files.length === 0) {
       await sendChange(base, prompt.trim());
+      return;
+    }
+    if (ownState === "failed") {
+      setFileError("Your style couldn’t be made. Pick another style, or clear it and send again.");
       return;
     }
     const problem = checkDraft({ prompt, files });
@@ -828,7 +850,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           ) : onTeam ? (
             <TeamTemplates role={team.role} roleReady={team.ready} active={active} />
           ) : (
-          <div id="editor-main" role={active ? "main" : undefined} aria-labelledby={active && !inEditor ? (inChat ? "chat-heading" : "editor-heading") : undefined} aria-label={active && inEditor ? "Video editor" : undefined}
+          <div id="editor-main" role={active ? "main" : undefined} aria-labelledby={active && !inEditor ? (inChat ? "chat-heading" : "start-title") : undefined} aria-label={active && inEditor ? "Video editor" : undefined}
             className={`relative mx-auto flex w-full ${inEditor ? "min-h-0 max-w-[1120px] flex-1 px-3 pt-1 md:px-4 md:pt-0" : `max-w-[800px] shrink-0 px-4 ${inChat ? "pt-6 pb-8 md:pt-10" : "pt-6 md:pt-[14vh]"}`} flex-col`}>
             {inEditor ? (
               <ChatEditor editor={editor} progress={editorProgress} notice={editor.guide === "making" ? undefined : failedChange?.error ?? undefined} announce={announce}
@@ -852,7 +874,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
                 onEdit={openEditor}
               />
             ) : (
-              <h1 id="editor-heading" className={`mx-auto max-w-60 text-center text-[28px] leading-none font-medium tracking-[-0.03em] text-balance md:max-w-none md:text-[32px] md:leading-[1.05] ${signedIn ? "" : "md:whitespace-nowrap"}`}>Create a <em className="font-normal not-italic">video</em> worth posting</h1>
+              <h1 id="start-title" className="mx-auto max-w-[19rem] text-center text-xl leading-tight font-medium tracking-[-0.03em] text-balance md:max-w-none md:text-[32px] md:leading-[1.05]">How would you like to edit your video?</h1>
             )}
           </div>
           )}
@@ -861,7 +883,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
             {/* The tray row sits in the dock, so it stays pinned right above the chat box. */}
             {inEditor && <div id="edit-tray-host" ref={setTrayHost} />}
             {/* While the files are sent, the draft is already in the conversation. It comes back if the upload fails. */}
-            <Composer prompt={uploading ? "" : prompt} setPrompt={(value) => { setPrompt(value); setActivePreset(undefined); }} style={uploading ? undefined : style} styleSource={uploading ? undefined : styleSource} quality={quality} onQuality={setQuality} files={uploading ? noFiles : files} fileError={fileError} input={input}
+            <Composer prompt={uploading ? "" : prompt} setPrompt={(value) => { setPrompt(value); setActivePreset(undefined); }} style={uploading ? undefined : style} styleSource={uploading ? undefined : styleSource} ownState={ownState} quality={quality} onQuality={setQuality} files={uploading ? noFiles : files} fileError={fileError} input={input}
               onChooseFiles={() => picker.current?.click()} onDropFiles={addFiles}
               onRemoveStyle={() => { setStyle(undefined); setStyleSource(undefined); focusComposer(); }}
               onRemoveFile={(file) => setFiles((items) => items.filter((entry) => fileKey(entry) !== fileKey(file)))}
@@ -898,7 +920,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
         </aside>
       )}
       <input id="attachment-picker" hidden ref={picker} type="file" multiple accept="video/*,audio/*,image/*" onChange={(event) => { addFiles(event.target.files); event.target.value = ""; }} />
-      {modal === "styles" && <Dialog id="styles-dialog" title="All styles" wide onClose={close}><AllStyles selected={style} onSelect={chooseStyle} templates={templates} /></Dialog>}
+      {modal === "styles" && <StylePicker userId={accountId} templates={templates} own={own} selected={style} onApply={applyStyle} onClose={close} onNeedLogin={() => setModal("signup")} />}
       {modal === "tutorial" && <Dialog id="tutorial-dialog" title="Watch the editing tutorial" wide onClose={close}><video id="editor-tutorial-video" aria-label="Video editing tutorial" className="w-full rounded-xl bg-black" controls playsInline autoPlay poster="/tutorial.webp" src={tutorialUrl} /><p className="mt-3 text-sm text-muted">2 min tutorial · <a id="editor-tutorial-direct-link" className="underline" href={tutorialUrl}>Open video directly</a></p></Dialog>}
       {deleteTarget && <Dialog id="delete-video-dialog" title="Delete video?" onClose={() => { if (!deleting) setPendingDelete(undefined); }}>
         <p className="text-sm leading-6">{deleteVersions > 0

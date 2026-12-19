@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { loadTemplates, type TemplateList } from "../_lib/templates";
 
 export type TemplatesState = { status: "loading" | "error" | "ready"; list: TemplateList; retry: () => void };
-const none: TemplateList = { templates: [], categories: [] };
+const none: TemplateList = { templates: [], categories: [], niches: [] };
 
 // Loads the published templates once. A failure leaves the built-in styles working and offers a retry.
 export function useTemplates(): TemplatesState {

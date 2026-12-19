@@ -6,7 +6,7 @@ import { targetLabel, type Ask, type DirectOp, type NoteKind, type Target, type 
 import { changedRanges, mergeRanges, parentOf, playFrom, type Applied, type GuidePath, type Lane, type Range } from "../_lib/edit-guide";
 import {
   addNote, isPin, loadNotes, noteFromOp, pinAt, rangeOfNote, retargetNote, saveNotes, targetOf, trayOf,
-  type Hit, type Note, type NoteAt,
+  type Hit, type Note, type NoteAt, type NoteProgress,
 } from "../_lib/notes";
 import { clock as clockText, parseRange, sceneAt, wordsIn, type Scene, type Timeline } from "../_lib/timeline";
 import { TIMELINE_LOAD_TEXT } from "../_lib/video-rules";
@@ -41,6 +41,8 @@ export type ChatEditor = {
   status: EditorStatus;
   /** Set when `status` is "readonly" or "empty"; null otherwise. */
   readOnlyReason: ReadOnlyReason | null;
+  /** Which notes of the change being made are over, and which one is being worked on. Null when the worker says nothing. */
+  progress: NoteProgress | null;
   /** True when nothing may change: status is not "ready", or a change is being made (`busy`). Dim and disable inputs. */
   readOnly: boolean;
   /** A version in this chat is queued or processing. The bar shows the worker's step while this is true. */
@@ -415,6 +417,7 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   }, [baseId, timeline]);
 
   const canNote = status === "ready" && !busy;
+  const progress = useMemo(() => (busy ? videos.findLast((video) => video.parent !== null && video.status === "processing")?.noteProgress ?? null : null), [busy, videos]);
   const draft = draftState && draftState.id === baseId ? draftState.value : null;
   const selectedNote = noteState && noteState.id === baseId && notes.some((note) => note.id === noteState.value) ? noteState.value : null;
   const sfxPanel = sfxState && sfxState.id === baseId ? sfxState.value : null;
@@ -597,7 +600,7 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
 
   return {
     src, light, frames, linkFailed: Boolean(mine?.failed), fallBackToFull, playRange, guide: path, go, back, glow, setGlow, addAll, markApplied, restoreApplied, applied, fresh, landed, startAt, consumeStart,
-    base, label: base ? label(base) : "", status, readOnlyReason: shownReason, readOnly, busy, error: current?.failed ?? "",
+    base, label: base ? label(base) : "", status, readOnlyReason: shownReason, readOnly, busy, progress, error: current?.failed ?? "",
     timeline, strip, watch, selection, target, selectedScene, notes, tray, add, undo, clear,
     tool, setTool: writeTool, canNote, draft, pinVideo, startDraft, cancelDraft, saveDraft, editNote, removeNote, selectedNote, jumpNote, clearNote: () => selectNote(null), retryNote,
     tab, setTab, sfxPanel, openSfx, closeSfx,

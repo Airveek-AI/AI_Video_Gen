@@ -11,6 +11,9 @@ export const POLL_MS = 4000;
 
 export type TeamRole = "owner" | "admin" | "member";
 export type Category = { id: string; name: string };
+// An industry a template can be set up for, and the most one template may have.
+export type Niche = { id: string; name: string; moves: string };
+export const MAX_NICHES = 3;
 export type Run = {
   id: string;
   kind: "extract" | "tweak";
@@ -26,6 +29,7 @@ export type TeamTemplate = {
   name: string;
   category: string;
   status: string;
+  niches: string[];
   liveVersion: number | null;
   latestVersion: number | null;
   poster: string | null;
@@ -47,6 +51,7 @@ export type TeamDetail = {
   name: string;
   category: string;
   status: string;
+  niches: string[];
   liveVersion: number | null;
   reference: string | null;
   versions: TeamVersion[];
@@ -80,7 +85,14 @@ export function parseCategories(value: unknown): Category[] {
   return value.flatMap((item): Category[] => (isRecord(item) && typeof item.id === "string" && typeof item.name === "string" ? [{ id: item.id, name: item.name }] : []));
 }
 
-export function parseList(value: unknown): { role: TeamRole; categories: Category[]; templates: TeamTemplate[] } {
+export function parseNiches(value: unknown): Niche[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): Niche[] => (isRecord(item) && typeof item.id === "string" && typeof item.name === "string" ? [{ id: item.id, name: item.name, moves: text(item.moves) ?? "" }] : []));
+}
+
+const nicheIds = (value: unknown): string[] => (Array.isArray(value) ? value.filter((id): id is string => typeof id === "string").slice(0, MAX_NICHES) : []);
+
+export function parseList(value: unknown): { role: TeamRole; categories: Category[]; niches: Niche[]; templates: TeamTemplate[] } {
   const role = parseRole(value);
   if (!isRecord(value) || !role || !Array.isArray(value.templates)) throw new Error(errorText(""));
   const templates = value.templates.flatMap((item): TeamTemplate[] => {
@@ -88,11 +100,11 @@ export function parseList(value: unknown): { role: TeamRole; categories: Categor
     const runKind = isRecord(item.run) ? kindOf(item.run.kind) : null;
     const run = isRecord(item.run) && typeof item.run.status === "string" && runKind ? { status: item.run.status, kind: runKind } : null;
     return [{
-      id: item.id, slug: item.slug, name: item.name, category: text(item.category) ?? "other", status: text(item.status) ?? "draft",
+      id: item.id, slug: item.slug, name: item.name, category: text(item.category) ?? "other", status: text(item.status) ?? "draft", niches: nicheIds(item.niches),
       liveVersion: int(item.liveVersion), latestVersion: int(item.latestVersion), poster: safeLink(item.poster), updatedAt: text(item.updatedAt) ?? "", run,
     }];
   });
-  return { role, categories: parseCategories(value.categories), templates };
+  return { role, categories: parseCategories(value.categories), niches: parseNiches(value.niches), templates };
 }
 
 export function parseDetail(value: unknown): TeamDetail {
@@ -112,7 +124,7 @@ export function parseDetail(value: unknown): TeamDetail {
     return [{ id: entry.id, kind, status: entry.status, step: text(entry.step), error: text(entry.error), request: text(entry.request) ?? "", version: int(entry.version) }];
   });
   return {
-    id: item.id, slug: item.slug, name: item.name, category: text(item.category) ?? "other", status: text(item.status) ?? "draft",
+    id: item.id, slug: item.slug, name: item.name, category: text(item.category) ?? "other", status: text(item.status) ?? "draft", niches: nicheIds(item.niches),
     liveVersion: int(item.liveVersion), reference: safeLink(item.reference), versions, runs,
   };
 }
@@ -174,6 +186,11 @@ export function errorText(code: string): string {
     case "no_preview": return "There is no preview to publish yet.";
     case "upload_incomplete": return "The upload did not finish. Try again.";
     case "reference_uploaded": return "The reference video is already uploaded.";
+    case "link_not_video": return "That link isn’t a video we can read. Try a Reels, TikTok, Shorts or YouTube link, or upload the file.";
+    case "style_limit": return "You have 5 styles. Remove one to add another.";
+    case "style_day_limit": return "You can make 3 styles a day. Try again tomorrow.";
+    case "style_busy": return "One of your styles is still being made. Add another when it’s ready.";
+    case "retry_limit": return "This style was already tried again. Remove it and try another video.";
     case "session": return "Log in again to continue.";
     default: return "Something went wrong. Try again.";
   }
@@ -228,6 +245,10 @@ export const runExtract = async (userId: string, template: string) => {
 };
 export const publishTemplate = async (userId: string, template: string, version: number) => {
   await callTemplates(userId, { action: "publish", template, version });
+};
+// Replaces the industries of a template (0 to 3).
+export const setTemplateNiches = async (userId: string, template: string, niches: readonly string[]) => {
+  await callTemplates(userId, { action: "niches", template, niches });
 };
 export const setTemplateStatus = async (userId: string, template: string, status: "draft" | "archived") => {
   await callTemplates(userId, { action: "status", template, status });

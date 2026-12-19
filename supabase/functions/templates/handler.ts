@@ -56,10 +56,34 @@ export type TemplateDetail = {
   versions: Version[];
   runs: RunDetail[];
 };
+// A creator's own style (private to them). Media fields are private storage keys here; the handler answers signed links.
+export type OwnRun = { id: string; status: string; step: string | null; failCode: string | null; site: string | null };
+export type OwnStyle = {
+  id: string;
+  slug: string;
+  name: string;
+  status: string;
+  liveVersion: number | null;
+  referenceKind: "video" | "image";
+  createdAt: string;
+  tries: number;
+  poster: string | null;
+  loop: string | null;
+  run: OwnRun | null;
+};
+export type OwnCreated = { template: string; slug: string; run: string | null; path: string | null };
 export type Category = { id: string; name: string };
+// An industry a template can be set up for (up to 3 per template). Links are (template, niche) pairs.
+export type Niche = { id: string; name: string; moves: string };
+export type NicheLink = { template: string; niche: string };
 export type Member = { email: string; role: Role; addedAt: string };
 // path is null when the template has no reference video or it was removed (30 days after the first publish).
 export type Reference = { path: string | null; mime: string; size: number; uploadId: string | null };
+// Where the sign and finish steps find the reference they work on: the team's, or the signed-in creator's own.
+type ReferenceSource = {
+  load(): Promise<Reference | null>;
+  saveUpload(previous: string | null, uploadId: string): Promise<boolean>;
+};
 export type Copy = { from: string; to: string };
 
 // Database calls reject with an Error whose message is the error code (for example "not_found"). The database checks
@@ -69,6 +93,11 @@ export type Database = {
   role(user: string): Promise<Role | null>;
   list(user: string): Promise<TeamTemplate[]>;
   categories(): Promise<Category[]>;
+  niches(): Promise<Niche[]>;
+  // The industries of every team template, or of one.
+  nicheLinks(template: string | null): Promise<NicheLink[]>;
+  // Replaces the industries of a team template (0 to 3). Rejects with invalid_request or not_found.
+  setNiches(user: string, template: string, niches: string[]): Promise<void>;
   // Rejects with not_found when it is not a team template.
   get(user: string, template: string): Promise<TemplateDetail>;
   create(user: string, slug: string, name: string, category: string | null, mime: string, size: number): Promise<{ id: string; slug: string }>;
@@ -81,6 +110,15 @@ export type Database = {
   publish(user: string, template: string, version: number): Promise<{ slug: string; version: number; copy: Copy[] }>;
   setStatus(user: string, template: string, status: "draft" | "archived"): Promise<void>;
   members(): Promise<Member[]>;
+  // Own styles (any signed-in user; the database only ever answers for the user's own rows).
+  ownList(user: string): Promise<OwnStyle[]>;
+  ownCreate(user: string, name: string, link: { url: string; site: string } | null, file: { mime: string; size: number } | null): Promise<OwnCreated>;
+  // Null when it is not the user's own style (or it was removed).
+  ownReference(user: string, template: string): Promise<Reference | null>;
+  saveOwnReferenceUpload(user: string, template: string, previous: string | null, uploadId: string): Promise<boolean>;
+  ownStart(user: string, template: string): Promise<string>;
+  ownRetry(user: string, template: string): Promise<string>;
+  ownRemove(user: string, template: string): Promise<void>;
 };
 
 export type Storage = {
@@ -106,6 +144,8 @@ export type Dependencies = {
 };
 
 export const MAX_REFERENCE_BYTES = 300 * 1024 * 1024;
+export const MAX_REFERENCE_IMAGE_BYTES = 15 * 1024 * 1024;
+export const MAX_LINK_CHARS = 600;
 
 const statuses = new Map<string, number>([
   ["invalid_request", 400],
@@ -119,15 +159,70 @@ const statuses = new Map<string, number>([
   ["no_preview", 409],
   ["upload_incomplete", 409],
   ["reference_uploaded", 409],
+  ["link_not_video", 400],
+  ["style_limit", 409],
+  ["style_busy", 409],
+  ["retry_limit", 409],
+  ["style_day_limit", 429],
 ]);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const maxBodyBytes = 16 * 1024;
-const actions = new Set(["role", "list", "get", "create", "edit", "sign", "finish", "run", "publish", "status", "members"]);
+const actions = new Set(["role", "list", "get", "create", "edit", "sign", "finish", "run", "publish", "status", "members", "niches"]);
+// Any signed-in user may use these; they only ever reach the user's own styles. Every other action is for the team.
+const ownActions = new Set(["own_list", "own_create", "own_sign", "own_finish", "own_retry", "own_remove"]);
 // Unpublishing or archiving takes a template out of the gallery: the owner or an admin only. Every other action is for
 // the whole team (members publish directly).
 const statusRoles = new Set<Role>(["owner", "admin"]);
 const referenceTypes = new Map([["video/mp4", "mp4"], ["video/quicktime", "mov"], ["video/webm", "webm"], ["video/x-m4v", "m4v"]]);
-const typeOfExtension = new Map([...referenceTypes].map(([mime, ext]) => [ext, mime]));
+const ownImageTypes = new Map([["image/jpeg", "jpg"], ["image/png", "png"], ["image/webp", "webp"]]);
+const ownTypes = new Map([...referenceTypes, ...ownImageTypes]);
+const typeOfExtension = new Map([...ownTypes].map(([mime, ext]) => [ext, mime]));
+
+// The sites a link may come from (the host or any subdomain of it); the label is what the creator reads while it is fetched.
+const SITES: ReadonlyArray<readonly [readonly string[], string]> = [
+  [["instagram.com"], "Instagram"],
+  [["tiktok.com"], "TikTok"],
+  [["youtube.com", "youtu.be"], "YouTube"],
+  [["x.com", "twitter.com"], "X"],
+  [["facebook.com", "fb.watch"], "Facebook"],
+  [["vimeo.com"], "Vimeo"],
+  [["linkedin.com"], "LinkedIn"],
+];
+const DIRECT_LABEL = "the link";
+
+// The link rules for an own style. Anything that is not a plain https link to a known site, or straight to an .mp4, .mov
+// or .webm file, is refused at once with link_not_video: no credentials in the link, no other port, no IP address (the
+// address parser also turns 2130706433 and 0x7f.1 into one, so a host whose last part is a number is refused), no
+// localhost, .local, .localhost, .internal or .lan, and no name without a dot. The worker checks the same rules again and
+// resolves the host itself before it connects.
+export function classifyLink(value: unknown): { url: string; site: string } {
+  if (typeof value !== "string") invalid();
+  const text = value.trim();
+  if (text === "" || [...text].length > MAX_LINK_CHARS) invalid();
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new Error("link_not_video");
+  }
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  const lastLabel = host.slice(host.lastIndexOf(".") + 1);
+  if (
+    url.protocol !== "https:" || url.username !== "" || url.password !== "" || (url.port !== "" && url.port !== "443")
+    || host === "" || !host.includes(".") || host.includes(":") || host.startsWith("[") || /^[0-9]+$/.test(lastLabel) || /^0x[0-9a-f]*$/i.test(lastLabel)
+    || host === "localhost" || /\.(localhost|local|internal|lan)$/.test(host) || !/^[a-z0-9.-]+$/.test(host)
+  ) {
+    throw new Error("link_not_video");
+  }
+  url.hash = "";
+  const href = url.href;
+  if ([...href].length > MAX_LINK_CHARS) throw new Error("link_not_video");
+  for (const [domains, label] of SITES) {
+    if (domains.some((domain) => host === domain || host.endsWith(`.${domain}`))) return { url: href, site: label };
+  }
+  if (/\.(mp4|mov|webm)$/.test(url.pathname.toLowerCase())) return { url: href, site: DIRECT_LABEL };
+  throw new Error("link_not_video");
+}
 
 function invalid(): never {
   throw new Error("invalid_request");
@@ -158,9 +253,30 @@ function categoryOf(value: unknown): string | null {
   return value;
 }
 
+// 0 to 3 distinct industry ids. The database checks they exist.
+function nichesOf(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 3) invalid();
+  const ids = value.map((item) => {
+    if (typeof item !== "string" || !/^[a-z0-9-]{1,30}$/.test(item)) invalid();
+    return item;
+  });
+  if (new Set(ids).size !== ids.length) invalid();
+  return ids;
+}
+
 function mimeOf(value: unknown): string {
   if (typeof value !== "string" || !referenceTypes.has(value)) invalid();
   return value;
+}
+
+// An own style's file: a video up to 300 MB (mp4, mov, webm, m4v) or a picture up to 15 MB (jpg, png, webp).
+function ownFileOf(body: Record<string, unknown>): { mime: string; size: number } {
+  const mime = body.mime;
+  if (typeof mime !== "string" || !ownTypes.has(mime)) invalid();
+  const size = body.size;
+  const limit = ownImageTypes.has(mime) ? MAX_REFERENCE_IMAGE_BYTES : MAX_REFERENCE_BYTES;
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 1 || size > limit) invalid();
+  return { mime, size };
 }
 
 function sizeOf(value: unknown): number {
@@ -204,20 +320,31 @@ function referenceType(path: string): string {
   return typeOfExtension.get(path.slice(path.lastIndexOf(".") + 1)) ?? "application/octet-stream";
 }
 
-async function referenceOf(deps: Dependencies, template: string): Promise<Reference & { path: string }> {
-  const reference = await deps.db.reference(template);
+async function referenceOf(source: ReferenceSource): Promise<Reference & { path: string }> {
+  const reference = await source.load();
   if (!reference) throw new Error("not_found");
   if (reference.path === null) throw new Error("no_reference");
   return { ...reference, path: reference.path };
 }
 
+const teamSource = (deps: Dependencies, template: string): ReferenceSource => ({
+  load: () => deps.db.reference(template),
+  saveUpload: (previous, uploadId) => deps.db.saveReferenceUpload(template, previous, uploadId),
+});
+const ownSource = (deps: Dependencies, user: string, template: string): ReferenceSource => ({
+  load: () => deps.db.ownReference(user, template),
+  saveUpload: (previous, uploadId) => deps.db.saveOwnReferenceUpload(user, template, previous, uploadId),
+});
+
 async function list(deps: Dependencies, user: string, role: Role) {
-  const [templates, categories] = await Promise.all([deps.db.list(user), deps.db.categories()]);
+  const [templates, categories, niches, links] = await Promise.all([deps.db.list(user), deps.db.categories(), deps.db.niches(), deps.db.nicheLinks(null)]);
+  const nichesOfTemplate = (id: string) => links.filter((item) => item.template === id).map((item) => item.niche).sort();
   return {
     role,
     categories: categories.map(({ id, name }) => ({ id, name })),
+    niches: niches.map(({ id, name, moves }) => ({ id, name, moves })),
     templates: await Promise.all(templates.map(async (item) => ({
-      id: item.id, slug: item.slug, name: item.name, category: item.category, status: item.status,
+      id: item.id, slug: item.slug, name: item.name, category: item.category, status: item.status, niches: nichesOfTemplate(item.id),
       liveVersion: item.liveVersion, latestVersion: item.latestVersion, uses: item.uses, updatedAt: item.updatedAt,
       poster: await link(deps.storage, item.poster, "image/jpeg"),
       run: item.run && { id: item.run.id, kind: item.run.kind, status: item.run.status, step: item.run.step, error: item.run.error },
@@ -226,11 +353,13 @@ async function list(deps: Dependencies, user: string, role: Role) {
 }
 
 async function get(deps: Dependencies, user: string, body: Record<string, unknown>) {
-  const item = await deps.db.get(user, uuidOf(body.template));
+  const id = uuidOf(body.template);
+  const [item, links] = await Promise.all([deps.db.get(user, id), deps.db.nicheLinks(id)]);
   const { storage } = deps;
   return {
     template: {
       id: item.id, slug: item.slug, name: item.name, category: item.category, status: item.status,
+      niches: links.filter((link) => link.template === item.id).map((link) => link.niche).sort(),
       liveVersion: item.liveVersion, uses: item.uses, createdAt: item.createdAt, updatedAt: item.updatedAt,
       publishedAt: item.publishedAt,
       reference: item.reference === null ? null : await link(storage, item.reference, referenceType(item.reference)),
@@ -270,9 +399,8 @@ async function edit(deps: Dependencies, user: string, body: Record<string, unkno
 
 // Presigned PUTs for every part of the reference video. The multipart upload starts here, so a draft whose upload never
 // started (or expired) can always be uploaded again; a reference that is already complete is never replaced.
-async function sign(deps: Dependencies, body: Record<string, unknown>) {
-  const template = uuidOf(body.template);
-  const reference = await referenceOf(deps, template);
+async function sign(deps: Dependencies, source: ReferenceSource) {
+  const reference = await referenceOf(source);
   const { storage } = deps;
   let uploadId = reference.uploadId;
   if (uploadId !== null && await storage.listParts(reference.path, uploadId) === null) {
@@ -283,7 +411,7 @@ async function sign(deps: Dependencies, body: Record<string, unknown>) {
     uploadId = await storage.createUpload(reference.path, reference.mime);
     let saved = false;
     try {
-      saved = await deps.db.saveReferenceUpload(template, reference.uploadId, uploadId);
+      saved = await source.saveUpload(reference.uploadId, uploadId);
     } finally {
       // Another request started an upload meanwhile; that one stays.
       if (!saved) await storage.abortUpload(reference.path, uploadId).catch(() => console.error("Reference upload abort failed"));
@@ -294,9 +422,8 @@ async function sign(deps: Dependencies, body: Record<string, unknown>) {
 }
 
 // Completes the reference upload once every part is there. Safe to repeat.
-async function finish(deps: Dependencies, body: Record<string, unknown>) {
-  const template = uuidOf(body.template);
-  const reference = await referenceOf(deps, template);
+async function finish(deps: Dependencies, source: ReferenceSource) {
+  const reference = await referenceOf(source);
   const { storage } = deps;
   const requireObject = async () => {
     if (await storage.objectSize(reference.path) !== reference.size) throw new Error("upload_incomplete");
@@ -321,12 +448,44 @@ async function run(deps: Dependencies, user: string, body: Record<string, unknow
     base = versionOf(body.base);
   }
   if (kind === "extract") {
-    const reference = await referenceOf(deps, template);
+    const reference = await referenceOf(teamSource(deps, template));
     if (await deps.storage.objectSize(reference.path) !== reference.size) throw new Error("upload_incomplete");
   }
   const id = await deps.db.run(user, template, kind, request, base);
   deps.wake?.();
   return { id };
+}
+
+
+// ---- own styles: any signed-in user, their own rows only ----
+
+// One hour links to the poster and loop of a style that is ready. A creator may retry a failed style once (2 tries in all).
+async function ownList(deps: Dependencies, user: string) {
+  const styles = await deps.db.ownList(user);
+  return {
+    styles: await Promise.all(styles.map(async (item) => ({
+      id: item.id, slug: item.slug, name: item.name, ready: item.liveVersion !== null, referenceKind: item.referenceKind,
+      createdAt: item.createdAt, tries: item.tries,
+      canRetry: item.run?.status === "failed" && item.liveVersion === null && item.tries < 2,
+      poster: await link(deps.storage, item.poster, "image/jpeg"),
+      loop: await link(deps.storage, item.loop, "video/mp4"),
+      run: item.run && { status: item.run.status, step: item.run.step, failCode: item.run.failCode, site: item.run.site },
+    }))),
+  };
+}
+
+// A new own style from a link (the run is queued and the server woken) or from a file (upload it with own_sign and
+// own_finish). Exactly one of url, or mime and size.
+async function ownCreate(deps: Dependencies, user: string, body: Record<string, unknown>) {
+  const name = nameOf(body.name);
+  const hasUrl = body.url !== undefined && body.url !== null;
+  const hasFile = body.mime !== undefined || body.size !== undefined;
+  if (hasUrl === hasFile) invalid();
+  const created = hasUrl
+    ? await deps.db.ownCreate(user, name, classifyLink(body.url), null)
+    : await deps.db.ownCreate(user, name, null, ownFileOf(body));
+  if (created.run !== null) deps.wake?.();
+  return { id: created.template, slug: created.slug, run: created.run };
 }
 
 // Makes a version live and puts the template in the gallery (also to go back to an older version), then copies its loop
@@ -391,11 +550,40 @@ export function templatesHandler(deps: Dependencies) {
     } finally {
       reader.releaseLock();
     }
-    if (typeof body.action !== "string" || !actions.has(body.action)) return fail(400, "invalid_request");
+    if (typeof body.action !== "string" || !(actions.has(body.action) || ownActions.has(body.action))) return fail(400, "invalid_request");
 
     try {
       const user = await deps.userId(token);
       if (!user) return fail(401, "session");
+      if (ownActions.has(body.action)) {
+        // Own styles: the signed-in user is the only owner they can ever reach (the database filters by owner).
+        switch (body.action) {
+          case "own_list":
+            return send(200, await ownList(deps, user));
+          case "own_create": {
+            const created = await ownCreate(deps, user, body);
+            console.log(`Own style created ${created.id}`);
+            return send(200, created);
+          }
+          case "own_sign":
+            return send(200, await sign(deps, ownSource(deps, user, uuidOf(body.template))));
+          case "own_finish": {
+            const template = uuidOf(body.template);
+            await finish(deps, ownSource(deps, user, template));
+            const run = await deps.db.ownStart(user, template);
+            deps.wake?.();
+            return send(200, { run });
+          }
+          case "own_retry": {
+            const run = await deps.db.ownRetry(user, uuidOf(body.template));
+            deps.wake?.();
+            return send(200, { run });
+          }
+          default:
+            await deps.db.ownRemove(user, uuidOf(body.template));
+            return send(204);
+        }
+      }
       // Any signed-in user may ask for their role (null off the team); everything else is for the team only.
       const role = await deps.db.role(user);
       if (body.action === "role") return send(200, { role });
@@ -414,10 +602,14 @@ export function templatesHandler(deps: Dependencies) {
           await edit(deps, user, body);
           return send(204);
         case "sign":
-          return send(200, await sign(deps, body));
+          return send(200, await sign(deps, teamSource(deps, uuidOf(body.template))));
         case "finish":
-          await finish(deps, body);
+          await finish(deps, teamSource(deps, uuidOf(body.template)));
           return send(204);
+        case "niches": {
+          await deps.db.setNiches(user, uuidOf(body.template), nichesOf(body.niches));
+          return send(204);
+        }
         case "run":
           return send(200, await run(deps, user, body));
         case "publish": {

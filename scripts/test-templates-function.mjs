@@ -40,6 +40,9 @@ function fake(overrides = {}) {
     role: async () => "member",
     list: async () => [teamRow],
     categories: async () => [{ id: "promo", name: "Promo", position: 50 }],
+    niches: async () => [{ id: "coaches", name: "Coaches & experts", moves: "Kinetic type · Key points", position: 10 }, { id: "tech", name: "Tech & SaaS", moves: "Screen callouts", position: 40 }],
+    nicheLinks: async (id) => [{ template, niche: "tech" }, { template, niche: "coaches" }].filter((link) => id === null || link.template === id),
+    setNiches: async () => {},
     get: async (_user, id) => {
       if (id !== template) throw new Error("not_found");
       return detail;
@@ -142,7 +145,7 @@ test("role answers any signed-in user; everything else refuses people off the te
     { action: "list" }, { action: "get", template }, { action: "create", slug: "t-x", name: "X", mime: "video/mp4", size: 1 },
     { action: "edit", template, name: "X" }, { action: "sign", template }, { action: "finish", template },
     { action: "run", template, kind: "extract" }, { action: "publish", template, version: 1 },
-    { action: "status", template, status: "draft" }, { action: "members" },
+    { action: "status", template, status: "draft" }, { action: "members" }, { action: "niches", template, niches: [] },
   ];
   for (const body of bodies) {
     const response = await call(outsider.handler, body);
@@ -164,8 +167,9 @@ test("list answers the caller's role, every category and the team templates with
   assert.deepEqual(response.body, {
     role: "member",
     categories: [{ id: "promo", name: "Promo" }],
+    niches: [{ id: "coaches", name: "Coaches & experts", moves: "Kinetic type · Key points" }, { id: "tech", name: "Tech & SaaS", moves: "Screen callouts" }],
     templates: [{
-      id: template, slug: "t-bold-pop", name: "Bold Pop", category: "promo", status: "draft", liveVersion: null, latestVersion: 2,
+      id: template, slug: "t-bold-pop", name: "Bold Pop", category: "promo", status: "draft", niches: ["coaches", "tech"], liveVersion: null, latestVersion: 2,
       uses: 0, updatedAt: "2026-12-18T10:00:00+00:00", poster: `https://r2.example/${prefix}poster.jpg?type=image/jpeg`,
       run: { id: run, kind: "extract", status: "done", step: null, error: null },
     }],
@@ -407,4 +411,20 @@ test("unexpected errors are 503 with generic text only", async () => {
   assert.equal(errors.mock.callCount(), 1);
   assert.ok(!JSON.stringify(errors.mock.calls[0].arguments).includes(referencePath));
   mock.restoreAll();
+});
+
+test("get answers the template's industries, and niches sets 0 to 3 of them for the team only", async () => {
+  const got = await once({ action: "get", template });
+  assert.deepEqual(got.body.template.niches, ["coaches", "tech"]);
+  assert.ok(got.log.includes(`nicheLinks|${template}`));
+  const set = await once({ action: "niches", template, niches: ["tech", "coaches"] });
+  assert.equal(set.status, 204);
+  assert.deepEqual(set.log, [`setNiches|${user}|${template}|${JSON.stringify(["tech", "coaches"])}`]);
+  assert.equal((await once({ action: "niches", template, niches: [] })).status, 204);
+  for (const niches of [["a", "b", "c", "d"], ["a", "a"], ["Not Valid"], [1], "tech", undefined]) {
+    const bad = await once({ action: "niches", template, niches });
+    assert.deepEqual([bad.status, bad.body, bad.log], [400, { error: "invalid_request" }, []], JSON.stringify(niches));
+  }
+  const unknown = await once({ action: "niches", template, niches: ["nope"] }, { db: { setNiches: async () => { throw new Error("invalid_request"); } } });
+  assert.deepEqual([unknown.status, unknown.body], [400, { error: "invalid_request" }]);
 });

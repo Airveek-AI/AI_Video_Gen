@@ -49,3 +49,12 @@ test("a template detail sorts versions newest first and finds active runs", () =
   assert.equal(runActive(detail.runs[0]), true);
   assert.throws(() => parseDetail({}));
 });
+
+test("industries are read for the list, each template and the detail, at most three", () => {
+  const list = parseList({ role: "member", categories: [], niches: [{ id: "tech", name: "Tech & SaaS", moves: "Screen callouts" }, { name: "x" }], templates: [{ id: "i", slug: "t-a", name: "A", niches: ["tech", 3, "a", "b", "c"] }] });
+  assert.deepEqual(list.niches, [{ id: "tech", name: "Tech & SaaS", moves: "Screen callouts" }]);
+  assert.deepEqual(list.templates[0].niches, ["tech", "a", "b"]);
+  assert.deepEqual(parseList({ role: "member", templates: [] }).niches, []);
+  assert.deepEqual(parseDetail({ template: { id: "i", slug: "t-a", name: "A", niches: ["tech"] } }).niches, ["tech"]);
+  assert.deepEqual(parseDetail({ template: { id: "i", slug: "t-a", name: "A" } }).niches, []);
+});

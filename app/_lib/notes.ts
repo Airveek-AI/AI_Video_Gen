@@ -602,3 +602,63 @@ export function loadNotes(versionId: string, timeline: Timeline, storage: TraySt
 }
 
 export { MAX_NOTE_ASK, MAX_NOTE_TEXT };
+
+// ----- live progress of a change -----
+
+// Which notes of the change being made are over, which one is being worked on. The worker writes it after the step text
+// ("Changing your video\n{json}") in the same column, so there is nothing new to store.
+export type NoteProgress = { done: string[]; partly: string[]; skipped: string[]; current: string | null; total: number };
+
+const idList = (value: unknown): string[] | null => (value === undefined ? [] : Array.isArray(value) && value.length <= 30 && value.every((id) => typeof id === "string" && /^n\d{1,3}$/.test(id)) ? (value as string[]) : null);
+
+// A step column into its plain text and its progress. Anything that does not read as progress stays in the text, so a step
+// written by an older worker (no line break) comes back unchanged.
+export function splitStep(step: string | null): { text: string | null; progress: NoteProgress | null } {
+  if (step === null) return { text: null, progress: null };
+  const at = step.indexOf("\n");
+  if (at < 0) return { text: step, progress: null };
+  const text = step.slice(0, at);
+  try {
+    const raw: unknown = JSON.parse(step.slice(at + 1));
+    if (typeof raw !== "object" || raw === null) return { text, progress: null };
+    const row = raw as Record<string, unknown>;
+    const done = idList(row.done);
+    const partly = idList(row.partly);
+    const skipped = idList(row.skipped);
+    const total = row.total;
+    const current = row.current === null || row.current === undefined ? null : typeof row.current === "string" && /^n\d{1,3}$/.test(row.current) ? row.current : undefined;
+    if (!done || !partly || !skipped || current === undefined || typeof total !== "number" || !Number.isInteger(total) || total < 1 || total > 30) return { text, progress: null };
+    return { text, progress: { done, partly, skipped, current, total } };
+  } catch {
+    return { text, progress: null };
+  }
+}
+
+export type NoteState = "waiting" | "working" | NoteStatus;
+
+// Where one note is: over (with its result so far), being worked on, or still waiting.
+export function stateOfNote(progress: NoteProgress | null, id: string): NoteState {
+  if (!progress) return "waiting";
+  if (progress.done.includes(id)) return "applied";
+  if (progress.partly.includes(id)) return "partly";
+  if (progress.skipped.includes(id)) return "skipped";
+  return progress.current === id ? "working" : "waiting";
+}
+
+// "Applying 2 of 4 · captions": the note being worked on counts as the next one after those that are over.
+export function progressLine(progress: NoteProgress, kind: NoteKind | null): string {
+  const over = progress.done.length + progress.partly.length + progress.skipped.length;
+  if (over >= progress.total) return `Applied ${progress.total} of ${progress.total}`;
+  const line = `Applying ${over + 1} of ${progress.total}`;
+  return kind ? `${line} · ${KIND_NAMES[kind].toLowerCase()}` : line;
+}
+
+// ----- hover labels -----
+
+// The name shown on the video before any click, for what is under the pointer. Null where there is nothing to name.
+export function hoverName(hit: Hit): string | null {
+  if (hit.element === "video") return null;
+  if (hit.element === "captions") return "Caption";
+  if (hit.element === "card" && hit.scene && /image|photo|picture|media|broll/i.test(`${hit.scene.type} ${hit.scene.part ?? ""}`)) return "Picture";
+  return ELEMENT_NAMES[hit.element];
+}

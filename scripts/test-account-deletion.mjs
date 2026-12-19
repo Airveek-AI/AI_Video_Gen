@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accountDeletionHandler, removeUserFiles, removeUserLogos, removeUserObjects, withPreviewObjects } from "../supabase/functions/delete-account/handler.ts";
+import { accountDeletionHandler, removeUserFiles, removeUserLogos, removeUserObjects, templateObjects, withPreviewObjects } from "../supabase/functions/delete-account/handler.ts";
 
 const origin = "https://airveek.example";
 const user = "7368b4bc-4c12-4222-882a-6b51622c0b64";
@@ -156,4 +156,32 @@ test("account removal also deletes each result's light preview and scene picture
   assert.deepEqual(cursors, [null, "00002"]);
   assert.equal(deleted.length, 9);
   assert.ok(deleted.includes(`proxy/${user}/r2/result-2.mp4`) && deleted.includes(`proxy/${user}/r2/result-2-scenes.jpg`));
+});
+
+test("account removal deletes the user's own styles: the reference (upload aborted first) and every version's previews, paged by template", async () => {
+  const id = "9d3c1a00-0000-4000-8000-000000000001";
+  const other = "9d3c1a00-0000-4000-8000-000000000002";
+  const rows = [
+    { id, reference_path: `templates/${id}/reference.mp4`, reference_upload_id: "up-1", airveek_template_versions: [
+      { preview_path: `templates/${id}/v1/preview.mp4`, loop_path: `templates/${id}/v1/loop.mp4`, poster_path: `templates/${id}/v1/poster.jpg` },
+      { preview_path: `templates/${id}/v2/preview.mp4`, loop_path: null, poster_path: null }] },
+    { id: other, reference_path: null, reference_upload_id: null, airveek_template_versions: [] },
+  ];
+  const objects = templateObjects(rows);
+  assert.deepEqual(objects.slice(0, 6).map((row) => row.path), [`templates/${id}/reference.mp4`, `templates/${id}/v1/preview.mp4`, `templates/${id}/v1/loop.mp4`,
+    `templates/${id}/v1/poster.jpg`, `templates/${id}/v2/preview.mp4`, `templates/${other}/none`].slice(0, 6));
+  assert.equal(objects[0].uploadId, "up-1");
+  assert.ok(objects.slice(1).every((row) => row.uploadId === null));
+  assert.equal(objects.at(-1).id, other, "a template with no object still moves the page cursor");
+  // a key outside templates/<its own id>/ is never deleted
+  const forged = templateObjects([{ id, reference_path: `${user}/v/secret.mp4`, reference_upload_id: null, airveek_template_versions: [{ preview_path: `templates/${other}/v1/preview.mp4`, loop_path: null, poster_path: null }] }]);
+  assert.deepEqual(forged.map((row) => row.path), [`templates/${id}/none`]);
+  const events = [];
+  const cursors = [];
+  const page = async (after) => { cursors.push(after ?? null); return after === undefined ? objects : []; };
+  await removeUserObjects([page], { abortUpload: async (path, up) => { events.push(`abort:${path}:${up}`); }, deleteObject: async (path) => { events.push(`delete:${path}`); } });
+  assert.deepEqual(cursors, [null, other]);
+  assert.ok(events.indexOf(`abort:templates/${id}/reference.mp4:up-1`) < events.indexOf(`delete:templates/${id}/reference.mp4`));
+  assert.ok(events.includes(`delete:templates/${id}/v2/preview.mp4`));
+  assert.equal(events.filter((event) => event.startsWith("abort:")).length, 1);
 });

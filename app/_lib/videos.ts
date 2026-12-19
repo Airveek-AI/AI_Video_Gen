@@ -3,7 +3,7 @@ import { getEmailAuth } from "./email-auth";
 import { uploadParts } from "./part-upload";
 import { parseFeelQuestion, type FeelQuestion } from "./video-feel";
 import type { ServerQuestion } from "./video-questions";
-import { parseReport, type ChangeReport } from "./notes";
+import { parseReport, splitStep, type ChangeReport, type NoteProgress } from "./notes";
 import { parseTimeline, timelineVersionOf, TIMELINE_VERSION, type Timeline } from "./timeline";
 import { EDIT_INVALID_TEXT, mediaType, parseSeconds, qualities, TIMELINE_LOAD_TEXT, TIMELINE_RELOAD_TEXT, videoErrorText, type VideoQuality, type VideoStatus } from "./video-rules";
 
@@ -34,6 +34,8 @@ export type Video = {
   quality: VideoQuality;
   // What the engine says about each note of a change (and the version's name); null on a first video, an older version or when it was not written.
   report: ChangeReport | null;
+  // Which notes of a change in the making are over and which one is being worked on (the worker puts it after the step text); null when it says nothing.
+  noteProgress?: NoteProgress | null;
 };
 
 // `proxy` (the light preview) and `frames` (one picture per graphic) are only there for versions made with them.
@@ -89,10 +91,11 @@ function parseVideo(value: unknown): Video {
     || typeof value.created_at !== "string" || !isNullableString(value.notes) || !Array.isArray(value.airveek_video_files)) throw listError();
   const resultSeconds = parseSeconds(value.result_seconds);
   if (resultSeconds === undefined) throw listError();
+  const split = splitStep(value.step as string | null);
   const parsed = value.airveek_video_files.map(parseFile).sort((a, b) => a.position - b.position);
   return {
     id: value.id, title: value.title, prompt: value.prompt, style: value.style, status: value.status,
-    step: value.step, error: value.error, createdAt: value.created_at, notes: value.notes, resultSeconds,
+    step: split.text, noteProgress: split.progress, error: value.error, createdAt: value.created_at, notes: value.notes, resultSeconds,
     originalsRemoved: parsed.length > 0 && parsed.every((file) => file.removed),
     files: parsed.map(({ name, size }) => ({ name, size })),
     // Missing when the database has not got the question columns yet (the list falls back to the old columns).

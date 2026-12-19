@@ -25,6 +25,31 @@ export function withPreviewObjects(rows: StoredFile[]): StoredFile[] {
   });
 }
 
+// A user's own styles (templates/<id>/...): the reference (its unfinished upload is aborted first) and every version's
+// preview, loop and poster. Rows are paged by template id, so every object carries it. A path outside templates/<id>/ is
+// never touched (a template row is the user's, but its keys are checked here as well).
+export type TemplateRow = {
+  id: string;
+  reference_path: string | null;
+  reference_upload_id: string | null;
+  airveek_template_versions?: Array<{ preview_path: string | null; loop_path: string | null; poster_path: string | null }> | null;
+};
+
+export function templateObjects(rows: TemplateRow[]): StoredFile[] {
+  const prefix = (id: string) => `templates/${id}/`;
+  return rows.flatMap((row) => {
+    const objects: StoredFile[] = [];
+    if (row.reference_path?.startsWith(prefix(row.id))) objects.push({ id: row.id, path: row.reference_path, uploadId: row.reference_upload_id });
+    for (const version of row.airveek_template_versions ?? []) {
+      for (const path of [version.preview_path, version.loop_path, version.poster_path]) {
+        if (path?.startsWith(prefix(row.id))) objects.push({ id: row.id, path, uploadId: null });
+      }
+    }
+    // A page must still move on when a template has no object: keep one marker the cursor can use.
+    return objects.length ? objects : [{ id: row.id, path: `${prefix(row.id)}none`, uploadId: null }];
+  });
+}
+
 const sessionIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 // Reads the user's file rows page by page (by id) and removes each object, 10 at a time.

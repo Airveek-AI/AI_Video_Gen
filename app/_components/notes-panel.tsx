@@ -1,10 +1,10 @@
 "use client";
 
-import { Check, ChevronDown, ChevronRight, Ellipsis, LoaderCircle, Pencil, RotateCcw, Trash2, Undo2, Zap } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Clock, Ellipsis, LoaderCircle, Pencil, RotateCcw, Trash2, Undo2, Zap } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { playFrom } from "../_lib/edit-guide";
 import { clock } from "../_lib/timeline";
-import { failureText, isPin, noteThumb, statusOf, type Note, type NoteStatus } from "../_lib/notes";
+import { failureText, isPin, noteThumb, progressLine, stateOfNote, statusOf, type Note, type NoteStatus } from "../_lib/notes";
 import { quietButton, Title } from "./guide-parts";
 import { Menu } from "./menu";
 import { NumberDot, TagChip, timeText } from "./note-editor";
@@ -44,6 +44,14 @@ const statusStyle: Record<NoteStatus | "done", string> = {
 
 export type Outcome = { status: NoteStatus | "done"; why: string };
 
+// One line for a note of the version being made: waiting, being worked on, or its result as soon as it is over.
+function Live({ editor, id, n, quick = false }: { editor: ChatEditor; id: string; n: number | "ask"; quick?: boolean }) {
+  const state = editor.progress ? stateOfNote(editor.progress, id) : "working";
+  if (state === "waiting") return <span className="inline-flex items-center gap-1.5 text-[13px] text-muted"><Clock aria-hidden="true" size={13} />{quick ? "Quick edit · next" : "Waiting"}</span>;
+  if (state === "working") return <span className="inline-flex items-center gap-1.5 text-[13px] text-muted"><LoaderCircle aria-hidden="true" size={13} className="motion-safe:animate-spin" />Working on it…</span>;
+  return <span id={`note-live-${n}`} className={`inline-flex h-6 w-fit items-center rounded-full px-2 text-[12px] font-medium ${statusStyle[state]}`}>{statusOf(state)}</span>;
+}
+
 type CardProps = {
   editor: ChatEditor; note: Note; n: number;
   // "list": waiting notes; "making": the version is being made; "result": settled, with the engine's say.
@@ -69,7 +77,7 @@ export function NoteCard({ editor, note, n, mode, outcome, again, onPlay, idPref
             {outcome && <span id={`${idPrefix}note-status-${n}`} className={`inline-flex h-6 items-center rounded-full px-2 text-[12px] font-medium ${statusStyle[outcome.status]}`}>{outcome.status === "done" ? "Done" : statusOf(outcome.status)}</span>}
           </span>
           <span className="line-clamp-3 text-[15px] leading-5 break-words">{note.text}</span>
-          {mode === "making" && <span className="inline-flex items-center gap-1.5 text-[13px] text-muted"><LoaderCircle aria-hidden="true" size={13} className="motion-safe:animate-spin" />Working on it…</span>}
+          {mode === "making" && <Live editor={editor} id={note.id} n={n} quick={quick} />}
           {mode !== "making" && quick && !outcome && <span className="inline-flex items-center gap-1 text-[12px] text-muted"><Zap aria-hidden="true" size={12} />Quick edit · no AI</span>}
           {why && <span className={`text-[13px] leading-5 ${outcome?.status === "partly" ? "text-amber-800" : "text-muted"}`}>{why}</span>}
         </span>
@@ -91,14 +99,14 @@ export function NoteCard({ editor, note, n, mode, outcome, again, onPlay, idPref
 }
 
 // The whole-video ask from the chat box, shown as a card of its own.
-function AskCard({ text, outcome, making, idPrefix = "" }: { text: string; outcome?: Outcome; making?: boolean; idPrefix?: string }) {
+function AskCard({ text, outcome, editor, idPrefix = "" }: { text: string; outcome?: Outcome; editor?: ChatEditor; idPrefix?: string }) {
   return (
     <li id={`${idPrefix}note-ask`} className="flex min-w-0 flex-col gap-1 rounded-xl border border-line bg-white p-2.5">
       <span className="flex flex-wrap items-center gap-2 text-[13px]"><span className="font-medium">Whole video</span><TagChip kind="other" />
         {outcome && <span className={`inline-flex h-6 items-center rounded-full px-2 text-[12px] font-medium ${statusStyle[outcome.status]}`}>{outcome.status === "done" ? "Done" : statusOf(outcome.status)}</span>}
       </span>
       <span className="line-clamp-3 text-[15px] leading-5 break-words">{text}</span>
-      {making && <span className="inline-flex items-center gap-1.5 text-[13px] text-muted"><LoaderCircle aria-hidden="true" size={13} className="motion-safe:animate-spin" />Working on it…</span>}
+      {editor && <Live editor={editor} id="n0" n="ask" />}
       {outcome?.why && <span className={`text-[13px] leading-5 ${outcome.status === "partly" ? "text-amber-800" : "text-muted"}`}>{outcome.why}</span>}
     </li>
   );
@@ -246,6 +254,11 @@ export function NotesMaking({ editor, next, percent, failure }: { editor: ChatEd
           </>
         ) : (
           <>
+            {editor.progress && (
+              <p id="notes-making-line" role="status" className="text-[13px] leading-5 font-medium tabular-nums">
+                {progressLine(editor.progress, notes.find((note) => note.id === editor.progress?.current)?.kind ?? null)}
+              </p>
+            )}
             <div role="progressbar" aria-label={`Making ${next}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)} className="h-1.5 overflow-hidden rounded-full bg-surface">
               <div className="h-full rounded-full bg-brand motion-safe:transition-[width] motion-safe:duration-700" style={{ width: `${Math.max(4, percent)}%` }} />
             </div>
@@ -264,7 +277,7 @@ export function NotesMaking({ editor, next, percent, failure }: { editor: ChatEd
             </ul>
             <ul className="flex flex-col gap-2">
               {notes.map((note, index) => <NoteCard key={note.id} editor={editor} note={note} n={index + 1} mode="making" />)}
-              {ask && <AskCard text={ask.text.trim()} making />}
+              {ask && <AskCard text={ask.text.trim()} editor={editor} />}
             </ul>
             <p className="text-[13px] leading-5 text-muted">You can add notes again when {next} is ready. Keep watching {editor.label} meanwhile.</p>
           </>

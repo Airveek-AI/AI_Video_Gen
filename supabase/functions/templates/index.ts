@@ -4,7 +4,8 @@ import { r2FromEnv } from "../_shared/r2.ts";
 import { parseXml } from "../_shared/r2-xml.ts";
 import { wakeEngine } from "../_shared/wake.ts";
 import {
-  templatesHandler, type Kind, type Role, type RunDetail, type RunSummary, type TeamTemplate, type TemplateDetail, type Version,
+  templatesHandler, type Kind, type OwnRun, type OwnStyle, type Role, type RunDetail, type RunSummary, type TeamTemplate, type TemplateDetail,
+  type Version,
 } from "./handler.ts";
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
@@ -155,6 +156,29 @@ function versionOf(value: unknown): Version {
   };
 }
 
+function ownRunOf(value: unknown): OwnRun {
+  const row = rowOf(value);
+  return { id: textOf(row.id), status: textOf(row.status), step: maybeText(row.step), failCode: maybeText(row.fail_code), site: maybeText(row.site) };
+}
+
+function ownStyleOf(value: unknown): OwnStyle {
+  const row = rowOf(value);
+  if (row.reference_kind !== "video" && row.reference_kind !== "image") throw new Error("unavailable");
+  return {
+    id: textOf(row.id),
+    slug: textOf(row.slug),
+    name: textOf(row.name),
+    status: textOf(row.status),
+    liveVersion: maybeNumber(row.live_version),
+    referenceKind: row.reference_kind,
+    createdAt: textOf(row.created_at),
+    tries: numberOf(row.tries),
+    poster: maybeText(row.poster),
+    loop: maybeText(row.loop),
+    run: row.run === null || row.run === undefined ? null : ownRunOf(row.run),
+  };
+}
+
 function detailOf(value: unknown): TemplateDetail {
   const row = rowOf(value);
   return {
@@ -199,6 +223,22 @@ Deno.serve(templatesHandler({
       const { data, error } = await admin.from("airveek_template_categories").select("id, name").order("position").order("id");
       rpcError(error);
       return rowsOf(data).map((row) => ({ id: textOf(row.id), name: textOf(row.name) }));
+    },
+    async niches() {
+      const { data, error } = await admin.from("airveek_template_niches").select("id, name, moves").order("position").order("id");
+      rpcError(error);
+      return rowsOf(data).map((row) => ({ id: textOf(row.id), name: textOf(row.name), moves: textOf(row.moves) }));
+    },
+    async nicheLinks(template) {
+      let query = admin.from("airveek_template_niche_links").select("template_id, niche_id");
+      if (template !== null) query = query.eq("template_id", template);
+      const { data, error } = await query;
+      rpcError(error);
+      return rowsOf(data).map((row) => ({ template: textOf(row.template_id), niche: textOf(row.niche_id) }));
+    },
+    async setNiches(user, template, niches) {
+      const { error } = await admin.rpc("airveek_template_set_niches", { p_user: user, p_template: template, p_niches: niches });
+      rpcError(error);
     },
     async get(user, template) {
       const { data, error } = await admin.rpc("airveek_template_team_get", { p_user: user, p_template: template });
@@ -259,6 +299,56 @@ Deno.serve(templatesHandler({
     },
     async setStatus(user, template, status) {
       const { error } = await admin.rpc("airveek_template_set_status", { p_user: user, p_template: template, p_status: status });
+      rpcError(error);
+    },
+    async ownList(user) {
+      const { data, error } = await admin.rpc("airveek_own_styles", { p_user: user });
+      rpcError(error);
+      return Array.isArray(data) ? data.map(ownStyleOf) : [];
+    },
+    async ownCreate(user, name, link, file) {
+      const { data, error } = await admin.rpc("airveek_own_style_create", {
+        p_user: user, p_name: name, p_url: link?.url ?? null, p_site: link?.site ?? null, p_mime: file?.mime ?? null, p_size: file?.size ?? null,
+      });
+      rpcError(error);
+      const created = rowOf(data);
+      return { template: textOf(created.template), slug: textOf(created.slug), run: maybeText(created.run), path: maybeText(created.path) };
+    },
+    async ownReference(user, template) {
+      const { data, error } = await admin.from("airveek_templates")
+        .select("reference_path, reference_mime, reference_size, reference_upload_id, reference_removed_at")
+        .eq("id", template).eq("owner", user).neq("status", "archived").maybeSingle();
+      rpcError(error);
+      if (!data) return null;
+      const row = rowOf(data);
+      if (row.reference_path === null || row.reference_removed_at !== null) return { path: null, mime: "", size: 0, uploadId: null };
+      return {
+        path: textOf(row.reference_path),
+        mime: textOf(row.reference_mime),
+        size: numberOf(row.reference_size),
+        uploadId: maybeText(row.reference_upload_id),
+      };
+    },
+    async saveOwnReferenceUpload(user, template, previous, uploadId) {
+      let query = admin.from("airveek_templates").update({ reference_upload_id: uploadId })
+        .eq("id", template).eq("owner", user).is("reference_removed_at", null);
+      query = previous === null ? query.is("reference_upload_id", null) : query.eq("reference_upload_id", previous);
+      const { data, error } = await query.select("id");
+      rpcError(error);
+      return rowsOf(data).length === 1;
+    },
+    async ownStart(user, template) {
+      const { data, error } = await admin.rpc("airveek_own_style_start", { p_user: user, p_template: template });
+      rpcError(error);
+      return textOf(data);
+    },
+    async ownRetry(user, template) {
+      const { data, error } = await admin.rpc("airveek_own_style_retry", { p_user: user, p_template: template });
+      rpcError(error);
+      return textOf(data);
+    },
+    async ownRemove(user, template) {
+      const { error } = await admin.rpc("airveek_own_style_remove", { p_user: user, p_template: template });
       rpcError(error);
     },
     async members() {

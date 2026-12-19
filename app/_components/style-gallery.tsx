@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { presets, styles, type VideoStyle } from "../_lib/editor-data";
+import { libraryOf } from "../_lib/templates";
 import { Carousel } from "./carousel";
 import { StyleCard } from "./style-card";
 import type { TemplatesState } from "./use-templates";
@@ -11,20 +12,22 @@ type GalleryProps = SelectionProps & {
   onViewAll: () => void;
 };
 
-// Built-in styles show under "All" only; a category shows the team templates in it.
-function styleCards(scope: string, { selected, onSelect, templates }: SelectionProps, category: string) {
-  const items = category === "" ? [...styles, ...templates.list.templates] : templates.list.templates.filter((item) => item.category === category);
+// Built-in styles show under "All" only; an industry (or, before the team sets any, a category) shows the templates in it, most used first.
+function styleCards(scope: string, { selected, onSelect, templates }: SelectionProps, filter: string, byIndustry: boolean) {
+  const items = filter === "" ? [...styles, ...libraryOf(templates.list, "", "")] : libraryOf(templates.list, byIndustry ? filter : "", byIndustry ? "" : filter);
   return items.map((item) => <StyleCard key={item.id} id={`${scope}-style-${item.id}`} item={item} selected={selected?.id === item.id} onChoose={() => onSelect(item)} />);
 }
 
-function CategoryChips({ scope, templates, category, onCategory }: { scope: string; templates: TemplatesState; category: string; onCategory: (id: string) => void }) {
-  const { categories } = templates.list;
-  if (categories.length === 0) return null;
-  const chip = "h-8 shrink-0 rounded-full border border-line px-3 text-[13px] whitespace-nowrap ring-brand hover:bg-surface aria-pressed:ring-2";
+// The chips are the industries; a deployment whose templates have none yet shows the style categories instead.
+function FilterChips({ scope, templates, value, onChange }: { scope: string; templates: TemplatesState; value: string; onChange: (id: string) => void }) {
+  const { niches, categories } = templates.list;
+  const options = niches.length > 0 ? niches : categories;
+  if (options.length === 0) return null;
+  const chip = "h-8 shrink-0 rounded-full border border-line px-3 text-[13px] whitespace-nowrap ring-brand hover:bg-surface aria-pressed:bg-ink aria-pressed:text-white aria-pressed:ring-0";
   return (
-    <div id={`${scope}-style-categories`} role="group" aria-label="Style categories" className="mb-3 flex gap-2 overflow-x-auto pr-4 pl-[18px] [scrollbar-width:none] md:px-0 [&::-webkit-scrollbar]:hidden">
-      <button id={`${scope}-category-all`} type="button" aria-pressed={category === ""} className={chip} onClick={() => onCategory("")}>All</button>
-      {categories.map((item) => <button id={`${scope}-category-${item.id}`} key={item.id} type="button" aria-pressed={category === item.id} className={chip} onClick={() => onCategory(item.id)}>{item.name}</button>)}
+    <div id={`${scope}-style-categories`} role="group" aria-label={niches.length > 0 ? "Industries" : "Style categories"} className="mb-3 flex gap-2 overflow-x-auto pr-4 pl-[18px] [scrollbar-width:none] md:px-0 [&::-webkit-scrollbar]:hidden">
+      <button id={`${scope}-category-all`} type="button" aria-pressed={value === ""} className={chip} onClick={() => onChange("")}>All</button>
+      {options.map((item) => <button id={`${scope}-category-${item.id}`} key={item.id} type="button" aria-pressed={value === item.id} className={chip} onClick={() => onChange(item.id)}>{item.name}</button>)}
     </div>
   );
 }
@@ -39,7 +42,8 @@ function TemplatesNote({ templates, scope }: { templates: TemplatesState; scope:
 }
 
 export function Gallery({ activePreset, onPreset, onViewAll, selected, onSelect, templates }: GalleryProps) {
-  const [category, setCategory] = useState("");
+  const [filter, setFilter] = useState("");
+  const byIndustry = templates.list.niches.length > 0;
   return (
     <div id="style-gallery" className="relative mx-auto flex w-full max-w-[968px] shrink-0 flex-col gap-5 pb-6 md:gap-14 md:px-4 md:pb-10">
       <div role="group" aria-label="Start from a template" className="flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] md:flex-wrap md:justify-center md:overflow-visible md:px-0 md:pt-4 [&::-webkit-scrollbar]:hidden">
@@ -55,24 +59,13 @@ export function Gallery({ activePreset, onPreset, onViewAll, selected, onSelect,
       </div>
       <section id="styles-section" aria-labelledby="styles-heading">
         <div className="mb-2 flex h-5 items-center justify-between pr-4 pl-[18px] text-muted md:px-0">
-          <h2 id="styles-heading" className="text-sm font-medium">Styles</h2>
+          <h2 id="styles-heading" className="text-sm font-medium">Or start from a style</h2>
           <button id="view-all-styles" type="button" className="hidden text-[13px] hover:text-ink hover:underline md:inline" onClick={onViewAll}>View all</button>
         </div>
-        <CategoryChips scope="gallery" templates={templates} category={category} onCategory={setCategory} />
-        <Carousel key={category} id="styles" kind="styles">{styleCards("gallery", { selected, onSelect, templates }, category)}</Carousel>
+        <FilterChips scope="gallery" templates={templates} value={filter} onChange={setFilter} />
+        <Carousel key={filter} id="styles" kind="styles">{styleCards("gallery", { selected, onSelect, templates }, filter, byIndustry)}</Carousel>
         <TemplatesNote templates={templates} scope="gallery" />
       </section>
     </div>
-  );
-}
-
-export function AllStyles(props: SelectionProps) {
-  const [category, setCategory] = useState("");
-  return (
-    <>
-      <CategoryChips scope="all" templates={props.templates} category={category} onCategory={setCategory} />
-      <div id="styles-grid" role="group" aria-label="All video styles" className="grid grid-cols-2 gap-3 pb-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">{styleCards("all", props, category)}</div>
-      <TemplatesNote templates={props.templates} scope="all" />
-    </>
   );
 }

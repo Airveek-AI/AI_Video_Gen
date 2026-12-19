@@ -40,6 +40,8 @@ export type Timeline = {
   frames: { w: number; h: number; at: number[] } | null;
   // The placed sound effects. Null on versions made before the engine listed them (the lane is then hidden).
   sfx: SfxCue[] | null;
+  // The thin picture of the sound: 0..100 peaks, worked out once on the server. Null on versions made before it.
+  wave: number[] | null;
 };
 
 export const TIMELINE_VERSION = 1;
@@ -184,6 +186,14 @@ function parseSfx(value: unknown, duration: number): Timeline["sfx"] {
   return out;
 }
 
+export const MAX_WAVE = 600;
+
+// Peaks are only a drawing: anything but a short list of 0..100 numbers is dropped to null.
+function parseWave(value: unknown): Timeline["wave"] {
+  if (!Array.isArray(value) || value.length < 8 || value.length > MAX_WAVE) return null;
+  return value.every((peak) => typeof peak === "number" && peak >= 0 && peak <= 100) ? (value as number[]) : null;
+}
+
 // The schema version of a raw value, or null when it is not a timeline object. Lets the caller tell "newer schema" from "broken".
 export function timelineVersionOf(value: unknown): number | null {
   return isRecord(value) && typeof value.v === "number" ? value.v : null;
@@ -221,6 +231,7 @@ export function parseTimeline(value: unknown): Timeline | null {
     proxy: parseProxy(value.proxy),
     frames: parseFrames(value.frames, scenes.length),
     sfx: parseSfx(value.sfx, value.duration),
+    wave: parseWave(value.wave),
   };
 }
 

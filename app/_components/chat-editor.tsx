@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Moon, Sun } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { pathOfScene } from "../_lib/edit-guide";
 import { clock as clockText } from "../_lib/timeline";
@@ -11,6 +11,7 @@ import { EditorPlayer } from "./editor-player";
 import { EditTray } from "./edit-tray";
 import { TimelineStrip, usePhone } from "./timeline-strip";
 import type { ChatEditor as ChatEditorState } from "./use-chat-editor";
+import "./editor-dark.css";
 
 type Props = {
   editor: ChatEditorState;
@@ -78,10 +79,30 @@ const watchOnline = (notify: () => void) => {
 };
 const useOffline = () => useSyncExternalStore(watchOnline, () => !navigator.onLine, () => false);
 
+// The dark look is optional and remembered per device. A blocked localStorage still remembers it until the page is closed.
+const DARK_KEY = "airveek-editor-dark";
+const darkListeners = new Set<() => void>();
+let memoryDark: boolean | null = null;
+const readDark = () => {
+  if (memoryDark !== null) return memoryDark;
+  try { return localStorage.getItem(DARK_KEY) === "1"; } catch { return false; }
+};
+function writeDark(on: boolean) {
+  memoryDark = on;
+  try { localStorage.setItem(DARK_KEY, on ? "1" : "0"); } catch { /* remembered until the page closes */ }
+  darkListeners.forEach((notify) => notify());
+}
+const watchDark = (notify: () => void) => {
+  darkListeners.add(notify);
+  return () => { darkListeners.delete(notify); };
+};
+const useDark = () => useSyncExternalStore(watchDark, readDark, () => false);
+
 export function ChatEditor({ editor, progress, notice, announce, next, percent, failure, ask, onOpenSettings, onOpenVersion, fromLabel, trayHost, onApply, applying, versions }: Props) {
   const { status, timeline, readOnlyReason, busy } = editor;
   const phone = usePhone();
   const offline = useOffline();
+  const dark = useDark();
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -156,7 +177,7 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
   const timelineNode = status === "loading" ? null : showTimeline && <TimelineStrip editor={editor} />;
 
   return (
-    <section id="chat-editor" aria-label="Video editor" aria-busy={busy || undefined} className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-1 motion-safe:animate-[chat-enter_260ms_ease-out_both] md:gap-2">
+    <section id="chat-editor" aria-label="Video editor" aria-busy={busy || undefined} className={`relative flex min-h-0 min-w-0 flex-1 flex-col gap-1 motion-safe:animate-[chat-enter_260ms_ease-out_both] md:gap-2 ${dark ? "editor-dark rounded-2xl p-2" : ""}`}>
       <div id="editor-bar" className="flex min-w-0 shrink-0 items-center gap-3">
         <button id="editor-close" type="button" onClick={editor.close} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-line bg-white px-3 text-[13px] font-medium hover:bg-surface max-md:w-9 max-md:justify-center max-md:px-0">
           <ArrowLeft aria-hidden="true" size={15} /><span className="max-md:sr-only">Back to chat</span>
@@ -168,6 +189,15 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
           {busy && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-brand-ink motion-safe:animate-pulse" />}
           <span className={`truncate ${!busy && announce && !offline ? "text-brand-ink font-medium" : ""}`}>{statusText || announce || ""}</span>
         </p>
+        <button
+          id="editor-theme"
+          type="button"
+          aria-pressed={dark}
+          aria-label="Dark look"
+          title={dark ? "Switch to the light look" : "Switch to the dark look"}
+          onClick={() => writeDark(!dark)}
+          className="grid size-9 shrink-0 place-items-center rounded-full border border-line bg-white text-ink hover:bg-surface"
+        >{dark ? <Sun aria-hidden="true" size={15} /> : <Moon aria-hidden="true" size={15} />}</button>
       </div>
 
       {notice && <p role="alert" className="shrink-0 rounded-xl bg-red-50 px-4 py-2 text-[13px] leading-5 text-red-700">{notice}</p>}

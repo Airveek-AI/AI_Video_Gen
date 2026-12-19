@@ -1,6 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.120.0";
 import { r2FromEnv } from "../_shared/r2.ts";
-import { accountDeletionHandler, removeUserLogos, removeUserObjects, withPreviewObjects, type StoredFile } from "./handler.ts";
+import { accountDeletionHandler, removeUserLogos, removeUserObjects, templateObjects, withPreviewObjects, type StoredFile, type TemplateRow } from "./handler.ts";
 
 const url = Deno.env.get("SUPABASE_URL") ?? "";
 const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -44,6 +44,16 @@ Deno.serve(accountDeletionHandler({
         const rows: Array<{ id: string; result_path: string }> = data;
         const results: StoredFile[] = rows.map((row) => ({ id: row.id, path: row.result_path, uploadId: null }));
         return withPreviewObjects(results);
+      },
+      async (after) => {
+        // Own styles (made from a link or a file): the reference and every version's preview, loop and poster.
+        let query = admin.from("airveek_templates")
+          .select("id, reference_path, reference_upload_id, airveek_template_versions(preview_path, loop_path, poster_path)")
+          .eq("owner", userId).order("id").limit(100);
+        if (after) query = query.gt("id", after);
+        const { data, error } = await query;
+        if (error) throw error;
+        return templateObjects(data as TemplateRow[]);
       },
     ], storage);
     await removeUserLogos(userId, storage);
