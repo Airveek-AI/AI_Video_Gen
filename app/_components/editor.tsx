@@ -11,11 +11,11 @@ import { TEAM_TEMPLATES_PATH } from "../_lib/team-templates";
 import { fileKey, isMedia } from "../_lib/media";
 import { ownStateOf } from "../_lib/own-styles";
 import { checkDraft, isActive, MAX_CHANGE, mediaType, videoErrorText, type VideoQuality } from "../_lib/video-rules";
-import { branchOf, canChangeFrom, changeBase, chatDefaults, chatIdOf, chatsOf, versionNumber, versionRows } from "../_lib/video-chats";
+import { branchOf, canChangeFrom, changeBase, chatDefaults, chatIdOf, chatsOf, failedChangeOf, versionNumber, versionRows } from "../_lib/video-chats";
 import { answerIsOn, isSettingQuestion, setAnswer, settleAnswer, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
 import { answerVideo, changeVideo, deleteVideo, sendVideo, warmEngine, type Video } from "../_lib/videos";
-import { isWholeFilm, targetLabel, type ChangeSpec, type ChangeSpecV2 } from "../_lib/edit-tray";
-import { foldTyped, specOf } from "../_lib/notes";
+import { isWholeFilm, targetLabel, type Ask, type ChangeSpec, type ChangeSpecV2 } from "../_lib/edit-tray";
+import { foldTyped, specOf, type Note } from "../_lib/notes";
 import { changeProgressOf } from "../_lib/video-progress";
 import type { AccountMenuAction } from "./account-menu";
 import { useAccount } from "./account-provider";
@@ -136,6 +136,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const [touched, setTouched] = useState(false);
   const [openedFor, setOpenedFor] = useState<string>();
   const turnCount = useRef(0);
+  // One change request at a time: the composer and Apply both reach `sendChange`.
+  const changeInFlight = useRef(false);
   const answering = useRef(new Set<string>());
   // On a fresh visit, the newest video that is still in line or being edited opens once, unless the creator has done something.
   if (accountId && list.status === "ready" && openedFor !== accountId && !touched) {
@@ -258,7 +260,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     const chat = video ? chats.find((item) => item.id === chatIdOf(video)) : undefined;
     return video && chat ? `v${versionNumber(video, chat)}` : "the earlier version";
   };
-  const failedChange = editor.base ? shown.findLast((turn) => turn.status === "failed" && turn.parent !== null && turn.createdAt > editor.base!.createdAt) : undefined;
+  // The newest change made from the version being edited, when it failed (an older failure that was tried again since does not count).
+  const failedChange = failedChangeOf(shown, editor.base?.id, PENDING_ID);
   function openEditor(id: string) {
     setChangeFrom(id);
     setAnnounce("");
@@ -268,6 +271,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   // ----- the chat editor's chip, starters, Apply and warm pings -----
   const [trayHost, setTrayHost] = useState<HTMLElement | null>(null);
   const [applying, setApplying] = useState(false);
+  // Set at once (state only re-renders later), so a double click, Enter twice or Try again twice sends one change.
+  const applyingNow = useRef(false);
   const editorTimeline = editor.timeline;
   const editorReady = inEditor && editor.status === "ready" && !editor.readOnly;
   const noteNumber = editor.selectedNote ? editor.notes.findIndex((note) => note.id === editor.selectedNote) + 1 : 0;
@@ -315,26 +320,38 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   }
 
   // Sends the tray and the draft as one change: the draft is the ask (with the chip as its target), the tray the quick edits.
-  async function applyEdits() {
+  // `again` is a failed change's notes and ask, sent once more as they were (Try again).
+  async function applyEdits(again?: { notes: Note[]; ask: Ask | null }) {
     // A version still being made takes notes but not Apply: its final file is what the next version is made from.
-    if (!editorReady || applying || editor.finalPending || !editor.base || !editorTimeline) return;
+    if (!editorReady || applying || applyingNow.current || editor.finalPending || !editor.base || !editorTimeline) return;
     const parent = shown.find((turn) => turn.id === editor.base?.id);
     if (!parent) return;
     const text = prompt.trim();
-    const folded = foldTyped(editor.notes, editor.selectedNote, text ? { text, target: editorTarget } : null);
+    const folded = again ?? foldTyped(editor.notes, editor.selectedNote, text ? { text, target: editorTarget } : null);
     const made = specOf(editorTimeline.plan, folded.notes, folded.ask);
     if (!made.spec) {
       setFileError(made.error);
       return;
     }
+    applyingNow.current = true;
     setApplying(true);
-    const sent = await sendChange(parent, made.text, made.spec);
-    setApplying(false);
-    if (sent) {
-      editor.markApplied(folded.ask, folded.notes);
-      editor.clear();
-      editor.clearSelection();
+    try {
+      const sent = await sendChange(parent, made.text, made.spec);
+      if (sent) {
+        editor.markApplied(folded.ask, folded.notes);
+        editor.clear();
+        editor.clearSelection();
+      }
+    } finally {
+      applyingNow.current = false;
+      setApplying(false);
     }
+  }
+  // Try again after a failed change: the same notes go again, once. They are back in the list first, so a refused send keeps them there.
+  function retryChange() {
+    if (applyingNow.current) return;
+    const back = editor.restoreApplied();
+    if (back) void applyEdits(back);
   }
   // The creator's videos on Explore, one per chat.
   const [shares, setShares] = useState<{ owner: string; list: ExploreShare[] }>();
@@ -592,7 +609,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   // With a spec (the chat editor), `text` is the history line and the creator's own words are `spec.ask`.
   // Returns true when the server took it.
   async function sendChange(parent: Turn, text: string, spec?: ChangeSpec | ChangeSpecV2): Promise<boolean> {
-    if (!account || !text) return false;
+    if (!account || !text || changeInFlight.current) return false;
     if (Array.from(text).length > MAX_CHANGE) {
       setFileError("Keep your change to 1,000 characters or less.");
       return false;
@@ -616,6 +633,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       root: previous?.owner === owner ? (previous.root ?? root) : root,
       turns: [...(previous?.owner === owner ? previous.turns : noTurns), turn],
     }));
+    changeInFlight.current = true;
     try {
       const id = await changeVideo(owner, parent.id, text, spec);
       setConversation((previous) => changeTurnOf(previous, owner, key, (item) => ({ ...item, id })));
@@ -632,6 +650,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
         editor.retry();
       }
       return false;
+    } finally {
+      changeInFlight.current = false;
     }
   }
 
@@ -875,8 +895,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           <div id="editor-main" role={active ? "main" : undefined} aria-labelledby={active && !inEditor ? (inChat ? "chat-heading" : "start-title") : undefined} aria-label={active && inEditor ? "Video editor" : undefined}
             className={`relative mx-auto flex w-full ${inEditor ? "min-h-0 flex-1 px-3 pt-1 md:pt-0 md:pb-3" : `max-w-[800px] shrink-0 px-4 ${inChat ? "pt-6 pb-8 md:pt-10" : "pt-6 md:pt-[14vh]"}`} flex-col`}>
             {inEditor ? (
-              <ChatEditor editor={editor} progress={editorProgress} notice={editor.guide === "making" ? undefined : failedChange?.error ?? undefined} announce={announce}
-                next={nextLabel} percent={changePercent} failure={failedChange ? failedChange.error ?? "Please try again." : undefined}
+              <ChatEditor editor={editor} progress={editorProgress} announce={announce} onRetry={retryChange}
+                next={nextLabel} percent={changePercent} failure={failedChange ? failedChange.error ?? "" : undefined}
                 ask={askAI} onOpenSettings={openEditSettings} onOpenVersion={openEditor} fromLabel={editor.applied ? labelOfId(editor.applied.from) : "the earlier version"}
                 trayHost={trayHost} onApply={() => void applyEdits()} applying={applying} versions={editorVersions} />
             ) : inChat && accountId ? (

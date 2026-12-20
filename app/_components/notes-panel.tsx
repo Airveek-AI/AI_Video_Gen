@@ -4,8 +4,8 @@ import { Check, ChevronDown, ChevronRight, CircleDashed, Clock, Ellipsis, Loader
 import { useState, type ReactNode } from "react";
 import { playFrom } from "../_lib/edit-guide";
 import { clock } from "../_lib/timeline";
-import { failureText, isPin, noteThumb, progressLine, stateOfNote, statusOf, type Note, type NoteStatus } from "../_lib/notes";
-import { quietButton, Title } from "./guide-parts";
+import { failureView, isPin, noteThumb, progressLine, stateOfNote, statusOf, timeOf, type Note, type NoteStatus } from "../_lib/notes";
+import { primaryButton, quietButton, Title } from "./guide-parts";
 import { Menu } from "./menu";
 import { NumberDot, TagChip, timeText } from "./note-editor";
 import { usePhone } from "./timeline-strip";
@@ -246,15 +246,53 @@ export function NotesList({ editor, next, onOpenHelper }: { editor: ChatEditor; 
 
 export { Results as NotesResults };
 
+// A change that failed: one calm sentence, the notes that were sent (kept), Try again (sends them once more) and Edit notes (puts
+// them back in the list). What the engine said is only under Details.
+function Failed({ editor, next, failure, onRetry, retrying }: { editor: ChatEditor; next: string; failure: string; onRetry: () => void; retrying: boolean }) {
+  const back = editor.sentBack;
+  const notes = back?.notes ?? [];
+  const ask = back?.ask ?? null;
+  const view = failureView(failure, next);
+  return (
+    <section id="guide-failed" aria-label={`We couldn’t make ${next}`} className="flex min-w-0 flex-col gap-3">
+      <Title>{`We couldn’t make ${next}`}</Title>
+      <p role="alert" className="rounded-[8px] bg-stage px-3.5 py-2.5 text-[14px] leading-5">
+        {view.text} {back ? "Your notes are kept: try again, or change them first." : `${editor.label} is unchanged.`}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        {back && <button id="guide-retry" type="button" onClick={onRetry} disabled={retrying || editor.readOnly} className={primaryButton}>{retrying ? <><LoaderCircle aria-hidden="true" size={14} className="motion-safe:animate-spin" />Sending…</> : "Try again"}</button>}
+        <button id="guide-edit-notes" type="button" onClick={() => { if (!editor.restoreApplied()) editor.go("notes"); }} disabled={retrying} className={quietButton}><Pencil aria-hidden="true" size={14} />{back ? "Edit notes" : "Back to notes"}</button>
+      </div>
+      {(notes.length > 0 || ask) && (
+        <ul className={rows}>
+          {notes.map((note, index) => {
+            const play = () => { const t = timeOf(note.at); if (t !== null) { editor.pause(); editor.seek(t); } };
+            return <NoteCard key={note.id} editor={editor} note={note} n={index + 1} mode="result" onPlay={play} />;
+          })}
+          {ask && <AskCard text={ask.text} />}
+        </ul>
+      )}
+      {view.details && (
+        <details id="guide-failure-details" className="group text-[12px] leading-4 text-muted">
+          <summary className="inline-flex min-h-11 cursor-pointer list-none items-center gap-1 rounded-[6px] outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ink md:min-h-7 [&::-webkit-details-marker]:hidden"><ChevronRight aria-hidden="true" size={13} className="group-open:rotate-90" />Details</summary>
+          <p className="mt-1 break-words select-text">{view.details}</p>
+        </details>
+      )}
+    </section>
+  );
+}
+
 // While the version is made: the steps, and the notes with a spinner each. v1 keeps playing.
-export function NotesMaking({ editor, next, percent, failure }: { editor: ChatEditor; next: string; percent: number; failure?: string }) {
+export function NotesMaking({ editor, next, percent, failure, onRetry, retrying = false }: { editor: ChatEditor; next: string; percent: number; failure?: string; onRetry?: () => void; retrying?: boolean }) {
+  if (failure !== undefined) return <Failed editor={editor} next={next} failure={failure} onRetry={onRetry ?? (() => undefined)} retrying={retrying} />;
   const applied = editor.applied;
   const notes = applied?.notes ?? [];
   const ask = applied?.ask && applied.ask.text.trim() ? applied.ask : null;
-  const total = notes.length + (ask ? 1 : 0);
+  // After a reload (or the editor opened again) the sent notes are not in memory: the worker's count, else no number.
+  const total = applied ? notes.length + (ask ? 1 : 0) : editor.progress?.total ?? 0;
   const quick = notes.filter((note) => note.ops.length > 0).length;
-  const ai = total - quick;
-  const lines = [total === 1 ? "Got your note" : `Got your ${total} notes`];
+  const ai = applied ? total - quick : 0;
+  const lines = [total === 0 ? "Got your notes" : total === 1 ? "Got your note" : `Got your ${total} notes`];
   if (quick > 0) lines.push(quick === 1 ? "Doing 1 quick edit" : `Doing ${quick} quick edits`);
   if (ai > 0) lines.push(ai === 1 ? "Asking the AI about 1 note" : `Asking the AI about ${ai} notes`);
   lines.push("Rendering the changed parts", `Saving ${next}`);
@@ -262,44 +300,36 @@ export function NotesMaking({ editor, next, percent, failure }: { editor: ChatEd
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <section id="guide-making" aria-label={`Making ${next}`} className="flex min-w-0 flex-col gap-3">
-        <Title>{failure !== undefined ? `We couldn’t make ${next}` : `Making ${next}`}</Title>
-        {failure !== undefined ? (
-          <>
-            <p role="alert" className="rounded-[8px] bg-red-50 px-3.5 py-2.5 text-[14px] leading-5 text-red-700">{failureText(failure, next)} Your notes are still here.</p>
-            <div><button id="guide-retry" type="button" onClick={editor.restoreApplied} className="inline-flex h-11 items-center rounded-[8px] bg-ink px-4 text-[13px] font-medium text-white outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 md:h-9">Try again</button></div>
-          </>
-        ) : (
-          <>
-            {editor.progress && (
-              <p id="notes-making-line" role="status" className="text-[13px] leading-5 text-muted tabular-nums">
-                {progressLine(editor.progress, notes.find((note) => note.id === editor.progress?.current)?.kind ?? null)}
-              </p>
-            )}
-            <div role="progressbar" aria-label={`Making ${next}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)} className="h-1 overflow-hidden rounded-full bg-stage">
-              <div className="h-full rounded-full bg-ink motion-safe:transition-[width] motion-safe:duration-700" style={{ width: `${Math.max(4, percent)}%` }} />
-            </div>
-            <ol className="flex flex-col gap-2.5 py-1">
-              {lines.map((line, at) => {
-                const state = at < active ? "done" : at === active ? "now" : "next";
-                return (
-                  <li key={line} aria-current={state === "now" ? "step" : undefined} className={`flex items-center gap-2.5 text-[14px] leading-5 ${state === "next" ? "text-muted" : state === "now" ? "font-medium" : ""}`}>
-                    <span aria-hidden="true" className={`grid size-[18px] shrink-0 place-items-center rounded-full border ${state === "done" ? "border-ink bg-ink text-white" : state === "now" ? "border-ink" : "border-line"}`}>
-                      {state === "done" ? <Check size={11} strokeWidth={3} /> : state === "now" ? <LoaderCircle size={12} className="motion-safe:animate-spin" /> : null}
-                    </span>
-                    {line}
-                  </li>
-                );
-              })}
-            </ol>
-            <ul className={rows}>
-              {notes.map((note, index) => <NoteCard key={note.id} editor={editor} note={note} n={index + 1} mode="making" />)}
-              {ask && <AskCard text={ask.text.trim()} editor={editor} />}
-            </ul>
-            <p className="text-[13px] leading-5 text-muted">You can add notes again when {next} is ready. Keep watching {editor.label} meanwhile.</p>
-          </>
+        <Title>{`Making ${next}`}</Title>
+        {editor.progress && (
+          <p id="notes-making-line" role="status" className="text-[13px] leading-5 text-muted tabular-nums">
+            {progressLine(editor.progress, notes.find((note) => note.id === editor.progress?.current)?.kind ?? null)}
+          </p>
         )}
+        <div role="progressbar" aria-label={`Making ${next}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)} className="h-1 overflow-hidden rounded-full bg-stage">
+          <div className="h-full rounded-full bg-ink motion-safe:transition-[width] motion-safe:duration-700" style={{ width: `${Math.max(4, percent)}%` }} />
+        </div>
+        <ol className="flex flex-col gap-2.5 py-1">
+          {lines.map((line, at) => {
+            const state = at < active ? "done" : at === active ? "now" : "next";
+            return (
+              <li key={line} aria-current={state === "now" ? "step" : undefined} className={`flex items-center gap-2.5 text-[14px] leading-5 ${state === "next" ? "text-muted" : state === "now" ? "font-medium" : ""}`}>
+                <span aria-hidden="true" className={`grid size-[18px] shrink-0 place-items-center rounded-full border ${state === "done" ? "border-ink bg-ink text-white" : state === "now" ? "border-ink" : "border-line"}`}>
+                  {state === "done" ? <Check size={11} strokeWidth={3} /> : state === "now" ? <LoaderCircle size={12} className="motion-safe:animate-spin" /> : null}
+                </span>
+                {line}
+              </li>
+            );
+          })}
+        </ol>
+        {(notes.length > 0 || ask) && (
+          <ul className={rows}>
+            {notes.map((note, index) => <NoteCard key={note.id} editor={editor} note={note} n={index + 1} mode="making" />)}
+            {ask && <AskCard text={ask.text.trim()} editor={editor} />}
+          </ul>
+        )}
+        <p className="text-[13px] leading-5 text-muted">You can add notes again when {next} is ready. Keep watching {editor.label} meanwhile.</p>
       </section>
     </div>
   );
 }
-

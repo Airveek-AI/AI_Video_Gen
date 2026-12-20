@@ -2,7 +2,7 @@ import { Check, CircleAlert, Copy, Download, Globe, Pencil, Trash2 } from "lucid
 import Link from "next/link";
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { exploreVideoHref } from "../_lib/explore";
-import { versionTitle } from "../_lib/notes";
+import { failureView, versionTitle } from "../_lib/notes";
 import { timeText } from "../_lib/video-rules";
 import { getResult, type Video } from "../_lib/videos";
 
@@ -209,7 +209,8 @@ export function VideoView({ video, userId, onDelete, version, explore, onEdit }:
         <>
           <p role="status" className="flex items-start gap-2 text-[15px] leading-7">
             <CircleAlert aria-hidden="true" size={16} className="mt-1.5 shrink-0 text-red-600" />
-            {video.error ?? "Something went wrong. Try again."}
+            {/* A failed change never shows the engine's own words (measurements, checks): the editor keeps them under Details. */}
+            {video.parent ? failureView(video.error ?? "", "this version").text : video.error ?? "Something went wrong. Try again."}
           </p>
           <p className="text-[13px] text-muted">{video.parent ? "Your last version is still here. Try saying it in another way." : "Attach a clip below to try again."}</p>
         </>

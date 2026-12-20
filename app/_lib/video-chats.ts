@@ -85,3 +85,12 @@ export function branchOf(videos: readonly Pick<Video, "id" | "parent" | "root">[
   }
   return [...ids];
 }
+
+// The newest change made from version `baseId` when it failed; undefined when it is still being made, was made, or there is none.
+// A change from another version, or an older failure that was tried again since, does not count. `pending` is the id a change has
+// before the server gave it one.
+export function failedChangeOf<T extends Pick<Video, "id" | "parent" | "status">>(chatVideos: readonly T[], baseId: string | undefined, pending = "pending"): T | undefined {
+  if (!baseId) return undefined;
+  const last = chatVideos.findLast((video) => video.parent === baseId && video.id !== pending);
+  return last?.status === "failed" ? last : undefined;
+}

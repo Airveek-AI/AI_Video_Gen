@@ -111,7 +111,7 @@ export function opProblem(op: unknown): string | null {
   }
 }
 
-function targetProblem(target: unknown): string | null {
+export function targetProblem(target: unknown): string | null {
   if (target === null) return null;
   const bad = "That selection can’t be sent.";
   if (!isRecord(target)) return bad;

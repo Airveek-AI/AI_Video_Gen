@@ -2,10 +2,10 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { targetLabel, type Ask, type DirectOp, type NoteKind, type Target, type TrayItem } from "../_lib/edit-tray";
+import { targetLabel, trayKey, type Ask, type DirectOp, type NoteKind, type Target, type TrayItem } from "../_lib/edit-tray";
 import { changedRanges, mergeRanges, parentOf, playFrom, type Applied, type GuidePath, type Lane, type Range } from "../_lib/edit-guide";
 import {
-  addNote, isPin, loadNotes, noteFromOp, pinAt, rangeOfNote, retargetNote, saveNotes, targetOf, trayOf,
+  addNote, clearSent, isPin, loadNotes, loadSent, noteFromOp, pinAt, rangeOfNote, retargetNote, saveNotes, saveSent, targetOf, trayOf,
   type Hit, type Note, type NoteAt, type NoteProgress,
 } from "../_lib/notes";
 import { clock as clockText, parseRange, sceneAt, wordsIn, type Scene, type Timeline } from "../_lib/timeline";
@@ -34,7 +34,8 @@ export type Selection = { a: number; b: number; kind: "scene" | "words"; scene: 
 // "select" is the editor as before; "comment" (the default) drops a note where the creator clicks the video or drags the timeline.
 export type Tool = "select" | "comment";
 // The note being written: where it is, what was under the pin, a tag the timeline preset, and the note it rewrites (if any).
-export type Draft = { at: NoteAt; hit: Hit | null; preset: NoteKind | null; editing: string | null };
+// `at` is null only while rewriting a note about the whole video: it stays about the whole video.
+export type Draft = { at: NoteAt | null; hit: Hit | null; preset: NoteKind | null; editing: string | null };
 export type EditorTab = "notes" | "versions";
 
 export type ChatEditor = {
@@ -147,8 +148,10 @@ export type ChatEditor = {
   addAll: (ops: DirectOp[]) => string | null;
   /** At Apply: remembers what was sent and where it sat, and shows the making step. Call it before the notes are cleared. */
   markApplied: (ask: Ask | null, sentNotes?: Note[]) => void;
-  /** After a failed change: puts the sent notes back. */
-  restoreApplied: () => void;
+  /** After a failed change: puts the sent notes back in the list (once) and returns them with the chat box's ask, or null when there is nothing to bring back. */
+  restoreApplied: () => { notes: Note[]; ask: Ask | null } | null;
+  /** What a failed change can bring back: the notes and ask of the last Apply from this version (kept on this device), or null. */
+  sentBack: { notes: Note[]; ask: Ask | null } | null;
   /** What was last sent from this chat editor, or null. */
   applied: Applied | null;
   /** The new version landed: its changed parts (null until its timeline is here, or when this is not a version just made).
@@ -240,6 +243,7 @@ type Packed = { key: string; pack: LivePack | null };
 // A version adopted while it was still being made: its id and the version it was made from.
 type Early = { id: string; parent: string };
 const POLL_MS = 3000;
+const TIMELINE_TIMEOUT_MS = 20_000;
 type Where = { id: string | null; path: GuidePath };
 type Sent = Applied & { before: Timeline };
 type Pick_ = { id: string; sel: Selection | null };
@@ -293,6 +297,8 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   const [where, setWhere] = useState<Where>({ id: null, path: "notes" });
   const [glow, setGlow] = useState<Lane[]>(noLanes);
   const [sent, setSent] = useState<Sent | null>(null);
+  // Bumped when the stored copy of the sent notes is written or removed, so `sentBack` reads it again.
+  const [sentTick, setSentTick] = useState(0);
   const tool = useSyncExternalStore(watchTool, readTool, (): Tool => "comment");
   const [draftState, setDraftState] = useState<Keyed<Draft> | null>(null);
   const [noteState, setNoteState] = useState<Keyed<string> | null>(null);
@@ -321,7 +327,11 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   useEffect(() => {
     if (!userId || !baseId) return;
     const controller = new AbortController();
+    // A request that hangs ends as an error with Try again, never as a skeleton that loads forever.
+    let timedOut = false;
+    const timer = window.setTimeout(() => { timedOut = true; controller.abort(); }, TIMELINE_TIMEOUT_MS);
     loadTimeline(userId, baseId, controller.signal).then(({ timeline, strip }) => {
+      window.clearTimeout(timer);
       // The same version again (it just finished, or a settings-fix round published a newer pack with another plan): the notes already in
       // memory stay, whatever the plan, and are saved again under the new plan so a reload keeps them too.
       setLoaded((previous) => {
@@ -330,10 +340,14 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
         return { id: baseId, round, timeline, strip, notes: kept ?? (timeline ? loadNotes(baseId, timeline, storage()) : noNotes), failed: null };
       });
     }, (failure: unknown) => {
-      if (controller.signal.aborted) return;
-      setLoaded({ id: baseId, round, timeline: null, strip: null, notes: noNotes, failed: failure instanceof Error ? failure.message : TIMELINE_LOAD_TEXT });
+      window.clearTimeout(timer);
+      if (controller.signal.aborted && !timedOut) return;
+      setLoaded({ id: baseId, round, timeline: null, strip: null, notes: noNotes, failed: !timedOut && failure instanceof Error ? failure.message : TIMELINE_LOAD_TEXT });
     });
-    return () => controller.abort();
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [userId, baseId, baseDone, round]);
 
   // The signed play link of a finished version, renewed a little before it expires.
@@ -626,7 +640,7 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     const note = notes.find((item) => item.id === id);
     if (!note || !timeline || readOnly) return;
     jumpNote(id);
-    setDraft({ at: note.at ?? { t0: 0, t1: 0, lane: null }, hit: null, preset: note.kindBy === "user" ? note.kind : null, editing: id });
+    setDraft({ at: note.at, hit: null, preset: note.kindBy === "user" ? note.kind : null, editing: id });
   }, [notes, timeline, readOnly, jumpNote, setDraft]);
   const removeNote = useCallback((id: string) => {
     setNotes(notes.filter((note) => note.id !== id));
@@ -650,11 +664,17 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   }, [baseId]);
   const closeSfx = useCallback(() => setSfxState(null), []);
 
+  // Moving to another version while the editor is open replaces the address, so Back to chat (and the browser's Back) leaves the editor.
   const open = useCallback((id: string) => {
+    const already = openId !== null;
     setOpenId(id);
+    if (already) {
+      router.replace(`/?edit=${encodeURIComponent(id)}`, { scroll: false });
+      return;
+    }
     pushed.current = true;
     router.push(`/?edit=${encodeURIComponent(id)}`, { scroll: false });
-  }, [router]);
+  }, [router, openId]);
   const forgetSent = useCallback(() => {
     setSent(null);
     setLandedId(null);
@@ -696,20 +716,54 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     const ranges = list.map((note) => rangeOfNote(note, timeline));
     if (ask && ask.text.trim()) ranges.push(ask.target ? { t0: ask.target.t0, t1: ask.target.t1 } : null);
     setSent({ ops: list.flatMap((note) => note.ops), ask, ranges, from: baseId, lines, notes: list, before: timeline });
+    saveSent(baseId, timeline.plan, list, ask, storage());
+    setSentTick((value) => value + 1);
     setLandedId(null);
     setWhere({ id: baseId, path: "making" });
     setTab("notes");
   }, [baseId, timeline, notes]);
+  const sentBack = useMemo(() => {
+    if (!baseId || !timeline) return null;
+    const back = sent && sent.from === baseId ? { notes: sent.notes, ask: sent.ask } : loadSent(baseId, timeline, storage());
+    return back.notes.length > 0 || back.ask ? back : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sentTick says the stored copy changed
+  }, [baseId, timeline, sent, sentTick]);
   const restoreApplied = useCallback(() => {
-    if (!sent || sent.from !== baseId || !baseId) return;
-    setNotes(sent.notes);
+    if (!baseId || !timeline || !sentBack) return null;
+    // Notes added since stay; the sent ones come after them (up to the limit).
+    let list: Note[] = notes;
+    for (const note of sentBack.notes) {
+      const result = addNote(list, { text: note.text, kind: note.kind, kindBy: note.kindBy, at: note.at, target: note.target, asset: note.asset, ops: note.ops, quickOff: note.quickOff }, timeline);
+      if (result.error === null) list = result.notes;
+    }
+    setNotes(list);
+    setSent(null);
+    clearSent(baseId, storage());
+    setSentTick((value) => value + 1);
+    setTab("notes");
     setWhere({ id: baseId, path: "notes" });
-  }, [sent, baseId, setNotes]);
+    return { notes: list, ask: sentBack.ask };
+  }, [baseId, timeline, sentBack, notes, setNotes]);
   const landed = useCallback((id: string) => {
+    // The change was made: its notes need no bringing back.
+    if (sent) clearSent(sent.from, storage());
     setLandedId(id);
     setWhere({ id, path: "ready" });
     setStartedFor(null);
-  }, []);
+  }, [sent]);
+
+  // Another tab of this editor changed the notes of this version: show its list, so one tab never overwrites the other's notes.
+  useEffect(() => {
+    if (!baseId || !timeline) return;
+    const key = trayKey(baseId);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== key && event.key !== null) return;
+      const next = loadNotes(baseId, timeline, storage());
+      setLoaded((previous) => (previous && previous.id === baseId ? { ...previous, notes: next } : previous));
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [baseId, timeline]);
 
   // ----- the live preview -----
   const livePack = packed !== null && packed.key === packKey ? packed.pack : null;
@@ -762,7 +816,7 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   const applied: Applied | null = sent ? { ops: sent.ops, ask: sent.ask, ranges: sent.ranges, from: sent.from, lines: sent.lines, notes: sent.notes } : null;
 
   return {
-    src, light, frames, linkFailed: Boolean(mine?.failed), fallBackToFull, playRange, guide: path, go, back, glow, setGlow, addAll, markApplied, restoreApplied, applied, fresh, landed, startAt, consumeStart,
+    src, light, frames, linkFailed: Boolean(mine?.failed), fallBackToFull, playRange, guide: path, go, back, glow, setGlow, addAll, markApplied, restoreApplied, sentBack, applied, fresh, landed, startAt, consumeStart,
     base, label: base ? label(base) : "", status, readOnlyReason: shownReason, readOnly, busy: busyElse, finalPending, final: finalPending ? "making" : early && early.id === baseId && baseDone ? "ready" : null, earlyId: early?.id ?? null, progress, error: current?.failed ?? "",
     timeline, strip, watch, selection, target, selectedScene, notes, tray, add, undo, clear,
     tool, setTool: writeTool, canNote, draft, pinVideo, startDraft, cancelDraft, saveDraft, editNote, removeNote, selectedNote, jumpNote, clearNote: () => selectNote(null), retryNote,

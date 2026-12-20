@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { branchOf, changeBase, chatDefaults, chatIdOf, chatsOf, versionNumber } from "../app/_lib/video-chats.ts";
+import { branchOf, changeBase, chatDefaults, chatIdOf, chatsOf, failedChangeOf, versionNumber } from "../app/_lib/video-chats.ts";
 
 const video = (id, extra = {}) => ({
   id, title: `Title ${id}`, prompt: `prompt ${id}`, status: "done", createdAt: "2026-12-16T10:00:00.000Z",
@@ -129,4 +129,18 @@ test("a version can be continued only when finished, changeable and nothing is b
   assert.equal(canChangeFrom(list, "a", false), false);
   assert.equal(canChangeFrom(list, "r", true), false);
   assert.equal(canChangeFrom([...list, video("n", { status: "processing" })], "r", false), false);
+});
+
+test("failedChangeOf: only the newest change made from this version, and only while it is the failed one", () => {
+  const v1 = video("v1", { root: null });
+  const failed = video("f1", { parent: "v1", root: "v1", status: "failed" });
+  assert.equal(failedChangeOf([v1, failed], "v1"), failed);
+  // Tried again since: the newer change is being made, then made.
+  assert.equal(failedChangeOf([v1, failed, video("v2", { parent: "v1", root: "v1", status: "processing" })], "v1"), undefined);
+  assert.equal(failedChangeOf([v1, failed, video("v2", { parent: "v1", root: "v1" })], "v1"), undefined);
+  // The change that is still on its way to the server does not hide the failure.
+  assert.equal(failedChangeOf([v1, failed, video("pending", { parent: "v1", root: "v1", status: "queued" })], "v1"), failed);
+  // A failure from another version is not this version's.
+  assert.equal(failedChangeOf([v1, video("v2", { parent: "v1", root: "v1" }), video("f2", { parent: "v2", root: "v1", status: "failed" })], "v1"), undefined);
+  assert.equal(failedChangeOf([v1, failed], undefined), undefined);
 });

@@ -20,8 +20,10 @@ type Props = {
   // The label of the version being made ("v2") and how far the worker is (0-100).
   next: string;
   percent: number;
-  // The plain reason the last change failed, if it did.
+  // What the engine said when the last change from this version failed ("" when it said nothing), and the way to send it again.
   failure?: string;
+  onRetry: () => void;
+  retrying: boolean;
   onOpenVersion: (id: string) => void;
   fromLabel: string;
   // Every finished version of this chat, newest first, for the Versions tab.
@@ -29,7 +31,7 @@ type Props = {
 };
 
 // The panel beside the video. It asks one question first ("What do you want to change?"), then shows only the step for the answer.
-export function EditGuide({ tools, next, percent, failure, onOpenVersion, fromLabel, versions }: Props) {
+export function EditGuide({ tools, next, percent, failure, onRetry, retrying, onOpenVersion, fromLabel, versions }: Props) {
   const { editor } = tools;
   const path = editor.guide;
   let view: ReactNode;
@@ -38,7 +40,7 @@ export function EditGuide({ tools, next, percent, failure, onOpenVersion, fromLa
   const notesView = (
     <>
       <NoteEditor editor={editor} />
-      <SfxDetail editor={editor} />
+      <SfxDetail key={editor.sfxPanel?.id ?? "add"} editor={editor} />
       <NotesList editor={editor} next={next} onOpenHelper={() => editor.go("home")} />
     </>
   );
@@ -59,9 +61,10 @@ export function EditGuide({ tools, next, percent, failure, onOpenVersion, fromLa
   } else if (editor.busy) {
     name = "making";
     view = <NotesMaking editor={editor} next={next} percent={percent} />;
-  } else if (path === "making" && failure !== undefined) {
+  } else if (failure !== undefined && (path === "making" || (path === "notes" && editor.sentBack !== null && editor.notes.length === 0 && !editor.draft && !editor.sfxPanel))) {
+    // Right after Apply, or later (a reload, the editor opened again) while the notes it sent are still kept on this device.
     name = "failed";
-    view = <NotesMaking editor={editor} next={next} percent={percent} failure={failure} />;
+    view = <NotesMaking editor={editor} next={next} percent={percent} failure={failure} onRetry={onRetry} retrying={retrying} />;
   } else if (path === "ready" && editor.fresh) {
     name = "ready";
     view = <NotesResults editor={editor} next={next} onOpenVersion={onOpenVersion} fromLabel={fromLabel} />;
@@ -103,7 +106,8 @@ export function EditGuide({ tools, next, percent, failure, onOpenVersion, fromLa
 
   // While a version is made, and on its results, the count is the notes that went into it (the new version has none waiting yet).
   const sentCount = editor.applied ? editor.applied.notes.length + (editor.applied.ask?.text.trim() ? 1 : 0) : 0;
-  const noteCount = name === "making" || name === "failed" || name === "ready" ? sentCount : editor.notes.length;
+  const backCount = editor.sentBack ? editor.sentBack.notes.length + (editor.sentBack.ask ? 1 : 0) : 0;
+  const noteCount = name === "making" || name === "ready" ? sentCount : name === "failed" ? Math.max(sentCount, backCount) : editor.notes.length;
   const tabs = [
     { id: "notes", label: "Notes", count: noteCount },
     { id: "versions", label: "Versions", count: versions.length },

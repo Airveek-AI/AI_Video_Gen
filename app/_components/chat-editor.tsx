@@ -6,6 +6,7 @@ import { pathOfScene } from "../_lib/edit-guide";
 import { setEditorDark, useEditorDark } from "../_lib/editor-look";
 import { clock as clockText } from "../_lib/timeline";
 import { versionTitle } from "../_lib/notes";
+import { TIMELINE_RELOAD_TEXT } from "../_lib/video-rules";
 import type { VersionEntry } from "./versions-panel";
 import { EditGuide } from "./edit-guide";
 import { EditorPlayer } from "./editor-player";
@@ -35,6 +36,8 @@ type Props = {
   trayHost: HTMLElement | null;
   onApply: () => void;
   applying: boolean;
+  // Try again after a failed change: sends the same notes once more.
+  onRetry: () => void;
   // Every finished version of this chat, newest first (the Versions tab).
   versions: VersionEntry[];
 };
@@ -88,7 +91,7 @@ const watchOnline = (notify: () => void) => {
 };
 const useOffline = () => useSyncExternalStore(watchOnline, () => !navigator.onLine, () => false);
 
-export function ChatEditor({ editor, progress, notice, announce, next, percent, failure, ask, onOpenSettings, onOpenVersion, fromLabel, trayHost, onApply, applying, versions }: Props) {
+export function ChatEditor({ editor, progress, notice, announce, next, percent, failure, ask, onOpenSettings, onOpenVersion, fromLabel, trayHost, onApply, applying, onRetry, versions }: Props) {
   const { status, timeline, readOnlyReason, busy } = editor;
   const phone = usePhone();
   const offline = useOffline();
@@ -104,13 +107,13 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
         editor.undo();
       } else if (meta || event.altKey) {
         return;
-      } else if (event.key === " " && !(event.target instanceof HTMLButtonElement || event.target instanceof HTMLAnchorElement)) {
+      } else if (event.key === " " && !(event.target instanceof Element && event.target.closest("button,a,summary,[role='button']"))) {
         event.preventDefault();
         editor.toggle();
       } else if (event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
         event.preventDefault();
         editor.seek(editor.clock.get() + (event.key === "ArrowLeft" ? -1 : 1));
-      } else if ((event.key === "[" || event.key === "]") && timeline && timeline.scenes.length > 0) {
+      } else if ((event.key === "[" || event.key === "]") && timeline && timeline.scenes.length > 0 && !editor.readOnly) {
         event.preventDefault();
         const now = editor.clock.get();
         const scenes = timeline.scenes;
@@ -147,7 +150,8 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
   const panelNode = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {status === "error" && (
-        <Message id="editor-error" title="Couldn’t load the timeline" icon={CircleAlert} action={<button id="editor-retry" type="button" onClick={editor.retry} className="h-11 rounded-[8px] bg-ink px-4 text-[13px] font-medium text-white hover:opacity-90 md:h-9">Try again</button>}>
+        // An editor older than the timeline cannot read it: loading again would fail the same way, so the button reloads the page.
+        <Message id="editor-error" title="Couldn’t load the timeline" icon={CircleAlert} action={<button id="editor-retry" type="button" onClick={editor.error === TIMELINE_RELOAD_TEXT ? () => window.location.reload() : editor.retry} className="h-11 rounded-[8px] bg-ink px-4 text-[13px] font-medium text-white hover:opacity-90 md:h-9">{editor.error === TIMELINE_RELOAD_TEXT ? "Reload" : "Try again"}</button>}>
           <span role="alert">{editor.error || "Check your connection, then try again."}</span>
         </Message>
       )}
@@ -163,7 +167,7 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
       )}
       {status === "loading" && <Skeleton />}
       {timeline && status === "ready" && (
-        <EditGuide tools={{ editor, ask, onOpenSettings }} next={next} percent={percent} failure={failure} onOpenVersion={onOpenVersion} fromLabel={fromLabel} versions={versions} />
+        <EditGuide tools={{ editor, ask, onOpenSettings }} next={next} percent={percent} failure={failure} onRetry={onRetry} retrying={applying} onOpenVersion={onOpenVersion} fromLabel={fromLabel} versions={versions} />
       )}
     </div>
   );

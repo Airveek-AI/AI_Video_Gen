@@ -108,12 +108,15 @@ export function EditorPlayer({ editor, note, next }: Props) {
   const shown = src ?? (editor.linkFailed ? null : held);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [slowSrc, setSlowSrc] = useState<string | null>(null);
-  const [soundOff, setSoundOff] = useState(false);
-  const [blocked, setBlocked] = useState<number | null>(null);
+  // "Tap for sound" and "Play your change" belong to the version they were shown for; another version never inherits them.
+  const [soundOffFor, setSoundOffFor] = useState<string | null>(null);
+  const [blockedAt, setBlockedAt] = useState<{ id: string | null; at: number } | null>(null);
   const [liveStatus, setLiveStatus] = useState<LiveStatus>({ ready: false, sounds: false });
   const liveOn = editor.live.mode === "ready";
   const reloads = useRef({ light: 0, full: 0 });
   const baseId = base?.id ?? null;
+  const soundOff = soundOffFor !== null && soundOffFor === baseId;
+  const blocked = blockedAt && blockedAt.id === baseId ? blockedAt.at : null;
   useEffect(() => {
     reloads.current = { light: 0, full: 0 };
   }, [baseId]);
@@ -142,7 +145,7 @@ export function EditorPlayer({ editor, note, next }: Props) {
     };
     const onPlay = () => {
       player.onPlaying(true);
-      setBlocked(null);
+      setBlockedAt(null);
       if (!withFrames) rafHandle = requestAnimationFrame(tick);
     };
     const onPause = () => {
@@ -194,7 +197,7 @@ export function EditorPlayer({ editor, note, next }: Props) {
     const run = async () => {
       if (cancelled) return;
       element.muted = false;
-      setSoundOff(false);
+      setSoundOffFor(null);
       seek(startAt);
       try {
         await element.play();
@@ -202,10 +205,10 @@ export function EditorPlayer({ editor, note, next }: Props) {
         element.muted = true;
         try {
           await element.play();
-          if (!cancelled) setSoundOff(true);
+          if (!cancelled) setSoundOffFor(baseId);
         } catch {
           element.muted = false;
-          if (!cancelled) setBlocked(startAt);
+          if (!cancelled) setBlockedAt({ id: baseId, at: startAt });
         }
       }
       if (!cancelled) consumeStart();
@@ -216,7 +219,7 @@ export function EditorPlayer({ editor, note, next }: Props) {
       cancelled = true;
       element.removeEventListener("loadedmetadata", run);
     };
-  }, [startAt, src, videoRef, seek, consumeStart]);
+  }, [startAt, src, videoRef, seek, consumeStart, baseId]);
 
   function onError() {
     if (!shown) return;
@@ -299,7 +302,7 @@ export function EditorPlayer({ editor, note, next }: Props) {
                   if (!element) return;
                   element.currentTime = blocked;
                   void element.play().catch(() => undefined);
-                  setBlocked(null);
+                  setBlockedAt(null);
                 }}
                 className="absolute inset-x-3 bottom-3 z-10 inline-flex h-11 items-center justify-center gap-2 rounded-[8px] bg-brand px-4 text-[14px] font-medium text-brand-ink shadow-[0_8px_24px_-8px_rgb(0_0_0/0.35)] hover:bg-brand-hover"
               >
@@ -312,7 +315,7 @@ export function EditorPlayer({ editor, note, next }: Props) {
                 type="button"
                 onClick={() => {
                   if (videoRef.current) videoRef.current.muted = false;
-                  setSoundOff(false);
+                  setSoundOffFor(null);
                 }}
                 className="absolute right-2 bottom-2 z-10 inline-flex h-11 items-center gap-1.5 rounded-[8px] bg-black/75 px-3.5 text-[13px] font-medium text-white hover:bg-black"
               >

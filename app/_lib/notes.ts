@@ -1,6 +1,6 @@
 // Editor v3: notes. A note is one thing the creator pointed at and wrote about. Pure: no browser or network apart from `storage`.
 // Free local rules give a note its tag and its quick edit; the engine's change call confirms both when the notes are sent.
-import { addOp, MAX_AI_NOTES, MAX_HISTORY, MAX_ITEMS, MAX_NOTE_ASK, MAX_NOTE_TEXT, MAX_NOTES, NOTE_KINDS, opProblem, specProblem, trayKey,
+import { addOp, MAX_AI_NOTES, MAX_HISTORY, MAX_ITEMS, MAX_NOTE_ASK, MAX_NOTE_TEXT, MAX_NOTES, NOTE_KINDS, opProblem, specProblem, targetProblem, trayKey,
   type Ask, type ChangeSpecV2, type DirectOp, type NoteKind, type SpecNote, type Target, type TrayItem, type TrayStorage } from "./edit-tray.ts";
 import { editTime, trayLine } from "./edit-guide.ts";
 import { clock, labelOf, parseRange, sceneAt, wordAt, wordsIn, type Scene, type Timeline, type Word } from "./timeline.ts";
@@ -452,6 +452,18 @@ export function failureText(failure: string, next: string): string {
   return /^We couldn[’']t/i.test(reason) ? `${reason}.` : `We couldn’t make ${next}: ${reason}.`;
 }
 
+// Words and marks the creator never needs to see: measurements, checks and code. The engine's own plain sentences start with
+// "We couldn’t" and have none of them.
+const ENGINE_TEXT = /\d+\.\d+|\b\d+\s?(?:ms|s|px|kb|mb|fps)\b|quality check|ffmpeg|ffprobe|exception|traceback|timed? ?out|\b(?:error|code|exit|signal|null|undefined|NaN|ENOENT|EPIPE)\b|[{}[\]<>\\/=_]|node:/i;
+
+// What the panel says when a change failed: one calm sentence, and the engine's own text only for "Details" (null when the sentence
+// already is that text, or there is none).
+export function failureView(failure: string, next: string): { text: string; details: string | null } {
+  const raw = failure.replace(/\s+/g, " ").trim();
+  if (/^We couldn[’']t/i.test(raw) && !ENGINE_TEXT.test(raw)) return { text: failureText(raw, next), details: null };
+  return { text: `Something went wrong on our side while making ${next}.`, details: raw && raw !== "Please try again." ? Array.from(raw).slice(0, 600).join("") : null };
+}
+
 // ----- what the engine says about each note -----
 
 export type NoteStatus = "applied" | "partly" | "skipped";
@@ -599,6 +611,33 @@ export function loadNotes(versionId: string, timeline: Timeline, storage: TraySt
   } catch {
     return [];
   }
+}
+
+// The notes (and the chat box's ask) of the last Apply from a version, kept until the change is made, so a failed change can bring
+// them back even after a reload or after the editor was closed.
+const sentId = (versionId: string) => `${versionId}:sent`;
+export function saveSent(versionId: string, plan: string, notes: readonly Note[], ask: Ask | null, storage: TrayStorage | null): void {
+  try {
+    if (!storage) return;
+    const text = ask?.text.trim() ?? "";
+    if (notes.length === 0 && !text) storage.removeItem(trayKey(sentId(versionId)));
+    else storage.setItem(trayKey(sentId(versionId)), JSON.stringify({ plan, v: 2, notes, ask: text ? { text, target: ask?.target ?? null } : null }));
+  } catch { /* storage full or blocked: Try again still works until the page is closed */ }
+}
+export function loadSent(versionId: string, timeline: Timeline, storage: TrayStorage | null): { notes: Note[]; ask: Ask | null } {
+  const notes = loadNotes(sentId(versionId), timeline, storage);
+  let ask: Ask | null = null;
+  try {
+    const data: unknown = JSON.parse(storage?.getItem(trayKey(sentId(versionId))) ?? "null");
+    const saved = isRecord(data) && data.plan === timeline.plan && isRecord(data.ask) ? data.ask : null;
+    if (saved && typeof saved.text === "string" && saved.text.trim() && Array.from(saved.text).length <= MAX_NOTE_ASK) {
+      ask = { text: saved.text.trim(), target: saved.target !== null && targetProblem(saved.target) === null ? saved.target as Target : null };
+    }
+  } catch { /* nothing to bring back */ }
+  return { notes, ask };
+}
+export function clearSent(versionId: string, storage: TrayStorage | null): void {
+  try { storage?.removeItem(trayKey(sentId(versionId))); } catch { /* ignore */ }
 }
 
 export { MAX_NOTE_ASK, MAX_NOTE_TEXT };

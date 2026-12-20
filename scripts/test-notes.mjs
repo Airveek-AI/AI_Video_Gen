@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { specProblem, MAX_SPEC_BYTES } from "../app/_lib/edit-tray.ts";
 import {
-  addNote, atOfOp, describeAt, failureText, foldTyped, hitTest, loadNotes, nameOf, noteFromOp, noteThumb, parseReport, phraseAt, pinAt, quickOf, quickPlan, retargetNote, saveNotes, specOf,
+  addNote, atOfOp, clearSent, describeAt, failureText, failureView, foldTyped, loadSent, saveSent, hitTest, loadNotes, nameOf, noteFromOp, noteThumb, parseReport, phraseAt, pinAt, quickOf, quickPlan, retargetNote, saveNotes, specOf,
   tagOf, targetOfHit, timeHintNotes, versionName, versionTitle,
 } from "../app/_lib/notes.ts";
 import { parseTimeline } from "../app/_lib/timeline.ts";
@@ -305,4 +305,44 @@ test("failureText: no double prefix, no double full stop", () => {
   assert.equal(failureText("We couldn’t do any of your notes: no such text.", "v3"), "We couldn’t do any of your notes: no such text.");
   assert.equal(failureText("The video is busy.", "v3"), "We couldn’t make v3: The video is busy.");
   assert.equal(failureText("The video is busy", "v3"), "We couldn’t make v3: The video is busy.");
+});
+
+test("failureView: an engine error never reaches the creator, only Details; the engine's own plain sentence is shown", () => {
+  const raw = "Quality check failed: length 52.41 s differs from the edit (45.433 s).";
+  const view = failureView(raw, "v2");
+  assert.equal(view.text, "Something went wrong on our side while making v2.");
+  assert.doesNotMatch(view.text, /52|45|check/);
+  assert.equal(view.details, raw);
+  assert.deepEqual(failureView("We couldn’t do any of your notes: Scene 1 title: keep it to 40 characters.", "v3"),
+    { text: "We couldn’t do any of your notes: Scene 1 title: keep it to 40 characters.", details: null });
+  // A sentence that starts like the engine's but carries code words still goes to Details.
+  assert.equal(failureView("We couldn’t render: ffmpeg exited with code 1", "v2").details, "We couldn’t render: ffmpeg exited with code 1");
+  assert.deepEqual(failureView("", "v2"), { text: "Something went wrong on our side while making v2.", details: null });
+  assert.equal(failureView("x".repeat(900), "v2").details.length, 600);
+});
+
+test("saveSent/loadSent: the notes and ask of the last Apply come back after a reload, once, and never under another plan", () => {
+  const storage = memory();
+  const made = addNote([], cardNote("Make the title smaller"), tl);
+  const target = { kind: "scene", words: "14-22", scene: "w14-22", t0: 5.4, t1: 9.7 };
+  saveSent("v1", tl.plan, made.notes, { text: "  Make it punchier  ", target }, storage);
+  const back = loadSent("v1", tl, storage);
+  assert.equal(back.notes.length, 1);
+  assert.equal(back.notes[0].text, "Make the title smaller");
+  assert.deepEqual(back.ask, { text: "Make it punchier", target });
+  // The waiting notes of the same version are a different key.
+  assert.deepEqual(loadNotes("v1", tl, storage), []);
+  assert.deepEqual(loadSent("v1", { ...tl, plan: "0000000000000000" }, storage), { notes: [], ask: null });
+  // A target that is not one any more is dropped, the ask stays (whole video).
+  storage.setItem("airveek-tray:v1:sent", JSON.stringify({ plan: tl.plan, v: 2, notes: [], ask: { text: "Shorter", target: { kind: "nope" } } }));
+  assert.deepEqual(loadSent("v1", tl, storage).ask, { text: "Shorter", target: null });
+  clearSent("v1", storage);
+  assert.deepEqual(loadSent("v1", tl, storage), { notes: [], ask: null });
+  saveSent("v1", tl.plan, [], null, storage);
+  assert.equal(storage.map.size, 0);
+  // Blocked storage never throws.
+  const blocked = { getItem: () => { throw new Error("x"); }, setItem: () => { throw new Error("x"); }, removeItem: () => { throw new Error("x"); } };
+  saveSent("v1", tl.plan, made.notes, null, blocked);
+  assert.deepEqual(loadSent("v1", tl, blocked), { notes: [], ask: null });
+  clearSent("v1", blocked);
 });

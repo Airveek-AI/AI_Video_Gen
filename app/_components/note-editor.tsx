@@ -45,9 +45,10 @@ export function TagChip({ kind, by }: { kind: NoteKind; by?: "rules" | "user" })
 // The note being written: a card on top of the list on a laptop, a bottom sheet on a phone. The note is saved on Add note (Enter)
 // and the draft is dropped on Cancel (Esc). The tag follows the words as they are typed, unless the creator picked one.
 export function NoteEditor({ editor }: { editor: ChatEditor }) {
-  const { draft, timeline, notes } = editor;
+  const { draft, timeline } = editor;
   if (!draft || !timeline) return null;
-  return <Draft key={`${draft.editing ?? "new"}:${draft.at && "t" in draft.at ? draft.at.t : draft.at && "t0" in draft.at ? draft.at.t0 : 0}:${notes.length}`} editor={editor} />;
+  // Keyed by the note and its place only: deleting or adding another note while this one is written keeps what was typed.
+  return <Draft key={`${draft.editing ?? "new"}:${draft.at && "t" in draft.at ? draft.at.t : draft.at && "t0" in draft.at ? draft.at.t0 : 0}`} editor={editor} />;
 }
 
 function Draft({ editor }: { editor: ChatEditor }) {
