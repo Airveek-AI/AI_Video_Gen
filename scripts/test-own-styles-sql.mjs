@@ -13,7 +13,7 @@ const code = sql.replace(/--.*$/gm, "");
 
 test("the migration sorts after the notes migration and every earlier one", () => {
   const names = readdirSync(dir).filter((file) => file.endsWith(".sql")).sort();
-  assert.equal(names.at(-1), name);
+  assert.ok(names.at(-1) >= name, "no migration sorts before this one"); // later migrations (corrections) may follow
   assert.ok(names.indexOf("20261221090000_airveek_notes.sql") < names.indexOf(name));
   assert.ok(sql.startsWith("begin;") && sql.trimEnd().endsWith("commit;"));
 });
