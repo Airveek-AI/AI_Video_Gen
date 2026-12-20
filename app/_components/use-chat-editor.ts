@@ -14,6 +14,11 @@ import { applyLiveOps, type LiveState } from "../_lib/live-edit";
 import { liveWanted } from "../_lib/live-config";
 import { parseLivePack, stateOf, type LiveLinks, type LivePack } from "../_lib/live-pack";
 import { mayAdoptEarly } from "../_lib/live-ref";
+
+// Jumping to the version while it is still being made, then back when its live preview could not play, looked like the page
+// reloading and the change starting over. The editor now stays on the version you edited, shows the progress once, and moves
+// to the new version only when its final file is ready.
+const SHOW_EARLY = false;
 import type { PlayerDriver } from "../_lib/player-driver";
 import { getLive, getResult, loadTimeline, type Video } from "../_lib/videos";
 
@@ -408,7 +413,7 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   const childId = useMemo(() => (base && baseDone ? videos.find((video) => video.parent === base.id && video.status === "processing")?.id ?? null : null), [base, baseDone, videos]);
   const parentId = baseId;
   useEffect(() => {
-    if (!userId || !parentId || !childId || !mayAdoptEarly(childId, skipEarly, liveOk)) return;
+    if (!SHOW_EARLY || !userId || !parentId || !childId || !mayAdoptEarly(childId, skipEarly, liveOk)) return;
     const controller = new AbortController();
     let alive = true;
     let timer = 0;
