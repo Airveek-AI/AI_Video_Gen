@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronDown, ChevronRight, Clock, Ellipsis, LoaderCircle, Pencil, RotateCcw, Trash2, Undo2, Zap } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleDashed, Clock, Ellipsis, LoaderCircle, Pencil, RotateCcw, Trash2, Undo2, X, Zap } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { playFrom } from "../_lib/edit-guide";
 import { clock } from "../_lib/timeline";
@@ -13,7 +13,7 @@ import type { ChatEditor } from "./use-chat-editor";
 
 const W = 1080;
 const H = 1920;
-const THUMB = 64;
+const THUMB = 72;
 
 // The picture on a card: the strip tile at the note's time (or the graphic's own picture), the pin dot where it was dropped.
 function Thumb({ editor, note }: { editor: ChatEditor; note: Note }) {
@@ -39,6 +39,20 @@ function Thumb({ editor, note }: { editor: ChatEditor; note: Note }) {
 const statusStyle: Record<NoteStatus | "done", string> = {
   applied: "bg-lime-100 text-lime-800", partly: "bg-amber-100 text-amber-800", skipped: "bg-stage text-stone-700", done: "bg-stage text-muted",
 };
+const statusIcon: Record<NoteStatus | "done", typeof Check> = { applied: Check, partly: CircleDashed, skipped: X, done: Check };
+
+// The honest result of one note: Applied, Partly, Couldn't do (or Done when the engine said nothing), as a tinted tag.
+function StatusTag({ status, id }: { status: NoteStatus | "done"; id?: string }) {
+  const Icon = statusIcon[status];
+  return (
+    <span id={id} className={`inline-flex h-5 w-fit shrink-0 items-center gap-1 rounded-[4px] px-1.5 text-[11px] font-medium ${statusStyle[status]}`}>
+      <Icon aria-hidden="true" size={11} strokeWidth={2.75} />{status === "done" ? "Done" : statusOf(status)}
+    </span>
+  );
+}
+
+// The rows of a list of notes: no box around them, a quiet hover, the open one on the stage tint.
+const rows = "-mx-2 flex flex-col gap-0.5";
 
 export type Outcome = { status: NoteStatus | "done"; why: string };
 
@@ -47,7 +61,7 @@ function Live({ editor, id, n, quick = false }: { editor: ChatEditor; id: string
   const state = editor.progress ? stateOfNote(editor.progress, id) : "working";
   if (state === "waiting") return <span className="inline-flex items-center gap-1.5 text-[12px] text-muted"><Clock aria-hidden="true" size={12} />{quick ? "Quick edit · next" : "Waiting"}</span>;
   if (state === "working") return <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink"><LoaderCircle aria-hidden="true" size={12} className="motion-safe:animate-spin" />Working on it…</span>;
-  return <span id={`note-live-${n}`} className={`inline-flex h-5 w-fit items-center rounded-[5px] px-1.5 text-[11px] font-medium ${statusStyle[state]}`}>{statusOf(state)}</span>;
+  return <StatusTag id={`note-live-${n}`} status={state} />;
 }
 
 type CardProps = {
@@ -64,16 +78,15 @@ export function NoteCard({ editor, note, n, mode, outcome, again, onPlay, idPref
   const click = () => (mode === "result" && onPlay ? onPlay() : editor.jumpNote(note.id));
   const why = outcome?.why;
   return (
-    <li id={`${idPrefix}note-${n}`} className={`group relative flex min-w-0 gap-1 px-2 py-2 first:rounded-t-[11px] last:rounded-b-[11px] ${selected ? "bg-stage" : "hover:bg-stage/60"}`}>
-      {selected && <span aria-hidden="true" className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-ink" />}
-      <button type="button" onClick={click} aria-label={`Note ${n}: ${note.text}`} className="flex min-w-0 flex-1 gap-3 rounded-[8px] p-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ink">
+    <li id={`${idPrefix}note-${n}`} className={`group relative flex min-w-0 flex-wrap gap-1 rounded-[8px] px-2 py-2.5 ${selected ? "bg-stage shadow-[inset_2px_0_0_var(--color-ink)]" : "hover:bg-stage/60"}`}>
+      <button type="button" onClick={click} aria-label={`Note ${n}: ${note.text}`} className="flex min-w-0 flex-1 gap-3 rounded-[6px] p-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ink">
         <Thumb editor={editor} note={note} />
-        <span className="flex min-w-0 flex-1 flex-col gap-1 py-0.5">
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="flex min-w-0 flex-1 flex-col gap-1.5 py-px">
+          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
             <NumberDot n={n} />
-            <span className="text-[12px] font-medium text-ink tabular-nums">{timeText(note.at)}</span>
+            <span className="inline-flex items-center gap-1 pr-0.5 text-[12px] font-medium text-muted tabular-nums"><Clock aria-hidden="true" size={11} />{timeText(note.at)}</span>
             <TagChip kind={note.kind} by={note.kindBy} />
-            {outcome && <span id={`${idPrefix}note-status-${n}`} className={`inline-flex h-5 items-center rounded-[5px] px-1.5 text-[11px] font-medium ${statusStyle[outcome.status]}`}>{outcome.status === "done" ? "Done" : statusOf(outcome.status)}</span>}
+            {outcome && <StatusTag id={`${idPrefix}note-status-${n}`} status={outcome.status} />}
           </span>
           <span className="line-clamp-3 text-[14px] leading-5 break-words">{note.text}</span>
           {mode === "making" && <Live editor={editor} id={note.id} n={n} quick={quick} />}
@@ -86,7 +99,7 @@ export function NoteCard({ editor, note, n, mode, outcome, again, onPlay, idPref
       {mode === "list" && (
         <Menu
           id={`${idPrefix}note-actions-${n}`} triggerId={`${idPrefix}note-menu-${n}`} label={`Note ${n} menu`} align="end"
-          triggerClass="grid size-11 shrink-0 place-items-center self-start rounded-[8px] text-muted outline-none hover:bg-panel hover:text-ink focus-visible:ring-2 focus-visible:ring-ink aria-expanded:bg-panel aria-expanded:text-ink md:size-7 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:aria-expanded:opacity-100"
+          triggerClass="grid size-11 shrink-0 place-items-center self-start rounded-[6px] text-muted outline-none hover:bg-panel hover:text-ink focus-visible:ring-2 focus-visible:ring-ink aria-expanded:bg-panel aria-expanded:text-ink md:size-7 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:aria-expanded:opacity-100"
           trigger={<Ellipsis aria-hidden="true" size={16} />}
           items={[
             { id: `${idPrefix}note-edit-${n}`, label: "Edit", icon: Pencil, onSelect: () => editor.editNote(note.id), disabled: editor.readOnly },
@@ -94,7 +107,7 @@ export function NoteCard({ editor, note, n, mode, outcome, again, onPlay, idPref
           ]}
         />
       )}
-      {again && <div className="absolute right-2 bottom-1.5 max-md:static">{again}</div>}
+      {again && <div className="-mt-1 basis-full pl-[51px]">{again}</div>}
     </li>
   );
 }
@@ -102,9 +115,9 @@ export function NoteCard({ editor, note, n, mode, outcome, again, onPlay, idPref
 // The whole-video ask from the chat box, shown as a card of its own.
 function AskCard({ text, outcome, editor, idPrefix = "" }: { text: string; outcome?: Outcome; editor?: ChatEditor; idPrefix?: string }) {
   return (
-    <li id={`${idPrefix}note-ask`} className="flex min-w-0 flex-col gap-1 px-3 py-2.5">
-      <span className="flex flex-wrap items-center gap-2 text-[12px]"><span className="font-medium">Whole video</span><TagChip kind="other" />
-        {outcome && <span className={`inline-flex h-5 items-center rounded-[5px] px-1.5 text-[11px] font-medium ${statusStyle[outcome.status]}`}>{outcome.status === "done" ? "Done" : statusOf(outcome.status)}</span>}
+    <li id={`${idPrefix}note-ask`} className="flex min-w-0 flex-col gap-1 rounded-[8px] px-2.5 py-2.5">
+      <span className="flex flex-wrap items-center gap-1.5 text-[12px]"><span className="font-medium">Whole video</span><TagChip kind="other" />
+        {outcome && <StatusTag status={outcome.status} />}
       </span>
       <span className="line-clamp-3 text-[14px] leading-5 break-words">{text}</span>
       {editor && <Live editor={editor} id="n0" n="ask" />}
@@ -143,7 +156,7 @@ function Results({ editor, next, onOpenVersion, fromLabel }: { editor: ChatEdito
   };
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <section id="notes-result" aria-label={title} className="flex min-w-0 flex-col gap-2 rounded-[12px] border border-line bg-panel p-3.5">
+      <section id="notes-result" aria-label={title} className="flex min-w-0 flex-col gap-2 rounded-[8px] bg-stage/70 p-3">
         <div className="flex items-center gap-2.5">
           <span aria-hidden="true" className="grid size-5 shrink-0 place-items-center rounded-full bg-brand text-brand-ink"><Check size={12} strokeWidth={3} /></span>
           <Title>{title}</Title>
@@ -156,11 +169,11 @@ function Results({ editor, next, onOpenVersion, fromLabel }: { editor: ChatEdito
         <div className="mt-1 flex flex-wrap items-center gap-2">
           {fresh.ranges.length > 0 && <button id="guide-next-change" type="button" onClick={nextChange} className={quietButton}>Next change<ChevronRight aria-hidden="true" size={14} /></button>}
           <button id="guide-from-start" type="button" onClick={() => editor.playRange(0, timeline.duration)} className={quietButton}><RotateCcw aria-hidden="true" size={14} />Play from the start</button>
-          <button id="guide-back-to-old" type="button" onClick={() => onOpenVersion(applied.from)} className="inline-flex h-11 items-center gap-1.5 rounded-[10px] px-2.5 text-[13px] font-medium text-muted outline-none hover:bg-stage hover:text-ink focus-visible:ring-2 focus-visible:ring-ink md:h-8"><Undo2 aria-hidden="true" size={14} />Go back to {fromLabel}</button>
+          <button id="guide-back-to-old" type="button" onClick={() => onOpenVersion(applied.from)} className="inline-flex h-11 items-center gap-1.5 rounded-[8px] px-2.5 text-[13px] font-medium text-muted outline-none hover:bg-stage hover:text-ink focus-visible:ring-2 focus-visible:ring-ink md:h-8"><Undo2 aria-hidden="true" size={14} />Go back to {fromLabel}</button>
         </div>
       </section>
       {error && <p role="alert" className="text-[13px] text-red-700">{error}</p>}
-      <ul className="flex flex-col divide-y divide-line rounded-[12px] border border-line bg-panel">
+      <ul className={rows}>
         {applied.notes.map((note, index) => {
           const outcome = outcomeOf(editor, note.id);
           const again = outcome && (outcome.status === "partly" || outcome.status === "skipped") ? (
@@ -182,11 +195,11 @@ function Past({ editor }: { editor: ChatEditor }) {
   const total = applied.notes.length + (applied.ask ? 1 : 0);
   return (
     <section className="flex flex-col gap-2">
-      <button id="notes-past" type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="-ml-2 inline-flex h-11 items-center gap-1.5 self-start rounded-[10px] px-2 text-[13px] font-medium text-muted outline-none hover:bg-stage hover:text-ink focus-visible:ring-2 focus-visible:ring-ink md:h-8">
+      <button id="notes-past" type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="-ml-2 inline-flex h-11 items-center gap-1.5 self-start rounded-[8px] px-2 text-[13px] font-medium text-muted outline-none hover:bg-stage hover:text-ink focus-visible:ring-2 focus-visible:ring-ink md:h-8">
         {editor.label} results ({total})<ChevronDown aria-hidden="true" size={14} className={open ? "rotate-180" : ""} />
       </button>
       {open && (
-        <ul className="flex flex-col divide-y divide-line rounded-[12px] border border-line bg-panel">
+        <ul className={rows}>
           {applied.notes.map((note, index) => <NoteCard key={note.id} editor={editor} note={note} n={index + 1} mode="result" outcome={outcomeOf(editor, note.id)} idPrefix="past-" />)}
           {applied.ask && <AskCard text={applied.ask.text.trim()} outcome={outcomeOf(editor, "n0")} idPrefix="past-" />}
         </ul>
@@ -207,7 +220,7 @@ export function NotesList({ editor, next, onOpenHelper }: { editor: ChatEditor; 
       {(count > 0 || afterResults) && (
         <div>
           <Title>{count === 0 ? `No notes for ${next} yet` : `${count} ${count === 1 ? "note" : "notes"} for ${next}`}</Title>
-          {count > 0 && <p className="mt-1 text-[13px] leading-5 text-muted">{`${editor.live.shown.size > 0 ? "Nothing is saved until you press Apply." : "Nothing changes until you press Apply."} ${phone ? "Tap a note to jump to its spot." : "Click a note to jump to its spot."}`}</p>}
+          {count > 0 && <p className="mt-0.5 text-[12px] leading-4 text-muted max-md:hidden">{`${editor.live.shown.size > 0 ? "Nothing is saved until you Apply." : "Nothing changes until you Apply."} Click a note to see its spot.`}</p>}
         </div>
       )}
       {count === 0 && !draft && (
@@ -220,11 +233,11 @@ export function NotesList({ editor, next, onOpenHelper }: { editor: ChatEditor; 
         </div>
       )}
       {count > 0 && (
-        <ul className="flex flex-col divide-y divide-line rounded-[12px] border border-line bg-panel">
+        <ul className={rows}>
           {notes.map((note, index) => <NoteCard key={note.id} editor={editor} note={note} n={index + 1} mode="list" />)}
         </ul>
       )}
-      <button id="notes-helper-open" type="button" onClick={onOpenHelper} className="group -ml-2 inline-flex min-h-11 items-center gap-1 self-start rounded-[10px] px-2 text-[13px] leading-5 font-medium text-muted outline-none hover:bg-stage hover:text-ink focus-visible:ring-2 focus-visible:ring-ink md:min-h-8">
+      <button id="notes-helper-open" type="button" onClick={onOpenHelper} className="group -ml-2 inline-flex min-h-11 items-center gap-1 self-start rounded-[8px] px-2 text-[13px] leading-5 font-medium text-muted outline-none hover:bg-stage hover:text-ink focus-visible:ring-2 focus-visible:ring-ink md:min-h-8">
         Not sure what you can change? Pick from a list<ChevronRight aria-hidden="true" size={14} className="transition-transform group-hover:translate-x-0.5" />
       </button>
     </section>
@@ -252,8 +265,8 @@ export function NotesMaking({ editor, next, percent, failure }: { editor: ChatEd
         <Title>{failure !== undefined ? `We couldn’t make ${next}` : `Making ${next}`}</Title>
         {failure !== undefined ? (
           <>
-            <p role="alert" className="rounded-[10px] bg-red-50 px-3.5 py-2.5 text-[14px] leading-5 text-red-700">{failureText(failure, next)} Your notes are still here.</p>
-            <div><button id="guide-retry" type="button" onClick={editor.restoreApplied} className="inline-flex h-11 items-center rounded-[10px] bg-ink px-4 text-[13px] font-medium text-white outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 md:h-9">Try again</button></div>
+            <p role="alert" className="rounded-[8px] bg-red-50 px-3.5 py-2.5 text-[14px] leading-5 text-red-700">{failureText(failure, next)} Your notes are still here.</p>
+            <div><button id="guide-retry" type="button" onClick={editor.restoreApplied} className="inline-flex h-11 items-center rounded-[8px] bg-ink px-4 text-[13px] font-medium text-white outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 md:h-9">Try again</button></div>
           </>
         ) : (
           <>
@@ -278,7 +291,7 @@ export function NotesMaking({ editor, next, percent, failure }: { editor: ChatEd
                 );
               })}
             </ol>
-            <ul className="flex flex-col divide-y divide-line rounded-[12px] border border-line bg-panel">
+            <ul className={rows}>
               {notes.map((note, index) => <NoteCard key={note.id} editor={editor} note={note} n={index + 1} mode="making" />)}
               {ask && <AskCard text={ask.text.trim()} editor={editor} />}
             </ul>

@@ -33,7 +33,7 @@ export const KIND_NAMES: Record<NoteKind, string> = {
   captions: "Captions", text: "Text on screen", zoom: "Zoom", cut: "Cut", music: "Music", sfx: "Sound effect", picture: "Picture", other: "Other",
 };
 export const KIND_DOTS: Record<NoteKind, string> = {
-  captions: "#0ea5e9", text: "#8b5cf6", zoom: "#f97316", cut: "#ef4444", music: "#14b8a6", sfx: "#eab308", picture: "#ec4899", other: "#a8a29e",
+  captions: "#0ea5e9", text: "#8b5cf6", zoom: "#f97316", cut: "#ef4444", music: "#14b8a6", sfx: "#ec4899", picture: "#6366f1", other: "#a8a29e",
 };
 export const ELEMENT_NAMES: Record<Element, string> = {
   card: "Text on screen", captions: "Captions", logo: "Your logo", topic: "Topic", speaker: "Your face", video: "Video",

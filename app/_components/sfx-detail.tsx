@@ -10,7 +10,7 @@ import type { ChatEditor } from "./use-chat-editor";
 const KINDS: { id: SfxKind; label: string }[] = [
   { id: "pop", label: "Pop" }, { id: "whoosh", label: "Whoosh" }, { id: "click", label: "Click" }, { id: "ding", label: "Ding" },
 ];
-const action = "inline-flex h-11 items-center gap-1.5 rounded-[10px] border border-line bg-panel px-3 text-[13px] font-medium outline-none enabled:hover:bg-stage focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-50 md:h-8 md:px-2.5";
+const action = "inline-flex h-11 items-center gap-1.5 rounded-[8px] border border-line bg-panel px-3 text-[13px] font-medium outline-none enabled:hover:bg-stage focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-50 md:h-8 md:px-2.5";
 
 // A sound effect of this version: play it, remove it, swap it or make it quieter (each one is a quick note), or add one at the playhead.
 export function SfxDetail({ editor }: { editor: ChatEditor }) {

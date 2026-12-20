@@ -47,17 +47,17 @@ export function EditTray({ editor, host, onApply, applying, next }: Props) {
   const word = count === 1 ? "note" : "notes";
 
   return createPortal(
-    <section id="edit-tray" aria-label="Your notes" className="mb-2 rounded-[14px] border border-line bg-panel py-1 pr-1 pl-1">
+    <section id="edit-tray" aria-label="Your notes" className="mb-2 rounded-[12px] border border-line bg-panel p-1">
       <div className="flex min-w-0 items-center gap-1">
-        <button id="edit-tray-summary" type="button" onClick={() => { editor.setTab("notes"); editor.go("notes"); }} className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 truncate rounded-[10px] px-2.5 text-left text-[13px] outline-none hover:bg-stage focus-visible:ring-2 focus-visible:ring-ink md:min-h-9">
+        <button id="edit-tray-summary" type="button" onClick={() => { editor.setTab("notes"); editor.go("notes"); }} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 truncate rounded-[8px] px-2 text-left text-[13px] outline-none hover:bg-stage focus-visible:ring-2 focus-visible:ring-ink md:min-h-9">
           <span aria-hidden="true" className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-note px-1 text-[11px] font-semibold text-stone-950 tabular-nums">{count}</span>
           <span className="font-medium"><span className="sr-only">{count} </span>{word}</span>
-          <span className="text-muted"> · {waiting ? <>queued<span className="max-md:hidden">, Apply when the final file is ready</span></> : allShown ? <>showing now<span className="max-md:hidden">, final file in about 40 s</span></> : <><span className="max-md:hidden">makes {next} in </span>{timeHintNotes(notes)}</>}</span>
+          <span className="truncate text-muted"> · {waiting ? <>queued<span className="max-md:hidden">, Apply when the final file is ready</span></> : allShown ? <>showing now<span className="max-md:hidden">, final file in about 40 s</span></> : <><span className="max-md:hidden">makes {next} in </span>{timeHintNotes(notes)}</>}</span>
         </button>
-        <button id="edit-tray-undo" type="button" onClick={editor.undo} disabled={disabled} title="Undo (⌘Z)" className="inline-flex h-11 items-center gap-1.5 rounded-[10px] px-2.5 text-[13px] font-medium text-muted outline-none enabled:hover:bg-stage enabled:hover:text-ink focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-50 md:h-9 max-md:hidden">
+        <button id="edit-tray-undo" type="button" onClick={editor.undo} disabled={disabled} title="Undo (⌘Z)" className="inline-flex h-11 items-center gap-1.5 rounded-[8px] px-2.5 text-[13px] font-medium text-muted outline-none enabled:hover:bg-stage enabled:hover:text-ink focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-50 md:h-9 md:px-2 max-md:hidden">
           <Undo2 aria-hidden="true" size={15} />Undo
         </button>
-        <button id="apply-edits" type="button" onClick={onApply} disabled={disabled || waiting} title={waiting ? "Apply when the final file is ready" : "Apply (⌘↵)"} className="inline-flex h-11 items-center gap-1 rounded-[10px] bg-brand px-4 text-[13px] font-semibold text-brand-ink outline-none enabled:hover:bg-brand-hover focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-panel disabled:opacity-50 md:h-9">
+        <button id="apply-edits" type="button" onClick={onApply} disabled={disabled || waiting} title={waiting ? "Apply when the final file is ready" : "Apply (⌘↵)"} className="inline-flex h-11 shrink-0 items-center gap-1 rounded-[8px] bg-brand px-3.5 text-[13px] font-semibold text-brand-ink outline-none enabled:hover:bg-brand-hover focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-panel disabled:opacity-50 md:h-9">
           Apply<span className="max-md:sr-only"> {count} {word}</span>
         </button>
       </div>

@@ -16,9 +16,9 @@ export type GuideTools = {
 // The small pieces every step of the guide is made of, so the steps look and read the same.
 
 // Sizes: 44px on a phone; 36px for the one primary action and 32px for the rest on a laptop. Radius 10 for every control.
-export const primaryButton = "inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-[10px] bg-ink px-4 text-[13px] font-medium text-white outline-none enabled:hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-panel disabled:opacity-40 md:h-9";
-export const quietButton = "inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border border-line bg-panel px-3 text-[13px] font-medium outline-none enabled:hover:bg-stage focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-50 md:h-8";
-export const choiceButton = "flex min-h-11 flex-1 items-center justify-center rounded-[10px] border px-3 py-2 text-center text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-50 md:min-h-9";
+export const primaryButton = "inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-[8px] bg-ink px-4 text-[13px] font-medium text-white outline-none enabled:hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-panel disabled:opacity-40 md:h-9";
+export const quietButton = "inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-[8px] border border-line bg-panel px-3 text-[13px] font-medium outline-none enabled:hover:bg-stage focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-50 md:h-8";
+export const choiceButton = "flex min-h-11 flex-1 items-center justify-center rounded-[8px] border px-3 py-2 text-center text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-50 md:min-h-9";
 
 // A step: its heading (the first thing a screen reader hears), a back button, and the parent's name above it.
 export function Step({ id, title, crumb, onBack, lead, children, label }: {
@@ -28,7 +28,7 @@ export function Step({ id, title, crumb, onBack, lead, children, label }: {
     <section id={id} aria-label={label ?? title} className="flex min-w-0 flex-col gap-3">
       <div className="flex items-center gap-2">
         {onBack && (
-          <button id="guide-back" type="button" onClick={onBack} aria-label={crumb ? `Back to ${crumb}` : "Back"} className="-ml-1.5 grid size-11 shrink-0 place-items-center rounded-[10px] text-muted outline-none hover:bg-stage hover:text-ink focus-visible:ring-2 focus-visible:ring-ink md:size-8">
+          <button id="guide-back" type="button" onClick={onBack} aria-label={crumb ? `Back to ${crumb}` : "Back"} className="-ml-1.5 grid size-11 shrink-0 place-items-center rounded-[8px] text-muted outline-none hover:bg-stage hover:text-ink focus-visible:ring-2 focus-visible:ring-ink md:size-8">
             <ArrowLeft aria-hidden="true" size={16} />
           </button>
         )}
@@ -45,7 +45,7 @@ export function Step({ id, title, crumb, onBack, lead, children, label }: {
 
 // The heading of a step. It takes the focus when the step opens. `plain` is for a copy that is only shown, never a step of its own.
 export function Title({ children, plain = false }: { children: ReactNode; plain?: boolean }) {
-  const style = "text-[17px] leading-6 font-semibold tracking-[-0.015em] outline-none";
+  const style = "text-[15px] leading-5 font-semibold tracking-[-0.01em] outline-none";
   return plain ? <h2 className={style}>{children}</h2> : <h2 id="guide-title" tabIndex={-1} className={style}>{children}</h2>;
 }
 
@@ -66,7 +66,7 @@ export function Problem({ children }: { children: ReactNode }) {
 // One row of a menu: a title with a line under it. Used for the options inside a card.
 export function Option({ id, title, line, onClick, disabled }: { id?: string; title: string; line?: string; onClick: () => void; disabled?: boolean }) {
   return (
-    <button id={id} type="button" disabled={disabled} onClick={onClick} className="group flex min-h-14 w-full items-center justify-between gap-3 rounded-[10px] border border-line bg-panel px-3.5 py-2.5 text-left outline-none hover:bg-stage focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-50 md:min-h-12">
+    <button id={id} type="button" disabled={disabled} onClick={onClick} className="group flex min-h-14 w-full items-center justify-between gap-3 rounded-[8px] border border-line bg-panel px-3.5 py-2.5 text-left outline-none hover:bg-stage focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-50 md:min-h-12">
       <span className="min-w-0">
         <span className="block text-[14px] leading-5 font-medium">{title}</span>
         {line && <span className="block text-[13px] leading-5 text-muted">{line}</span>}

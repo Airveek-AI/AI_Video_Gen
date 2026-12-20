@@ -69,7 +69,7 @@ function Restore({ tools }: { tools: GuideTools }) {
     <Step id="guide-cut-restore" title="Bring back a part I cut" crumb="Cut something out" onBack={editor.back}>
       <ul className="flex flex-col gap-2">
         {cuts.map((cut) => (
-          <li key={cut.id} className="flex min-h-14 items-center gap-3 rounded-[10px] border border-line bg-panel p-3">
+          <li key={cut.id} className="flex min-h-14 items-center gap-3 rounded-[8px] border border-line bg-panel p-3">
             <span className="w-9 shrink-0 text-[13px] text-muted tabular-nums">{clock(cut.at)}</span>
             <span className="min-w-0 flex-1 break-words text-[14px] leading-5">“{cut.text}”</span>
             <button id={`cut-restore-${cut.id}`} type="button" disabled={editor.readOnly} onClick={() => setProblem(editor.add({ op: "restore", words: cut.words }) ?? "")} className={quietButton}>Bring back</button>

@@ -2,24 +2,24 @@
 
 import { Pause, Play, RotateCcw, RotateCw, Volume2 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { videoDriver } from "../_lib/player-driver";
 import { clock as clockText, sceneAt } from "../_lib/timeline";
 import type { LiveStatus } from "./live-player";
 import { PlayerOutline } from "./player-outline";
 import { PlayerPins } from "./player-pins";
+import { TimelineLegend, usePhone } from "./timeline-strip";
 import { ToolToggle } from "./tool-toggle";
 import { useEditorTime, type ChatEditor } from "./use-chat-editor";
 
 // The live player (and its code) is fetched only when the editor opens on a laptop with a sandbox set up.
 const LivePlayer = dynamic(() => import("./live-player").then((module) => module.LivePlayer), { ssr: false });
 
-const transport = "grid size-8 shrink-0 place-items-center rounded-[10px] text-ink outline-none hover:bg-ink/[0.06] focus-visible:ring-2 focus-visible:ring-ink disabled:text-muted disabled:hover:bg-transparent max-md:size-11";
-// Laptop: the stage is the picture plus 12px around it; the picture is as tall as the editor's first row allows at 9:16 (its height
-// minus the stage padding and the 2.75rem controls row), never more than 40% of the row's width.
-// Phone: pinned, 28dvh tall.
-const frame = "relative aspect-[9/16] shrink-0 overflow-hidden rounded-[10px] bg-stone-200 max-md:h-[28dvh] md:w-[min(calc((100cqh_-_4.25rem)_*_0.5625),40cqw)]";
-const badge = "pointer-events-none absolute top-2 left-2 z-10 max-w-[calc(100%-1rem)] truncate rounded-[6px] bg-black/70 px-2 py-1 text-[12px] leading-4 font-medium text-white";
+const transport = "grid size-8 shrink-0 place-items-center rounded-[8px] text-muted outline-none hover:bg-stage hover:text-ink focus-visible:ring-2 focus-visible:ring-ink disabled:opacity-40 disabled:hover:bg-transparent max-md:size-11 max-md:text-ink";
+// Laptop: the picture sits in a well (the stage colour) that takes all the height the timeline leaves; it is as tall as the well
+// allows at 9:16 (minus 12px around it), never wider than the well. Phone: pinned, 28dvh tall.
+const frame = "relative aspect-[9/16] shrink-0 overflow-hidden rounded-[6px] bg-stone-200 shadow-[0_1px_2px_rgb(0_0_0/0.08),0_12px_32px_-12px_rgb(0_0_0/0.35)] max-md:h-[25dvh] max-md:rounded-[8px] md:h-[min(calc(100cqh-1.5rem),calc((100cqw-1.5rem)*1.7778))]";
+const badge = "pointer-events-none absolute top-2 left-2 z-10 max-w-[calc(100%-1rem)] truncate rounded-[4px] bg-black/70 px-2 py-1 text-[12px] leading-4 font-medium text-white";
 const SLOW_MS = 4000;
 
 type Connection = { saveData?: boolean; effectiveType?: string };
@@ -31,12 +31,35 @@ function preloadFor(light: boolean): "auto" | "metadata" {
   return "auto";
 }
 
-function Time({ editor }: { editor: ChatEditor }) {
-  const time = useEditorTime(editor);
+// The time as text, written straight to the element at most every 80 ms (and once more when it stops), so a playing video does
+// not re-render the player.
+function useClockText(editor: ChatEditor) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const { clock } = editor;
+  useLayoutEffect(() => {
+    let timer = 0;
+    let last = 0;
+    const write = () => {
+      timer = 0;
+      last = performance.now();
+      if (ref.current) ref.current.textContent = clockText(clock.get());
+    };
+    const schedule = () => { if (!timer) timer = window.setTimeout(write, Math.max(0, 80 - (performance.now() - last))); };
+    write();
+    const stop = clock.subscribe(schedule);
+    return () => { stop(); window.clearTimeout(timer); };
+  }, [clock]);
+  return ref;
+}
+
+// Laptop: "0:02" before the transport and "0:27" after it, as in a player; phone: "0:02 / 0:27" above it.
+function Time({ editor, part }: { editor: ChatEditor; part: "now" | "total" | "both" }) {
+  const now = useClockText(editor);
   const total = editor.timeline?.duration ?? editor.base?.resultSeconds ?? 0;
+  if (part === "total") return <p aria-hidden="true" className="w-11 shrink-0 text-[13px] leading-4 font-medium text-muted tabular-nums">{clockText(total)}</p>;
   return (
-    <p id="editor-time" role="timer" aria-label="Playback time" className="shrink-0 text-[12px] leading-4 font-medium text-muted tabular-nums max-md:text-[13px]">
-      <span className="text-ink">{clockText(time)}</span> / {clockText(total)}
+    <p id="editor-time" role="timer" aria-label="Playback time" className={`shrink-0 text-[13px] leading-4 font-medium text-muted tabular-nums ${part === "now" ? "w-11 text-right" : ""}`}>
+      <span ref={now} className="text-ink" /><span className={part === "now" ? "sr-only" : ""}> / {clockText(total)}</span>
     </p>
   );
 }
@@ -77,6 +100,7 @@ type Props = { editor: ChatEditor; note?: string; next: string };
 // The editor's own player: one native video (the light preview when there is one), no native controls, and a playhead the timeline can follow.
 export function EditorPlayer({ editor, note, next }: Props) {
   const { player, src, light, base, videoRef, bindDriver, startAt, consumeStart, seek } = editor;
+  const phone = usePhone();
   const [failedLink, setFailedLink] = useState<string | null>(null);
   // The link of the version being left stays in the element while the next one loads, so the element is never replaced.
   const [held, setHeld] = useState<string | null>(null);
@@ -229,7 +253,9 @@ export function EditorPlayer({ editor, note, next }: Props) {
     </>
   );
   return (
-    <div id="editor-player" className="flex min-w-0 flex-col items-center gap-1 rounded-[14px] bg-stage p-3 pb-1 md:h-full md:min-w-[17rem] max-md:flex-row max-md:items-stretch max-md:gap-3 max-md:rounded-none max-md:bg-transparent max-md:p-0">
+    <div id="editor-player" className="flex min-w-0 flex-col md:min-h-0 md:flex-1 max-md:flex-row max-md:items-stretch max-md:gap-3">
+      <div className="relative shrink-0 md:m-2 md:mb-0 md:min-h-0 md:flex-1 md:rounded-[8px] md:bg-stage md:[container-type:size]">
+      <div className="md:absolute md:inset-0 md:grid md:place-items-center">
       <div className={frame}>
         {liveOn ? (
           <>
@@ -275,7 +301,7 @@ export function EditorPlayer({ editor, note, next }: Props) {
                   void element.play().catch(() => undefined);
                   setBlocked(null);
                 }}
-                className="absolute inset-x-3 bottom-3 z-10 inline-flex h-11 items-center justify-center gap-2 rounded-[10px] bg-brand px-4 text-[14px] font-medium text-brand-ink shadow-[0_8px_24px_-8px_rgb(0_0_0/0.35)] hover:bg-brand-hover"
+                className="absolute inset-x-3 bottom-3 z-10 inline-flex h-11 items-center justify-center gap-2 rounded-[8px] bg-brand px-4 text-[14px] font-medium text-brand-ink shadow-[0_8px_24px_-8px_rgb(0_0_0/0.35)] hover:bg-brand-hover"
               >
                 <Play aria-hidden="true" size={18} />Play your change ({clockText(blocked)})
               </button>
@@ -288,7 +314,7 @@ export function EditorPlayer({ editor, note, next }: Props) {
                   if (videoRef.current) videoRef.current.muted = false;
                   setSoundOff(false);
                 }}
-                className="absolute right-2 bottom-2 z-10 inline-flex h-11 items-center gap-1.5 rounded-[10px] bg-black/75 px-3.5 text-[13px] font-medium text-white hover:bg-black"
+                className="absolute right-2 bottom-2 z-10 inline-flex h-11 items-center gap-1.5 rounded-[8px] bg-black/75 px-3.5 text-[13px] font-medium text-white hover:bg-black"
               >
                 <Volume2 aria-hidden="true" size={15} />Tap for sound
               </button>
@@ -299,22 +325,29 @@ export function EditorPlayer({ editor, note, next }: Props) {
             {unavailable ? (
               <div className="flex flex-col items-center gap-3">
                 <p role="alert" className="text-sm text-red-700">Couldn’t load your video.</p>
-                <button type="button" className="h-11 rounded-[10px] bg-panel px-4 text-[13px] font-medium hover:bg-line md:h-9" onClick={() => { reloads.current = { light: 0, full: 0 }; setFailedLink(null); player.renewLink(); }}>Try again</button>
+                <button type="button" className="h-11 rounded-[8px] bg-panel px-4 text-[13px] font-medium hover:bg-line md:h-9" onClick={() => { reloads.current = { light: 0, full: 0 }; setFailedLink(null); player.renewLink(); }}>Try again</button>
               </div>
             ) : <span className="sr-only" role="status">Loading the video</span>}
           </div>
         )}
       </div>
-      <div className="flex h-11 w-full min-w-0 shrink-0 items-center justify-between gap-2 max-md:h-auto max-md:flex-1 max-md:flex-col max-md:justify-center max-md:gap-3">
-        <div className="flex flex-1 justify-start max-md:order-last max-md:flex-none">{editor.status === "ready" && <ToolToggle editor={editor} />}</div>
-        <div className="flex items-center gap-0.5 max-md:gap-2">
-          <button id="editor-step-back" type="button" aria-label="Back 1 second" title="Back 1 second" className={transport} disabled={!ready} onClick={() => step(-1)}><RotateCcw aria-hidden="true" size={16} /></button>
-          <button id="editor-play" type="button" aria-label={editor.playing ? "Pause" : "Play"} title={editor.playing ? "Pause (Space)" : "Play (Space)"} className="grid size-9 shrink-0 place-items-center rounded-full bg-ink text-white outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-stage disabled:opacity-40 max-md:size-12" disabled={!ready} onClick={editor.toggle}>
-            {editor.playing ? <Pause aria-hidden="true" size={16} className="fill-current" /> : <Play aria-hidden="true" size={16} className="translate-x-px fill-current" />}
-          </button>
-          <button id="editor-step-forward" type="button" aria-label="Forward 1 second" title="Forward 1 second" className={transport} disabled={!ready} onClick={() => step(1)}><RotateCw aria-hidden="true" size={16} /></button>
+      </div>
+      </div>
+      {/* Laptop: tools left, "0:02 ⟲ ▶ ⟳ 0:27" centred under the picture, what the timeline marks mean right. Phone: a column beside the video. */}
+      <div className="grid h-12 w-full min-w-0 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 px-3 max-md:flex max-md:h-auto max-md:flex-1 max-md:flex-col max-md:justify-center max-md:gap-3 max-md:px-0">
+        <div className="flex min-w-0 justify-start max-md:order-last">{editor.status === "ready" && <ToolToggle editor={editor} />}</div>
+        <div className="flex items-center gap-1 max-md:flex-col max-md:gap-2">
+          {phone ? <Time editor={editor} part="both" /> : <Time editor={editor} part="now" />}
+          <div className="flex items-center gap-1 max-md:gap-2">
+            <button id="editor-step-back" type="button" aria-label="Back 1 second" title="Back 1 second (⇧←)" className={transport} disabled={!ready} onClick={() => step(-1)}><RotateCcw aria-hidden="true" size={15} /></button>
+            <button id="editor-play" type="button" aria-label={editor.playing ? "Pause" : "Play"} title={editor.playing ? "Pause (Space)" : "Play (Space)"} className="grid size-9 shrink-0 place-items-center rounded-full bg-ink text-white outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-panel disabled:opacity-40 max-md:size-12" disabled={!ready} onClick={editor.toggle}>
+              {editor.playing ? <Pause aria-hidden="true" size={15} className="fill-current" /> : <Play aria-hidden="true" size={15} className="translate-x-px fill-current" />}
+            </button>
+            <button id="editor-step-forward" type="button" aria-label="Forward 1 second" title="Forward 1 second (⇧→)" className={transport} disabled={!ready} onClick={() => step(1)}><RotateCw aria-hidden="true" size={15} /></button>
+          </div>
+          {!phone && <Time editor={editor} part="total" />}
         </div>
-        <div className="flex flex-1 justify-end max-md:order-first max-md:flex-none"><Time editor={editor} /></div>
+        <p className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-0.5 overflow-hidden text-[12px] leading-4 text-muted max-md:hidden"><TimelineLegend editor={editor} /></p>
       </div>
     </div>
   );

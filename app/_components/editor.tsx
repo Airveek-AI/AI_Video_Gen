@@ -304,6 +304,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
 
   function openEditSettings() {
     if (window.matchMedia("(width < 48rem)").matches) setModal("settings");
+    else if (inEditor) setRailsInEditor((rails) => ({ ...rails, settings: true }));
     else setSettingsPref(true);
   }
 
@@ -348,6 +349,10 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const [deleteError, setDeleteError] = useState("");
   const deleteOwner = useRef(accountId);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // The editor is a workspace: both rails start folded so it gets the whole window. The creator can still open them there.
+  const [railsInEditor, setRailsInEditor] = useState({ nav: false, settings: false });
+  const navCollapsed = inEditor ? !railsInEditor.nav : sidebarCollapsed;
+  const settingsShown = inEditor ? railsInEditor.settings : settingsOpen;
   const sidebarId = "sidebar-drawer";
   const [drawerClosing, setDrawerClosing] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(true);
@@ -818,13 +823,13 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   return (
     <div id="video-editor" ref={shell} className="relative flex h-dvh min-h-0 overflow-hidden [--dock-offset:calc(max(1rem,env(safe-area-inset-bottom))+var(--keyboard-inset,0px))]">
       {account && (
-        <aside id="sidebar" aria-label="Sidebar" className={`hidden shrink-0 border-r border-white/65 motion-safe:transition-[width] motion-safe:duration-300 md:block ${sidebarCollapsed ? "w-[53px]" : "w-[289px]"}`}>
-          <EditorSidebar scope="sidebar" brand={brand} email={account.email} name={profile.name} avatar={profile.avatar} onNewVideo={startNewVideo} loggingOut={loggingOut} onAccountAction={(action) => void accountAction(action)} collapsed={sidebarCollapsed} newVideoDisabled={uploading} chats={chats} videosStatus={list.status} selectedVideoId={selectedId} onSelectVideo={selectChat} onDeleteVideo={askDelete} onRetryVideos={list.refresh} onToggle={() => setSidebarCollapsed((collapsed) => !collapsed)}
+        <aside id="sidebar" aria-label="Sidebar" className={`hidden shrink-0 border-r border-white/65 motion-safe:transition-[width] motion-safe:duration-300 md:block ${navCollapsed ? "w-[53px]" : "w-[289px]"}${inEditor && editorDark ? " editor-dark" : ""}`}>
+          <EditorSidebar scope="sidebar" brand={brand} email={account.email} name={profile.name} avatar={profile.avatar} onNewVideo={startNewVideo} loggingOut={loggingOut} onAccountAction={(action) => void accountAction(action)} collapsed={navCollapsed} newVideoDisabled={uploading} chats={chats} videosStatus={list.status} selectedVideoId={selectedId} onSelectVideo={selectChat} onDeleteVideo={askDelete} onRetryVideos={list.refresh} onToggle={() => (inEditor ? setRailsInEditor((rails) => ({ ...rails, nav: !rails.nav })) : setSidebarCollapsed((collapsed) => !collapsed))}
             exploreActive={onExplore} teamLink={team.role !== null} teamActive={onTeam} sharedChats={sharedChats} onShareVideo={shareChat} onUnshareVideo={askUnshare} />
         </aside>
       )}
       <div className={`relative flex min-h-0 min-w-0 flex-1 flex-col${inEditor ? ` editor-ui${editorDark ? " editor-dark" : ""}` : ""}`}>
-        <header id="editor-header" className={`relative z-30 flex shrink-0 items-center justify-between gap-2 pr-4 pl-[18px] md:px-5${inEditor ? " h-12 max-md:hidden" : " h-16"}`}>
+        <header id="editor-header" className={`relative z-30 flex shrink-0 items-center justify-between gap-2 pr-4 pl-[18px] md:px-5${inEditor ? " pointer-events-none h-12 max-md:hidden md:absolute md:top-0 md:right-0 md:pr-3 [&>*]:pointer-events-auto" : " h-16"}`}>
           {signedIn ? <>
             <div className="flex items-center gap-2 md:hidden">
               <button id="editor-open-sidebar" type="button" aria-label="Open sidebar" aria-haspopup="dialog" aria-expanded={modal === "sidebar"} aria-controls={modal === "sidebar" ? sidebarId : undefined} onClick={openDrawer} className="-ml-2 grid size-9 place-items-center rounded-full text-stone-500 hover:bg-stone-200">
@@ -868,7 +873,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
             <TeamTemplates role={team.role} roleReady={team.ready} active={active} />
           ) : (
           <div id="editor-main" role={active ? "main" : undefined} aria-labelledby={active && !inEditor ? (inChat ? "chat-heading" : "start-title") : undefined} aria-label={active && inEditor ? "Video editor" : undefined}
-            className={`relative mx-auto flex w-full ${inEditor ? "min-h-0 max-w-[1120px] flex-1 px-3 pt-1 md:px-4 md:pt-0" : `max-w-[800px] shrink-0 px-4 ${inChat ? "pt-6 pb-8 md:pt-10" : "pt-6 md:pt-[14vh]"}`} flex-col`}>
+            className={`relative mx-auto flex w-full ${inEditor ? "min-h-0 flex-1 px-3 pt-1 md:pt-0 md:pb-3" : `max-w-[800px] shrink-0 px-4 ${inChat ? "pt-6 pb-8 md:pt-10" : "pt-6 md:pt-[14vh]"}`} flex-col`}>
             {inEditor ? (
               <ChatEditor editor={editor} progress={editorProgress} notice={editor.guide === "making" ? undefined : failedChange?.error ?? undefined} announce={announce}
                 next={nextLabel} percent={changePercent} failure={failedChange ? failedChange.error ?? "Please try again." : undefined}
@@ -896,7 +901,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
           </div>
           )}
           {!offHome && <Suspense fallback={null}><StyleSourceReader onFound={applyStyleSource} /><EditParamReader onFound={editorSync} /></Suspense>}
-          <div ref={composerDock} id="composer-dock" className={`${offHome ? "hidden " : ""}${inEditor ? "relative z-20 mx-auto w-full max-w-[1120px] shrink-0 px-3 pt-2 pb-1 md:px-4 md:pt-3 md:pb-4" : `fixed right-4 bottom-(--dock-offset) left-[18px] z-20 md:right-auto md:left-auto md:mx-auto md:w-full md:max-w-[800px] md:px-4 ${inChat ? "max-md:before:absolute max-md:before:-inset-x-5 max-md:before:top-6 max-md:before:-bottom-10 max-md:before:-z-10 max-md:before:bg-canvas max-md:before:content-[''] md:shadow-[0_12px_0_var(--color-canvas)] md:sticky md:bottom-0 md:mt-auto md:pt-2 md:pb-4 md:bg-canvas md:before:absolute md:before:inset-x-0 md:before:bottom-full md:before:h-6 md:before:bg-linear-to-t md:before:from-canvas md:before:to-transparent md:before:content-['']" : "md:static md:z-auto md:pt-7"}`}`}>
+          <div ref={composerDock} id="composer-dock" className={`${offHome ? "hidden " : ""}${inEditor ? "relative z-20 mx-auto w-full shrink-0 px-3 pt-2 pb-1 md:absolute md:right-[calc(0.75rem+1px)] md:bottom-[calc(0.75rem+1px)] md:w-[calc(var(--editor-panel-w)-2px)] md:px-2 md:pt-2 md:pb-2" : `fixed right-4 bottom-(--dock-offset) left-[18px] z-20 md:right-auto md:left-auto md:mx-auto md:w-full md:max-w-[800px] md:px-4 ${inChat ? "max-md:before:absolute max-md:before:-inset-x-5 max-md:before:top-6 max-md:before:-bottom-10 max-md:before:-z-10 max-md:before:bg-canvas max-md:before:content-[''] md:shadow-[0_12px_0_var(--color-canvas)] md:sticky md:bottom-0 md:mt-auto md:pt-2 md:pb-4 md:bg-canvas md:before:absolute md:before:inset-x-0 md:before:bottom-full md:before:h-6 md:before:bg-linear-to-t md:before:from-canvas md:before:to-transparent md:before:content-['']" : "md:static md:z-auto md:pt-7"}`}`}>
             {/* The tray row sits in the dock, so it stays pinned right above the chat box. */}
             {inEditor && <div id="edit-tray-host" ref={setTrayHost} />}
             {/* While the files are sent, the draft is already in the conversation. It comes back if the upload fails. */}
@@ -919,16 +924,16 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
         {!signedIn && tutorialOpen && !offHome && <Tutorial onOpen={() => setModal("tutorial")} onDismiss={() => setTutorialOpen(false)} />}
       </div>
       {account && !offHome && (
-        <aside id="edit-settings-sidebar" aria-label="Edit settings" className={`hidden shrink-0 overflow-hidden border-l border-white/65 bg-surface motion-safe:transition-[width] motion-safe:duration-300 md:block ${settingsOpen ? "w-[280px]" : "w-[53px]"}`}>
+        <aside id="edit-settings-sidebar" aria-label="Edit settings" className={`hidden shrink-0 overflow-hidden border-l border-white/65 bg-surface motion-safe:transition-[width] motion-safe:duration-300 md:block ${settingsShown ? "w-[280px]" : "w-[53px]"}${inEditor && editorDark ? " editor-dark" : ""}`}>
           <div className="flex h-full min-h-0 flex-col px-2 py-2">
             <div className="flex h-9 shrink-0 items-center justify-between">
-              {settingsOpen && <h2 className="pl-2 text-sm font-medium">Edit settings</h2>}
-              <button id="toggle-edit-settings" type="button" aria-label={settingsOpen ? "Hide edit settings" : "Show edit settings"} title={settingsOpen ? "Hide edit settings" : "Show edit settings"} aria-expanded={settingsOpen} aria-controls="edit-settings"
-                onClick={() => setSettingsPref(!settingsOpen)} className="grid size-9 shrink-0 place-items-center rounded-full text-stone-500 transition-colors hover:bg-stone-200">
-                {settingsOpen ? <PanelRight aria-hidden="true" size={16} /> : <SlidersHorizontal aria-hidden="true" size={16} />}
+              {settingsShown && <h2 className="pl-2 text-sm font-medium">Edit settings</h2>}
+              <button id="toggle-edit-settings" type="button" aria-label={settingsShown ? "Hide edit settings" : "Show edit settings"} title={settingsShown ? "Hide edit settings" : "Show edit settings"} aria-expanded={settingsShown} aria-controls="edit-settings"
+                onClick={() => (inEditor ? setRailsInEditor((rails) => ({ ...rails, settings: !settingsShown })) : setSettingsPref(!settingsShown))} className="grid size-9 shrink-0 place-items-center rounded-full text-stone-500 transition-colors hover:bg-stone-200">
+                {settingsShown ? <PanelRight aria-hidden="true" size={16} /> : <SlidersHorizontal aria-hidden="true" size={16} />}
               </button>
             </div>
-            {settingsOpen && (
+            {settingsShown && (
               <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pt-2 pb-2">
                 <EditSettingsPanel scope="side" state={editSettings} styleLabel={style?.label ?? null} onChooseStyle={() => setModal("styles")} />
               </div>

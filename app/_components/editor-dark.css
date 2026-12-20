@@ -1,27 +1,38 @@
-/* The editor's look. `.editor-ui` is the editor's column (the editor, its notes bar and the chat box under it): secondary text is a
-   shade darker there, so it stays above 4.5:1 on the stage tint too. */
+/* The editor's look. `.editor-ui` is the editor's column (the editor, its notes bar and the chat box under it). In the editor
+   the page is a workspace: a quieter canvas around a white stage card and notes panel, and the panel's width is shared with
+   the dock (notes bar + chat box) that sits at the panel's foot on a laptop. */
 .editor-ui {
+  --color-canvas: #f3f2ef;
+  --color-stage: #ecebe8;
+  --color-line: #e4e2de;
   --color-muted: #67645e;
+  --editor-panel-w: clamp(344px, 27vw, 420px);
+  background: var(--color-canvas);
+}
+/* On a laptop the page's header (only Upgrade, in the editor) floats over the right end of the editor's bar. */
+@media (width >= 48rem) {
+  .editor-ui { --editor-bar-end: 7.5rem; }
 }
 
 /* The optional dark look. Every colour in the editor is a theme variable, so the column only has to redefine them; a few
-   classes that cannot follow the variables are set by hand. It covers the whole column, so nothing light is left under it. */
+   classes that cannot follow the variables are set by hand. It covers the whole column and the two rails beside it. */
 .editor-dark {
   color-scheme: dark;
-  --color-canvas: #121110;
-  --color-ink: #f3f1ee;
-  --color-muted: #a8a39b;
-  --color-surface: #23211e;
-  --color-stage: #1d1c19;
-  --color-panel: #1a1917;
-  --color-line: #33302c;
+  --color-canvas: #121211;
+  --color-ink: #f2f0ed;
+  --color-muted: #a29d95;
+  --color-surface: #1b1a19;
+  --color-stage: #0b0b0a;
+  --color-panel: #1b1a19;
+  --color-raised: #2e2c2a;
+  --color-line: #2c2a28;
   --color-note: #f5b53d;
-  --color-stone-50: #1d1c19;
-  --color-stone-100: #23211e;
-  --color-stone-200: #2c2a26;
-  --color-stone-300: #45423c;
-  --color-stone-400: #5c5851;
-  --color-stone-500: #a8a39b;
+  --color-stone-50: #1d1c1a;
+  --color-stone-100: #232220;
+  --color-stone-200: #2c2a28;
+  --color-stone-300: #45423e;
+  --color-stone-400: #5c5853;
+  --color-stone-500: #a29d95;
   --color-stone-600: #c9c5bf;
   --color-stone-700: #e2dfda;
   --color-stone-800: #ece9e5;
@@ -41,6 +52,7 @@
   background: var(--color-canvas);
   color: var(--color-ink);
 }
+aside.editor-dark { border-color: var(--color-line); }
 .editor-dark .bg-white,
 .editor-dark .hover\:bg-white:hover { background-color: var(--color-panel); }
 .editor-dark .hover\:bg-line:hover { background-color: var(--color-line); }
@@ -48,6 +60,42 @@
 .editor-dark [class~="bg-ink"]:not([aria-pressed="false"]) { color: var(--color-canvas) !important; }
 /* Brand-ink text on a dark card is light; on a brand-coloured button it stays dark. */
 .editor-dark .text-brand-ink:not([class*="bg-brand"]) { color: #bef264; }
+
+/* One hue per kind of thing, the same on the timeline lane and on a note's type tag. Grey when it has none. */
+.lane-clip, .kind-tag { --hue: #a8a29e; }
+.hue-text { --hue: #8b5cf6; }
+.hue-captions { --hue: #0ea5e9; }
+.hue-sfx { --hue: #ec4899; }
+.hue-music { --hue: #14b8a6; }
+
+/* A clip on a timeline lane: a tint of its lane's hue with a firmer edge. Selected = an ink ring; a note waiting on it = an
+   amber bar along its foot (both drawn with box-shadow so they stack). */
+.lane-clip {
+  background: color-mix(in oklab, var(--hue) 13%, var(--color-panel));
+  border: 1px solid color-mix(in oklab, var(--hue) 42%, var(--color-panel));
+  color: color-mix(in oklab, var(--hue) 42%, var(--color-ink));
+}
+.lane-clip:hover { border-color: color-mix(in oklab, var(--hue) 75%, var(--color-panel)); }
+.editor-dark .lane-clip {
+  background: color-mix(in oklab, var(--hue) 24%, var(--color-panel));
+  border-color: color-mix(in oklab, var(--hue) 52%, var(--color-panel));
+  color: color-mix(in oklab, var(--hue) 22%, var(--color-ink));
+}
+.editor-dark .lane-clip:hover { border-color: color-mix(in oklab, var(--hue) 85%, var(--color-panel)); }
+.lane-clip[aria-pressed="true"] { border-color: var(--color-ink); box-shadow: 0 0 0 1px var(--color-ink); }
+.lane-clip[data-pending] { box-shadow: inset 0 -2px 0 var(--color-note); }
+.lane-clip[aria-pressed="true"][data-pending] { box-shadow: 0 0 0 1px var(--color-ink), inset 0 -2px 0 var(--color-note); }
+.lane-clip[data-glow] { border-color: var(--color-lime-600); box-shadow: 0 0 0 1px var(--color-lime-600); }
+
+/* A note's type, as a small tinted tag. */
+.kind-tag {
+  background: color-mix(in oklab, var(--hue, #a8a29e) 14%, transparent);
+  color: color-mix(in oklab, var(--hue, #a8a29e) 62%, var(--color-ink));
+}
+.editor-dark .kind-tag {
+  background: color-mix(in oklab, var(--hue, #a8a29e) 22%, transparent);
+  color: color-mix(in oklab, var(--hue, #a8a29e) 50%, var(--color-ink));
+}
 
 /* The notes bar and the chat box read as one card when nothing sits between them: the bar is the card's top row. */
 .editor-ui #composer-dock:has(#edit-tray):not(:has(#selection-chip, #change-target-chip)) #edit-tray {

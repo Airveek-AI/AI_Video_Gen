@@ -35,7 +35,7 @@ export function GuideHome({ editor, waitingFor }: { editor: ChatEditor; waitingF
           <p className="mt-1 text-[13px] leading-5 text-muted max-md:hidden">Pick one. We’ll show you only what you need.</p>
         )}
       </div>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="flex flex-col gap-1.5">
         {cards.map((card) => (
           <button
             key={card.id}
@@ -47,13 +47,14 @@ export function GuideHome({ editor, waitingFor }: { editor: ChatEditor; waitingF
             onPointerLeave={() => editor.setGlow([])}
             onFocus={() => editor.setGlow(card.lanes)}
             onBlur={() => editor.setGlow([])}
-            className="group flex min-h-14 min-w-0 items-start gap-3 rounded-[12px] border border-line bg-panel p-3 text-left outline-none enabled:hover:border-stone-300 enabled:hover:bg-stage/50 focus-visible:ring-2 focus-visible:ring-ink md:min-h-[4.25rem]"
+            className="group flex min-h-14 min-w-0 items-center gap-3 rounded-[8px] border border-line bg-panel px-3 py-2.5 text-left outline-none enabled:hover:border-stone-300 enabled:hover:bg-stage/50 focus-visible:ring-2 focus-visible:ring-ink"
           >
             <span className="grid size-8 shrink-0 place-items-center rounded-[8px] bg-stage text-ink">{icons[card.id]}</span>
-            <span className="min-w-0 pt-px">
+            <span className="min-w-0 flex-1">
               <span className="block text-[14px] leading-5 font-medium">{card.title}</span>
-              <span className="block text-[12px] leading-4 text-muted max-md:line-clamp-2">{card.line}</span>
+              <span className="block truncate text-[12px] leading-4 text-muted">{card.line}</span>
             </span>
+            <ChevronRight aria-hidden="true" size={15} className="shrink-0 text-muted group-hover:text-ink" />
           </button>
         ))}
       </div>

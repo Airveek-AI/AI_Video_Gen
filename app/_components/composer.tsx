@@ -169,7 +169,7 @@ export function Composer({
   );
   const addMenu = (
     <Menu
-      id="composer-add" label="Add files or a style" triggerClass={inEditor ? "grid size-11 shrink-0 place-items-center rounded-[10px] text-muted hover:bg-stage hover:text-ink aria-expanded:bg-stage disabled:pointer-events-none disabled:opacity-50 md:size-9" : "grid size-9 shrink-0 place-items-center rounded-full hover:bg-surface aria-expanded:bg-surface disabled:pointer-events-none disabled:opacity-50"} disabled={locked}
+      id="composer-add" label="Add files or a style" triggerClass={inEditor ? "grid size-11 shrink-0 place-items-center rounded-[8px] text-muted hover:bg-stage hover:text-ink aria-expanded:bg-stage disabled:pointer-events-none disabled:opacity-50 md:size-9" : "grid size-9 shrink-0 place-items-center rounded-full hover:bg-surface aria-expanded:bg-surface disabled:pointer-events-none disabled:opacity-50"} disabled={locked}
       trigger={<Plus aria-hidden="true" size={18} />}
       items={[
         { id: "attach-files", label: "Add files", icon: Film, onSelect: onChooseFiles },
@@ -184,7 +184,7 @@ export function Composer({
         <Square aria-hidden="true" size={12} className="fill-white text-white" />
       </button>
     ) : (
-      <button id="send-prompt" type="submit" title={inEditor ? "Ask AI (↵)" : undefined} className={`${changeMode ? "ml-auto " : ""}${inEditor ? "grid size-11 shrink-0 place-items-center rounded-[10px] bg-ink text-white enabled:hover:opacity-90 disabled:cursor-not-allowed disabled:bg-stage disabled:text-muted md:size-9" : "grid h-9 size-9 shrink-0 place-items-center rounded-full bg-brand text-brand-ink enabled:hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-surface disabled:text-[#a1a09b]"}`} disabled={!hasContent || locked || (busy !== null && files.length === 0)} aria-label="Send"><ArrowUp aria-hidden="true" size={18} /></button>
+      <button id="send-prompt" type="submit" title={inEditor ? "Ask AI (↵)" : undefined} className={`${changeMode ? "ml-auto " : ""}${inEditor ? "grid size-11 shrink-0 place-items-center rounded-[8px] bg-ink text-white enabled:hover:opacity-90 disabled:cursor-not-allowed disabled:bg-stage disabled:text-muted md:size-9" : "grid h-9 size-9 shrink-0 place-items-center rounded-full bg-brand text-brand-ink enabled:hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-surface disabled:text-[#a1a09b]"}`} disabled={!hasContent || locked || (busy !== null && files.length === 0)} aria-label="Send"><ArrowUp aria-hidden="true" size={18} /></button>
     )
   );
 
@@ -213,7 +213,7 @@ export function Composer({
       <form
         id="prompt-form"
         aria-label="Video prompt"
-        className={`relative flex w-full flex-col overflow-clip border border-line ${inEditor ? "rounded-[14px] bg-panel focus-within:border-stone-400" : "rounded-[28px] bg-white shadow-[0_4px_24px_-6px_#0000001a] focus-within:border-stone-300"} ${dragging ? "outline-2 outline-offset-2 outline-dashed outline-brand-ink" : ""}`}
+        className={`relative flex w-full flex-col overflow-clip border border-line ${inEditor ? "rounded-[12px] bg-panel focus-within:border-stone-400" : "rounded-[28px] bg-white shadow-[0_4px_24px_-6px_#0000001a] focus-within:border-stone-300"} ${dragging ? "outline-2 outline-offset-2 outline-dashed outline-brand-ink" : ""}`}
         onSubmit={submit}
         onDragOver={(event) => {
           if (locked || !event.dataTransfer.types.includes("Files")) return;

@@ -16,12 +16,12 @@ export function GuideAsk({ editor, ask }: Pick<GuideTools, "editor" | "ask">) {
         <Option id="guide-ask-whole" title="The whole video" onClick={() => { setMode("whole"); editor.clearSelection(); ask(); }} />
       </div>
       {mode === "part" && (
-        <p className="flex items-start gap-2 rounded-[10px] bg-stage p-3 text-[14px] leading-5"><MessageSquare aria-hidden="true" size={15} className="mt-0.5 shrink-0" />Tap a block on the timeline, then tell the AI what to change.</p>
+        <p className="flex items-start gap-2 rounded-[8px] bg-stage p-3 text-[14px] leading-5"><MessageSquare aria-hidden="true" size={15} className="mt-0.5 shrink-0" />Tap a block on the timeline, then tell the AI what to change.</p>
       )}
       {mode === "whole" && (
         <div className="flex flex-wrap gap-2">
           {WHOLE.map((text) => (
-            <button key={text} type="button" onClick={() => ask(text)} className="inline-flex min-h-11 items-center gap-1.5 rounded-[10px] border border-line bg-panel px-3.5 text-[13px] hover:bg-stage md:min-h-9"><Sparkles aria-hidden="true" size={13} />{text}</button>
+            <button key={text} type="button" onClick={() => ask(text)} className="inline-flex min-h-11 items-center gap-1.5 rounded-[8px] border border-line bg-panel px-3.5 text-[13px] hover:bg-stage md:min-h-9"><Sparkles aria-hidden="true" size={13} />{text}</button>
           ))}
         </div>
       )}

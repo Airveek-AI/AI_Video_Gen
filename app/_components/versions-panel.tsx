@@ -8,7 +8,7 @@ import { Title } from "./guide-parts";
 
 export type VersionEntry = { video: Video; number: number };
 
-const action = "inline-flex h-11 items-center gap-1.5 rounded-[10px] border border-line bg-panel px-3 text-[13px] font-medium outline-none hover:bg-stage focus-visible:ring-2 focus-visible:ring-ink md:h-8 md:px-2.5";
+const action = "inline-flex h-11 items-center gap-1.5 rounded-[8px] border border-line bg-panel px-3 text-[13px] font-medium outline-none hover:bg-stage focus-visible:ring-2 focus-visible:ring-ink md:h-8 md:px-2.5";
 
 // "2 min ago", "3 h ago", "Dec 18".
 export function ago(iso: string, now = Date.now()): string {
@@ -40,18 +40,17 @@ export function VersionsPanel({ versions, baseId, onOpenVersion, onPlayBase }: {
   return (
     <section id="versions-panel" aria-label="Versions" className="flex min-w-0 flex-col gap-3">
       <Title>{versions.length === 1 ? "1 version" : `${versions.length} versions`}</Title>
-      <ol className="flex flex-col divide-y divide-line rounded-[12px] border border-line bg-panel">
+      <ol className="-mx-2 flex flex-col gap-0.5">
         {versions.map(({ video, number }) => {
           const current = video.id === baseId;
           return (
-            <li key={video.id} id={`version-row-${number}`} className={`relative flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 first:rounded-t-[11px] last:rounded-b-[11px] ${current ? "bg-stage" : ""}`}>
-              {current && <span aria-hidden="true" className="absolute inset-y-2.5 left-0 w-0.5 rounded-full bg-ink" />}
+            <li key={video.id} id={`version-row-${number}`} className={`relative flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-[8px] px-2 py-2.5 ${current ? "bg-stage shadow-[inset_2px_0_0_var(--color-ink)]" : "hover:bg-stage/60"}`}>
               <div className="flex min-w-0 flex-1 basis-56 items-center gap-3">
-                <span aria-hidden="true" className="grid h-12 w-[27px] shrink-0 place-items-center rounded-[5px] bg-stone-200 text-[11px] font-semibold text-stone-600 tabular-nums">v{number}</span>
+                <span aria-hidden="true" className="grid h-12 w-[27px] shrink-0 place-items-center rounded-[4px] bg-stage text-[11px] font-semibold text-muted tabular-nums ring-1 ring-line ring-inset">v{number}</span>
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="flex flex-wrap items-center gap-2 text-[14px] leading-5 font-medium">
                     <span className="min-w-0 break-words">{versionTitle(`v${number}`, video)}</span>
-                    {current && <span className="inline-flex h-5 items-center rounded-[5px] bg-ink px-1.5 text-[11px] font-medium text-white">Now editing</span>}
+                    {current && <span className="inline-flex h-5 items-center rounded-[4px] bg-ink px-1.5 text-[11px] font-medium text-white">Now editing</span>}
                   </span>
                   <span className="text-[12px] leading-4 text-muted">{versionLine(video, ago(video.createdAt, now))}</span>
                   <span className="sr-only">{versionName(video)}</span>

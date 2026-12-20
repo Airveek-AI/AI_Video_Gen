@@ -147,7 +147,7 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
   const panelNode = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {status === "error" && (
-        <Message id="editor-error" title="Couldn’t load the timeline" icon={CircleAlert} action={<button id="editor-retry" type="button" onClick={editor.retry} className="h-11 rounded-[10px] bg-ink px-4 text-[13px] font-medium text-white hover:opacity-90 md:h-9">Try again</button>}>
+        <Message id="editor-error" title="Couldn’t load the timeline" icon={CircleAlert} action={<button id="editor-retry" type="button" onClick={editor.retry} className="h-11 rounded-[8px] bg-ink px-4 text-[13px] font-medium text-white hover:opacity-90 md:h-9">Try again</button>}>
           <span role="alert">{editor.error || "Check your connection, then try again."}</span>
         </Message>
       )}
@@ -169,27 +169,27 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
   );
   const timelineNode = status === "loading" ? null : showTimeline && <TimelineStrip editor={editor} />;
 
-  const iconButton = "grid size-8 shrink-0 place-items-center rounded-[10px] text-muted outline-none hover:bg-stage hover:text-ink focus-visible:ring-2 focus-visible:ring-ink max-md:size-11";
+  const iconButton = "grid size-8 shrink-0 place-items-center rounded-[8px] text-muted outline-none hover:bg-stage hover:text-ink focus-visible:ring-2 focus-visible:ring-ink max-md:size-11";
   const title = editor.base ? versionTitle(editor.label, editor.base) : editor.label;
 
   return (
-    <section id="chat-editor" aria-label="Video editor" aria-busy={making || undefined} className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-2 motion-safe:animate-[chat-enter_220ms_ease-out_both] md:gap-3">
-      <div id="editor-bar" className="flex h-11 min-w-0 shrink-0 items-center gap-2 md:h-10">
-        <button id="editor-close" type="button" onClick={editor.close} className="-ml-2 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] px-2 text-[13px] font-medium text-muted outline-none hover:bg-stage hover:text-ink focus-visible:ring-2 focus-visible:ring-ink max-md:-ml-3 max-md:size-11 max-md:justify-center max-md:px-0">
+    <section id="chat-editor" aria-label="Video editor" aria-busy={making || undefined} className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-2 motion-safe:animate-[chat-enter_220ms_ease-out_both] md:gap-0">
+      <div id="editor-bar" className="flex h-11 min-w-0 shrink-0 items-center gap-2 md:h-12 md:pr-(--editor-bar-end)">
+        <button id="editor-close" type="button" onClick={editor.close} className="-ml-2 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] px-2 text-[13px] font-medium text-muted outline-none hover:bg-panel hover:text-ink focus-visible:ring-2 focus-visible:ring-ink max-md:-ml-3 max-md:size-11 max-md:justify-center max-md:px-0">
           <ArrowLeft aria-hidden="true" size={16} /><span className="max-md:sr-only">Back to chat</span>
         </button>
         <span aria-hidden="true" className="h-4 w-px shrink-0 bg-line max-md:hidden" />
         <p className="flex min-w-0 items-baseline gap-2 text-[15px] leading-5 font-semibold tracking-[-0.01em] md:pl-1">
           {editor.base?.title && <span className="min-w-0 max-w-[22rem] truncate font-medium text-muted max-md:hidden">{editor.base.title}<span aria-hidden="true" className="px-2 text-stone-300">/</span></span>}
           <span className="shrink-0 truncate"><span className="sr-only">Editing </span>{title}</span>
-          {timeline && <span className="shrink-0 text-[13px] font-medium text-muted tabular-nums">{clockText(timeline.duration)}</span>}
+          {timeline && <span className="shrink-0 text-[12px] font-medium text-muted tabular-nums">{clockText(timeline.duration)}</span>}
         </p>
         <p id="editor-status" role="status" className="ml-auto flex min-w-0 items-center gap-2 truncate text-[13px] text-muted">
           {making && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-lime-600 motion-safe:animate-pulse" />}
           <span className={`truncate ${!making && announce && !offline ? "font-medium text-ink" : ""}`}>{statusText || announce || ""}</span>
         </p>
         {finalFile && (
-          <p id="final-file-status" role="status" className={`inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[6px] px-2 text-[12px] font-medium ${finalFile === "ready" ? "bg-lime-100 text-lime-800" : "bg-stage text-muted"}`}>
+          <p id="final-file-status" role="status" className={`inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[4px] px-2 text-[12px] font-medium ${finalFile === "ready" ? "bg-lime-100 text-lime-800" : "bg-stage text-muted"}`}>
             {finalFile === "ready" ? <Check aria-hidden="true" size={12} /> : <LoaderCircle aria-hidden="true" size={12} className="motion-safe:animate-spin" />}
             {finalFile === "ready" ? "Final file ready" : "Making the final file…"}
           </p>
@@ -201,11 +201,11 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
           aria-label="Dark look"
           title={dark ? "Switch to the light look" : "Switch to the dark look"}
           onClick={() => setEditorDark(!dark)}
-          className={`${iconButton} max-md:-mr-2`}
+          className={`${iconButton} hover:bg-panel max-md:-mr-2`}
         >{dark ? <Sun aria-hidden="true" size={16} /> : <Moon aria-hidden="true" size={16} />}</button>
       </div>
 
-      {notice && <p role="alert" className="shrink-0 rounded-[10px] bg-red-50 px-4 py-2 text-[13px] leading-5 text-red-700">{notice}</p>}
+      {notice && <p role="alert" className="mb-2 shrink-0 rounded-[8px] bg-red-50 px-4 py-2 text-[13px] leading-5 text-red-700">{notice}</p>}
 
       {phone ? (
         <>
@@ -214,17 +214,15 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
           {panelNode}
         </>
       ) : (
-        <>
-          {/* Row 1: the player on its stage (as tall as the row allows, never cut) and the panel, which scrolls by itself. */}
-          <div id="editor-row" className="relative min-h-0 flex-1 [container-type:size]">
-            <div className="grid size-full min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-3">
-              <div className="min-h-0"><EditorPlayer editor={editor} note={note} next={next} /></div>
-              <div id="editor-panel" className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[14px] border border-line bg-panel">{panelNode}</div>
-            </div>
+        // The workspace: the stage card (picture, transport, timeline) and the notes panel, whose foot holds the dock (the notes bar
+        // and the chat box, placed by the page over the panel's bottom padding).
+        <div id="editor-row" className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_var(--editor-panel-w)] gap-3">
+          <div id="editor-stage" className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[12px] border border-line bg-panel">
+            <EditorPlayer editor={editor} note={note} next={next} />
+            {timelineNode && <div className="shrink-0">{timelineNode}</div>}
           </div>
-          {/* Row 2: the timeline, compact. */}
-          {timelineNode && <div className="shrink-0">{timelineNode}</div>}
-        </>
+          <div id="editor-panel" className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[12px] border border-line bg-panel pb-(--composer-height)">{panelNode}</div>
+        </div>
       )}
       {status === "ready" && <EditTray editor={editor} host={trayHost} onApply={onApply} applying={applying} next={next} />}
     </section>

@@ -45,7 +45,7 @@ function FixControl({ tools, a, b }: { tools: GuideTools; a: number; b: number }
           onChange={(event) => { setValue(event.target.value); setProblem(""); setAdded(false); }}
           aria-describedby={problem ? "word-error" : undefined}
           aria-invalid={problem ? true : undefined}
-          className="h-11 min-w-0 rounded-[10px] border border-line bg-panel px-3 text-base outline-none focus:border-ink md:h-10 md:text-[15px]"
+          className="h-11 min-w-0 rounded-[8px] border border-line bg-panel px-3 text-base outline-none focus:border-ink md:h-10 md:text-[15px]"
         />
         <div className="flex flex-wrap items-center gap-2">
           <AddButton type="submit" disabled={editor.readOnly} icon={<Check aria-hidden="true" size={15} />}>Add this change</AddButton>
