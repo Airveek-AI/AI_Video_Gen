@@ -20,6 +20,17 @@ test("the database rule uses the same 60 minutes and leaves the other limits", (
   assert.match(sql, /active_count >= 3/);
 });
 
+test("airveek_change_video counts uploads by the same 60-minute rule and nothing else changes", () => {
+  const sql = readFileSync(new URL("../supabase/migrations/20261228090000_airveek_stale_uploads_changes.sql", import.meta.url), "utf8");
+  assert.match(sql, /create or replace function public\.airveek_change_video\(p_user uuid, p_parent uuid, p_text text, p_total_cap bigint, p_spec jsonb default null\)/);
+  assert.match(sql, /v\.status = 'uploading' and v\.updated_at >= now\(\) - interval '60 minutes'/);
+  assert.doesNotMatch(sql, /status = 'uploading' and v\.created_at >= now\(\) - interval '24 hours'/);
+  assert.match(sql, /active_count >= 3/);
+  // No other migration after the first stale-upload one redefines the cap with the old rule.
+  const old = readFileSync(new URL("../supabase/migrations/20261219090000_airveek_chat_editor.sql", import.meta.url), "utf8");
+  assert.match(old, /airveek_change_video\(p_user uuid, p_parent uuid, p_text text, p_total_cap bigint, p_spec jsonb default null\)/);
+});
+
 test("magic bytes: ftyp, EBML and RIFF are videos; text is not", () => {
   const mp4 = Uint8Array.from([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]);
   const webm = Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, 0x01]);

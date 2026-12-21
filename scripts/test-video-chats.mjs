@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { branchOf, changeBase, changeFinished, chatDefaults, chatIdOf, chatsOf, failedChangeOf, versionNumber } from "../app/_lib/video-chats.ts";
 
@@ -160,4 +161,14 @@ test("changeFinished: still on the version it was made from opens the new one; a
   assert.equal(changeFinished({ ...base, busy: true, openId: "v1", newestDoneId: "v1", fromId: "v1" }), null);
   assert.equal(changeFinished({ ...base, was: false, openId: "v1", newestDoneId: "v2", fromId: "v1" }), null);
   assert.equal(changeFinished({ ...base, openId: null, newestDoneId: "v2", fromId: "v1" }), null);
+});
+
+test("opening an offered version lands on the results: landed() brings the Notes tab back", () => {
+  const source = readFileSync(new URL("../app/_components/use-chat-editor.ts", import.meta.url), "utf8");
+  const body = source.slice(source.indexOf("const landed = useCallback"));
+  assert.match(body.slice(0, body.indexOf("}, [sent]);")), /setTab\("notes"\)/);
+  const editor = readFileSync(new URL("../app/_components/editor.tsx", import.meta.url), "utf8");
+  // The button and the automatic open share goToVersion, which calls landed first.
+  assert.match(editor, /const goToVersion = useCallback\(\(id: string\) => \{\s*editorLanded\(id\);/);
+  assert.match(editor, /openOffered[\s\S]{0,200}goToVersion\(offered\.id\)/);
 });

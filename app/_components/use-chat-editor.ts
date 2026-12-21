@@ -755,6 +755,8 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     setLandedId(id);
     setWhere({ id, path: "ready" });
     setStartedFor(null);
+    // The results show on the Notes tab: a creator who left the Versions tab open (the "Open vN" button) still lands on them.
+    setTab("notes");
   }, [sent]);
 
   // Another tab of this editor changed the notes of this version: show its list, so one tab never overwrites the other's notes.
