@@ -50,6 +50,10 @@ export const exploreVideoHref = (id: string) => `${EXPLORE_VIDEO_PATH}?id=${enco
 export const styleHref = (item: Pick<ExploreItem, "id" | "styleId">) =>
   `/?${new URLSearchParams({ style_source: item.id, ...(item.styleId ? { style: item.styleId } : {}) })}`;
 
+// "Use this style" needs a style the editor can apply: a library style. A custom look or a team template the viewer cannot use
+// has nothing to apply, so the button is hidden for it.
+export const canUseStyle = (styleId: string | null, libraryIds: ReadonlySet<string>) => styleId !== null && libraryIds.has(styleId);
+
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 export const usesText = (uses: number) => `${uses < 1000 ? uses : compact.format(uses)} ${uses === 1 ? "use" : "uses"}`;
 // A like count of 0 shows the heart alone.

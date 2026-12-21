@@ -96,3 +96,11 @@ test("text and links", () => {
   assert.equal(isShareId(share), true);
   assert.equal(isShareId("sample-01"), false);
 });
+
+test("Use this style only shows for a style the editor can apply", async () => {
+  const { canUseStyle } = await import("../app/_lib/explore.ts");
+  const library = new Set(["secret-recipe", "daily-diary"]);
+  assert.equal(canUseStyle("secret-recipe", library), true);
+  assert.equal(canUseStyle(null, library), false);
+  assert.equal(canUseStyle("t-team-look", library), false);
+});

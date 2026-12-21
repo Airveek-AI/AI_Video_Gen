@@ -8,7 +8,7 @@ import {
   watchLinks, type ExploreItem, type ExplorePage, type ReportReason,
 } from "../_lib/explore";
 import { Dialog } from "./dialog";
-import { ExploreCard, ExploreCardSkeleton, ExplorePoster, LikeButton, styleLabel } from "./explore-card";
+import { ExploreCard, ExploreCardSkeleton, ExplorePoster, LikeButton, styleLabel, styleUsable } from "./explore-card";
 
 type Load<T> = { status: "loading" } | { status: "error" } | { status: "ready"; data: T };
 type ExploreViewProps = {
@@ -260,13 +260,13 @@ function ExploreVideo({ viewer, onNeedLogin, onReport }: PartProps) {
             <p className="text-sm text-muted">{item.creator} · {usesText(item.uses)} · Shared {dateText.format(new Date(item.sharedAt))}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Link id={`explore-use-${item.id}`} href={styleHref(item)} className={`${pill} bg-brand px-5 text-brand-ink hover:bg-brand-hover`}>Use this style</Link>
+            {styleUsable(item.styleId) && <Link id={`explore-use-${item.id}`} href={styleHref(item)} className={`${pill} bg-brand px-5 text-brand-ink hover:bg-brand-hover`}>Use this style</Link>}
             <LikeButton item={item} onLike={onLike} size="large" />
             <button id={`explore-report-${item.id}`} type="button" onClick={() => onReport(item)} className={`${pill} text-muted hover:bg-surface hover:text-ink`}>
               <Flag aria-hidden="true" size={15} />Report
             </button>
           </div>
-          <p className="max-w-md text-[13px] leading-5 text-muted">Use this style copies the look of this video: its captions, colours and motion. Your footage, voice and words stay your own.</p>
+          {styleUsable(item.styleId) && <p className="max-w-md text-[13px] leading-5 text-muted">Use this style copies the look of this video: its captions, colours and motion. Your footage, voice and words stay your own.</p>}
         </div>
       </article>
       {more.length > 0 && (

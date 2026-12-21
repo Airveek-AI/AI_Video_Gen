@@ -107,6 +107,22 @@ const sites: ReadonlyArray<readonly [readonly string[], string]> = [
   [["facebook.com", "fb.watch"], "Facebook"], [["vimeo.com"], "Vimeo"], [["linkedin.com"], "LinkedIn"],
 ];
 
+// The same rule the server applies: a link from a site the engine can read, or straight to an .mp4, .mov or .webm file.
+// Anything else is refused here, before a style is made.
+export function linkSupported(text: string): boolean {
+  if (!linkLooksValid(normalizeLink(text))) return false;
+  try {
+    const url = new URL(normalizeLink(text));
+    const host = url.hostname.toLowerCase().replace(/\.$/, "");
+    return sites.some(([domains]) => domains.some((domain) => host === domain || host.endsWith(`.${domain}`)))
+      || /\.(mp4|mov|webm)$/.test(url.pathname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+export const UNSUPPORTED_LINK = "That link isn’t a video we can read. Paste a Reels, TikTok, Shorts or YouTube link, or upload the video file.";
+
 // The site name for the line "Getting the video from Instagram…". The server decides; this only labels the wait.
 export function siteOfLink(text: string): string {
   try {

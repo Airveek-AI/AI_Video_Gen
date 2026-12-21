@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  anyMaking, checkOwnFile, defaultOwnName, failureOffersUpload, failureText, linkLooksValid, makingLine, normalizeLink, ownLimitsLine, ownMime, ownStateOf,
+  anyMaking, checkOwnFile, defaultOwnName, failureOffersUpload, failureText, linkLooksValid, linkSupported, makingLine, normalizeLink, ownLimitsLine, ownMime, ownStateOf,
   ownToVideoStyle, parseOwnStyles, siteOfLink,
 } from "../app/_lib/own-styles.ts";
 
@@ -86,4 +86,14 @@ test("a file is a video up to 300 MB or a picture up to 15 MB", () => {
   assert.equal(checkOwnFile({ name: "a.png", type: "image/png", size: 15 * MiB + 1 }), "Pictures can be up to 15 MB.");
   assert.equal(checkOwnFile({ name: "a.mp4", type: "video/mp4", size: 0 }), "That file is empty.");
   assert.match(checkOwnFile({ name: "a.pdf", type: "application/pdf", size: 5 }), /^Choose an mp4/);
+});
+
+test("only readable sites and direct video files are supported links", () => {
+  assert.equal(linkSupported("https://www.youtube.com/watch?v=abc"), true);
+  assert.equal(linkSupported("youtu.be/abc"), true);
+  assert.equal(linkSupported("https://www.tiktok.com/@a/video/1"), true);
+  assert.equal(linkSupported("https://cdn.example.com/clip.mp4"), true);
+  assert.equal(linkSupported("https://example.com/page"), false);
+  assert.equal(linkSupported("https://example.com/video.pdf"), false);
+  assert.equal(linkSupported("not a link"), false);
 });

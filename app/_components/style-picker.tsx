@@ -4,7 +4,7 @@ import { ArrowLeft, Check, ChevronDown, Clapperboard, ImageUp, LoaderCircle, Pla
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { styles as builtInStyles, type VideoStyle } from "../_lib/editor-data";
 import {
-  checkOwnFile, createOwnFromFile, createOwnFromLink, defaultOwnName, failureOffersUpload, failureText, linkLooksValid, makingLine, MAX_OWN_NAME, normalizeLink,
+  checkOwnFile, createOwnFromFile, createOwnFromLink, defaultOwnName, failureOffersUpload, failureText, linkLooksValid, linkSupported, makingLine, MAX_OWN_NAME, normalizeLink, UNSUPPORTED_LINK,
   OWN_ACCEPT, ownLimitsLine, ownStateOf, ownToVideoStyle, removeOwnStyle, retryOwnStyle, siteOfLink, type OwnStyle,
 } from "../_lib/own-styles";
 import { TemplateError } from "../_lib/team-templates";
@@ -123,6 +123,10 @@ export function StylePicker({ userId, templates, own, selected, onApply, onClose
 
   function takeLink() {
     if (busy || !linkLooksValid(normalizeLink(link))) return;
+    if (!linkSupported(link)) {
+      setNotice({ text: UNSUPPORTED_LINK, upload: true });
+      return;
+    }
     setNotice(null);
     setDismissedFailure(failedLink?.id ?? null);
     setDraft({ kind: "link", url: normalizeLink(link) });
@@ -250,9 +254,6 @@ export function StylePicker({ userId, templates, own, selected, onApply, onClose
             </div>
           ) : (
             <>
-              {failedLink && !draft && !busy && !notice && (
-                <OwnNotice text={failureText(failedLink.run?.failCode ?? null, failedLink.run?.site ?? null)} onUpload={uploadInstead} />
-              )}
               {notice && <OwnNotice text={notice.text} onUpload={notice.upload ? uploadInstead : undefined} />}
               {draft ? (
                 <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-3">
@@ -390,7 +391,7 @@ function OwnRow({ item, picked, confirming, onPick, onRetry, onAskRemove, onKeep
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium">{item.name}</p>
           <p className={`text-xs leading-4 ${state === "failed" ? "text-red-700" : "text-muted"}`}>
-            {state === "making" ? makingLine(item) : state === "ready" ? "Ready. Use it on any video." : failureOffersUpload(item.run?.failCode ?? null) ? "Couldn’t get the video." : failure}
+            {state === "making" ? makingLine(item) : state === "ready" ? "Ready. Use it on any video." : failure}
           </p>
           {state === "making" && <p className="text-xs leading-4 text-muted">about 5 min</p>}
           {confirming ? (

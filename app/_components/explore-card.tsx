@@ -2,9 +2,11 @@ import { Ellipsis, Flag, Heart, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { styles } from "../_lib/editor-data";
-import { exploreVideoHref, likesText, styleHref, usesText, type ExploreItem } from "../_lib/explore";
+import { canUseStyle, exploreVideoHref, likesText, styleHref, usesText, type ExploreItem } from "../_lib/explore";
 import { Menu } from "./menu";
 
+const libraryIds: ReadonlySet<string> = new Set(styles.map((item) => item.id));
+export const styleUsable = (styleId: string | null) => canUseStyle(styleId, libraryIds);
 export const styleLabel = (styleId: string | null) => styles.find((item) => item.id === styleId)?.label ?? "Custom look";
 
 type LikeButtonProps = { item: ExploreItem; onLike: (item: ExploreItem) => void; size?: "small" | "large" };
@@ -87,10 +89,10 @@ export function ExploreCard({ item, onLike, onReport }: ExploreCardProps) {
             items={[{ id: `explore-report-${item.id}`, label: "Report", icon: Flag, onSelect: () => onReport(item) }]}
           />
         </div>
-        <Link id={`explore-use-${item.id}`} href={styleHref(item)}
+        {styleUsable(item.styleId) && <Link id={`explore-use-${item.id}`} href={styleHref(item)}
           className="absolute inset-x-2 bottom-2 flex h-9 translate-y-1 items-center justify-center rounded-full bg-brand px-3 text-[13px] font-medium whitespace-nowrap text-brand-ink opacity-0 shadow-[0_2px_8px_#0000001f] transition-[opacity,translate] duration-150 hover:bg-brand-hover focus-visible:translate-y-0 focus-visible:opacity-100 group-hover/card:translate-y-0 group-hover/card:opacity-100 pointer-coarse:translate-y-0 pointer-coarse:opacity-100 motion-reduce:transition-none">
           Use this style
-        </Link>
+        </Link>}
       </div>
       <div className="flex min-w-0 flex-col gap-0.5 px-0.5">
         <h3 className="line-clamp-2 text-sm leading-5 font-medium break-words"><Link href={href} className="hover:underline">{item.title}</Link></h3>
