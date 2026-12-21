@@ -2,13 +2,13 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { targetLabel, trayKey, type Ask, type DirectOp, type NoteKind, type Target, type TrayItem } from "../_lib/edit-tray";
+import { trayKey, type Ask, type DirectOp, type NoteKind, type Target, type TrayItem } from "../_lib/edit-tray";
 import { changedRanges, mergeRanges, parentOf, playFrom, type Applied, type GuidePath, type Lane, type Range } from "../_lib/edit-guide";
 import {
-  addNote, clearSent, isPin, loadNotes, loadSent, noteFromOp, pinAt, rangeOfNote, retargetNote, saveNotes, saveSent, targetOf, trayOf,
-  type Hit, type Note, type NoteAt, type NoteProgress,
+  addNote, clearSent, isPin, loadNotes, loadSent, noteFromOp, pinAt, retargetNote, saveNotes, saveSent, sentFromReport, sentOf, targetOf, trayOf,
+  type Hit, type SentOf, type Note, type NoteAt, type NoteProgress,
 } from "../_lib/notes";
-import { clock as clockText, parseRange, sceneAt, wordsIn, type Scene, type Timeline } from "../_lib/timeline";
+import { parseRange, sceneAt, wordsIn, type Scene, type Timeline } from "../_lib/timeline";
 import { isActive, TIMELINE_LOAD_TEXT } from "../_lib/video-rules";
 import { applyLiveOps, type LiveState } from "../_lib/live-edit";
 import { liveWanted } from "../_lib/live-config";
@@ -161,7 +161,7 @@ export type ChatEditor = {
   applied: Applied | null;
   /** The new version landed: its changed parts (null until its timeline is here, or when this is not a version just made).
    *  `rows[i]` is where the i-th sent note sits in the new version (null: the whole film or not found); the chat box's ask, if any, is last. */
-  fresh: { ranges: Range[]; whole: boolean; rows: (Range | null)[] } | null;
+  fresh: { ranges: Range[]; whole: boolean; plain: boolean; rows: (Range | null)[] } | null;
   /** The new version is now the one being edited. Call it just before the editor moves to it. */
   landed: (id: string) => void;
   /** Where the player should start and play by itself (the first change minus 1.5 s), or null. */
@@ -250,7 +250,7 @@ type Early = { id: string; parent: string };
 const POLL_MS = 3000;
 const TIMELINE_TIMEOUT_MS = 20_000;
 type Where = { id: string | null; path: GuidePath };
-type Sent = Applied & { before: Timeline };
+type Sent = SentOf;
 type Pick_ = { id: string; sel: Selection | null };
 type Keyed<T> = { id: string; value: T };
 
@@ -653,7 +653,7 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   }, [notes, setNotes, draft]);
   const retryNote = useCallback((id: string): string | null => {
     const old = sent?.notes.find((note) => note.id === id);
-    if (!old || !timeline || !sent) return "That note isn’t here any more.";
+    if (!old || !timeline || !sent || !sent.before) return "That note isn’t here any more.";
     const result = addNote(notes, retargetNote(old, sent.before, timeline), timeline);
     if (result.error !== null) return result.error;
     setNotes(result.notes);
@@ -716,11 +716,7 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   const markApplied = useCallback((ask: Ask | null, sentNotes?: Note[]) => {
     if (!baseId || !timeline) return;
     const list = sentNotes ?? notes;
-    const lines = list.map((note, index) => ({ n: index + 1, at: note.at ? clockText(isPin(note.at) ? note.at.t : note.at.t0) : "All", text: note.text }));
-    if (ask && ask.text.trim()) lines.push({ n: lines.length + 1, at: ask.target ? clockText(ask.target.t0) : "All", text: `Ask AI · ${ask.target ? `${targetLabel(ask.target, timeline)}: ` : ""}“${Array.from(ask.text.trim()).slice(0, 60).join("")}”` });
-    const ranges = list.map((note) => rangeOfNote(note, timeline));
-    if (ask && ask.text.trim()) ranges.push(ask.target ? { t0: ask.target.t0, t1: ask.target.t1 } : null);
-    setSent({ ops: list.flatMap((note) => note.ops), ask, ranges, from: baseId, lines, notes: list, before: timeline });
+    setSent(sentOf(baseId, list, ask, timeline));
     saveSent(baseId, timeline.plan, list, ask, storage());
     setSentTick((value) => value + 1);
     setLandedId(null);
@@ -791,18 +787,43 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   const fresh = useMemo(() => {
     if (!sent || !timeline || !landedId || landedId !== baseId || sent.from === baseId) return null;
     // One row per sent note, then the chat box's ask: where it sits in the new version.
+    const before = sent.before;
+    // Built from the server's report alone: nothing to compare with, so no ranges to play.
+    if (!before) return { ranges: [], whole: true, plain: true, rows: sent.notes.map(() => null) };
     const rowOf = (ops: DirectOp[], ask: Ask | null): Range | null => {
-      const found = changedRanges(sent.before, timeline, { ops, ask });
+      const found = changedRanges(before, timeline, { ops, ask });
       return found === "whole" ? null : found[0] ?? null;
     };
     const rows = sent.notes.map((note) => (note.ops.length > 0 ? rowOf(note.ops, null) : rowOf([], { text: note.text, target: note.target })));
     if (sent.ask && sent.ask.text.trim()) rows.push(rowOf([], sent.ask));
-    const found = changedRanges(sent.before, timeline, { ops: sent.ops, ask: null });
+    const found = changedRanges(before, timeline, { ops: sent.ops, ask: null });
     const aiRanges = rows.filter((row): row is Range => row !== null);
     const ranges = mergeRanges([...(found === "whole" ? [] : found), ...aiRanges], 0.5);
     const whole = ranges.length === 0 && (found === "whole" || rows.some((row) => row === null));
-    return { ranges, whole, rows };
+    return { ranges, whole, plain: false, rows };
   }, [sent, timeline, landedId, baseId]);
+  // Landing on a version through "Open vN" (the editor was on another version when the change was sent): the notes saved for its parent
+  // come back from storage, so the results card is the same as after the automatic landing. With nothing saved (the change was asked from
+  // another tab or device), the card is built from the server's report.
+  const landedParent = base && landedId === baseId && baseDone ? base.parent : null;
+  const landedReport = base?.report ?? null;
+  useEffect(() => {
+    if (!userId || !landedParent || !baseId || !timeline || (sent && sent.from === landedParent)) return;
+    const controller = new AbortController();
+    loadTimeline(userId, landedParent, controller.signal).then(({ timeline: before }) => {
+      if (controller.signal.aborted) return;
+      const back = before ? loadSent(landedParent, before, storage()) : null;
+      if (before && back && (back.notes.length > 0 || back.ask)) {
+        setSent(sentOf(landedParent, back.notes, back.ask, before));
+        clearSent(landedParent, storage());
+        setSentTick((value) => value + 1);
+      } else if (landedReport) setSent(sentFromReport(landedParent, landedReport));
+    }, () => {
+      if (!controller.signal.aborted && landedReport) setSent(sentFromReport(landedParent, landedReport));
+    });
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `sent` is read only to see whether the card is already there
+  }, [userId, landedParent, baseId, timeline, landedReport, sent === null]);
   const startAt = fresh && (src || liveMode === "ready") && startedFor !== baseId ? playFrom(fresh.whole ? "whole" : fresh.ranges) : null;
   const consumeStart = useCallback(() => setStartedFor(baseId), [baseId]);
   const fallBackToFull = useCallback(() => setFullFor(baseId), [baseId]);

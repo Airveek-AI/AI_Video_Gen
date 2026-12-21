@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { specProblem, MAX_SPEC_BYTES } from "../app/_lib/edit-tray.ts";
 import {
-  addNote, atOfOp, clearSent, describeAt, failureText, failureView, foldTyped, loadSent, saveSent, hitTest, loadNotes, nameOf, noteFromOp, noteThumb, parseReport, phraseAt, pinAt, quickOf, quickPlan, retargetNote, saveNotes, specOf,
+  addNote, atOfOp, clearSent, sentFromReport, sentOf, describeAt, failureText, failureView, foldTyped, loadSent, saveSent, hitTest, loadNotes, nameOf, noteFromOp, noteThumb, parseReport, phraseAt, pinAt, quickOf, quickPlan, retargetNote, saveNotes, specOf,
   tagOf, targetOfHit, timeHintNotes, versionName, versionTitle,
 } from "../app/_lib/notes.ts";
 import { parseTimeline } from "../app/_lib/timeline.ts";
@@ -354,4 +354,33 @@ test("saveSent/loadSent: the notes and ask of the last Apply come back after a r
   saveSent("v1", tl.plan, made.notes, null, blocked);
   assert.deepEqual(loadSent("v1", tl, blocked), { notes: [], ask: null });
   clearSent("v1", blocked);
+});
+
+test("Open vN: the saved notes of the parent come back as the same sent change the automatic landing has", () => {
+  const storage = memory();
+  const made = addNote([], cardNote("Bigger title"), tl);
+  const ask = { text: "Make it punchier", target: null };
+  saveSent("v1", tl.plan, made.notes, ask, storage);
+  // Viewing another version in between does not touch the saved copy.
+  assert.equal(loadSent("v1", tl, storage).notes.length, 1);
+  const back = loadSent("v1", tl, storage);
+  const restored = sentOf("v1", back.notes, back.ask, tl);
+  const live = sentOf("v1", made.notes, ask, tl);
+  assert.deepEqual(restored, live);
+  assert.equal(restored.from, "v1");
+  assert.equal(restored.notes.length, 1);
+  assert.equal(restored.lines.length, 2);
+  assert.ok(restored.before === tl);
+  clearSent("v1", storage);
+  assert.deepEqual(loadSent("v1", tl, storage), { notes: [], ask: null });
+});
+
+test("Open vN with nothing saved: the card is built from the server's report, with no play ranges", () => {
+  const report = { v: 1, name: "Punchier", notes: [{ id: "n1", status: "applied", why: "", kind: "text" }, { id: "n2", status: "partly", why: "Only the first line", kind: "other" }], extra: "Also trimmed a pause." };
+  const sent = sentFromReport("v1", report);
+  assert.equal(sent.from, "v1");
+  assert.deepEqual(sent.notes.map((n) => n.id), ["n1", "n2"]);
+  assert.equal(sent.before, null);
+  assert.deepEqual(sent.ranges, [null, null]);
+  assert.equal(sent.ask, null);
 });

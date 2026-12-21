@@ -1,8 +1,8 @@
 // Editor v3: notes. A note is one thing the creator pointed at and wrote about. Pure: no browser or network apart from `storage`.
 // Free local rules give a note its tag and its quick edit; the engine's change call confirms both when the notes are sent.
-import { addOp, MAX_AI_NOTES, MAX_HISTORY, MAX_ITEMS, MAX_NOTE_ASK, MAX_NOTE_TEXT, MAX_NOTES, NOTE_KINDS, opProblem, specProblem, targetProblem, trayKey,
+import { addOp, targetLabel, MAX_AI_NOTES, MAX_HISTORY, MAX_ITEMS, MAX_NOTE_ASK, MAX_NOTE_TEXT, MAX_NOTES, NOTE_KINDS, opProblem, specProblem, targetProblem, trayKey,
   type Ask, type ChangeSpecV2, type DirectOp, type NoteKind, type SpecNote, type Target, type TrayItem, type TrayStorage } from "./edit-tray.ts";
-import { editTime, trayLine } from "./edit-guide.ts";
+import { editTime, trayLine, type Applied } from "./edit-guide.ts";
 import { clock, labelOf, parseRange, sceneAt, wordAt, wordsIn, type Scene, type Timeline, type Word } from "./timeline.ts";
 
 export type { NoteKind };
@@ -636,6 +636,21 @@ export function loadSent(versionId: string, timeline: Timeline, storage: TraySto
     }
   } catch { /* nothing to bring back */ }
   return { notes, ask };
+}
+// What was sent at Apply, as the results card shows it: the lines, where each note sat in the old version (`before`), the notes and the ask.
+export type SentOf = Applied & { before: Timeline | null };
+export function sentOf(from: string, list: readonly Note[], ask: Ask | null, before: Timeline): SentOf {
+  const lines = list.map((note, index) => ({ n: index + 1, at: note.at ? clock(isPin(note.at) ? note.at.t : note.at.t0) : "All", text: note.text }));
+  if (ask && ask.text.trim()) lines.push({ n: lines.length + 1, at: ask.target ? clock(ask.target.t0) : "All", text: `Ask AI \u00b7 ${ask.target ? `${targetLabel(ask.target, before)}: ` : ""}\u201c${Array.from(ask.text.trim()).slice(0, 60).join("")}\u201d` });
+  const ranges = list.map((note) => rangeOfNote(note, before));
+  if (ask && ask.text.trim()) ranges.push(ask.target ? { t0: ask.target.t0, t1: ask.target.t1 } : null);
+  return { ops: list.flatMap((note) => note.ops), ask, ranges, from, lines, notes: [...list], before };
+}
+// A change asked from somewhere else (another tab or device) has no saved notes here: the card is built from the server's report alone.
+// It has no old timeline to compare with, so it shows what was done per note and offers no play ranges.
+export function sentFromReport(from: string, report: ChangeReport): SentOf {
+  const notes: Note[] = report.notes.map((item) => ({ id: item.id, text: "Your note", kind: item.kind, kindBy: "rules", at: null, target: null, asset: null, ops: [], quickOff: false }));
+  return { ops: [], ask: null, ranges: notes.map(() => null), from, lines: [], notes, before: null };
 }
 export function clearSent(versionId: string, storage: TrayStorage | null): void {
   try { storage?.removeItem(trayKey(sentId(versionId))); } catch { /* ignore */ }

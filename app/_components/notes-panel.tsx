@@ -163,7 +163,7 @@ function Results({ editor, next, onOpenVersion, fromLabel }: { editor: ChatEdito
         </div>
         <p className="text-[14px] leading-5 text-muted">
           {report ? `${done} of ${total} ${total === 1 ? "note" : "notes"} done. ` : ""}
-          {fresh.whole && fresh.ranges.length === 0 ? "Playing from the start. The change is to the whole video." : `Playing from ${clock(start)}, just before your first change.`}
+          {fresh.plain ? "Here is what was done for each note." : fresh.whole && fresh.ranges.length === 0 ? "Playing from the start. The change is to the whole video." : `Playing from ${clock(start)}, just before your first change.`}
         </p>
         {report?.extra && <p className="text-[13px] leading-5 text-muted">{report.extra}</p>}
         <div className="mt-1 flex flex-wrap items-center gap-2">
