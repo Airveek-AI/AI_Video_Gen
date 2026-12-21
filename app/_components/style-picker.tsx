@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { styles as builtInStyles, type VideoStyle } from "../_lib/editor-data";
 import {
   checkOwnFile, createOwnFromFile, createOwnFromLink, defaultOwnName, failureOffersUpload, failureText, linkLooksValid, makingLine, MAX_OWN_NAME, normalizeLink,
-  OWN_ACCEPT, ownLimit, ownLimitsLine, ownStateOf, ownToVideoStyle, removeOwnStyle, retryOwnStyle, siteOfLink, type OwnStyle,
+  OWN_ACCEPT, ownLimitsLine, ownStateOf, ownToVideoStyle, removeOwnStyle, retryOwnStyle, siteOfLink, type OwnStyle,
 } from "../_lib/own-styles";
 import { TemplateError } from "../_lib/team-templates";
 import { libraryOf } from "../_lib/templates";
@@ -60,7 +60,6 @@ export function StylePicker({ userId, templates, own, selected, onApply, onClose
   const abort = useRef<AbortController | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const list = templates.list;
-  const limit = ownLimit(own.styles);
   const busy = job !== null;
   const signedIn = userId !== undefined;
   const nicheNames = useMemo(() => new Map(list.niches.map((item) => [item.id, item])), [list.niches]);
@@ -110,7 +109,7 @@ export function StylePicker({ userId, templates, own, selected, onApply, onClose
   }
 
   function takeFile(file: File | undefined) {
-    if (!file || busy || limit.disabled) return;
+    if (!file || busy) return;
     const problem = checkOwnFile(file);
     if (problem) {
       setNotice({ text: problem, upload: false });
@@ -123,7 +122,7 @@ export function StylePicker({ userId, templates, own, selected, onApply, onClose
   }
 
   function takeLink() {
-    if (busy || limit.disabled || !linkLooksValid(normalizeLink(link))) return;
+    if (busy || !linkLooksValid(normalizeLink(link))) return;
     setNotice(null);
     setDismissedFailure(failedLink?.id ?? null);
     setDraft({ kind: "link", url: normalizeLink(link) });
@@ -279,23 +278,23 @@ export function StylePicker({ userId, templates, own, selected, onApply, onClose
                 </div>
               ) : (
                 <>
-                  <button id="style-own-upload" type="button" disabled={limit.disabled} onClick={openFilePicker}
-                    onDragOver={(event) => { if (!limit.disabled && event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }}
+                  <button id="style-own-upload" type="button" disabled={busy} onClick={openFilePicker}
+                    onDragOver={(event) => { if (!busy && event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }}
                     onDragLeave={() => setDragging(false)} onDrop={onDrop}
                     className={`${dropzone} ${dragging ? "border-ink bg-white" : "hover:bg-stone-100"} disabled:cursor-not-allowed disabled:opacity-60`}>
                     <ImageUp aria-hidden="true" size={24} className="shrink-0 text-stone-700 md:size-7" />
                     <span className="min-w-0">
-                      <span className="block text-sm font-medium md:text-base">{limit.disabled ? limit.text : "Upload a video or image"}</span>
-                      {!limit.disabled && <span className="mt-0.5 block text-xs text-muted max-md:hidden">We copy its editing style: fonts, captions, graphics and pace.</span>}
-                      {!limit.disabled && <span className="block text-xs text-muted md:hidden">We copy its editing style.</span>}
+                      <span className="block text-sm font-medium md:text-base">Upload a video or image</span>
+                      <span className="mt-0.5 block text-xs text-muted max-md:hidden">We copy its editing style: fonts, captions, graphics and pace.</span>
+                      <span className="block text-xs text-muted md:hidden">We copy its editing style.</span>
                     </span>
                   </button>
                   <div>
                     <label htmlFor="style-own-link" className="mb-1.5 block text-[13px] font-medium">Or paste a link (Reels, TikTok, Shorts, YouTube)</label>
                     <div className="flex gap-2">
-                      <input id="style-own-link" type="url" inputMode="url" value={link} placeholder="Paste a video link here" disabled={limit.disabled} autoComplete="off" autoCapitalize="none" spellCheck={false}
+                      <input id="style-own-link" type="url" inputMode="url" value={link} placeholder="Paste a video link here" disabled={busy} autoComplete="off" autoCapitalize="none" spellCheck={false}
                         onChange={(event) => setLink(event.currentTarget.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); takeLink(); } }} className={`${field} min-w-0 flex-1`} />
-                      <button id="style-own-link-go" type="button" disabled={limit.disabled || !linkLooksValid(normalizeLink(link))} onClick={takeLink}
+                      <button id="style-own-link-go" type="button" disabled={busy || !linkLooksValid(normalizeLink(link))} onClick={takeLink}
                         className="inline-flex h-11 shrink-0 items-center justify-center rounded-full bg-ink px-4 text-[13px] font-medium text-white hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-40 md:h-10">Use link</button>
                     </div>
                     <p className="mt-1.5 text-xs text-muted max-md:hidden">About 5 minutes. Only you can use it.</p>
@@ -317,7 +316,7 @@ export function StylePicker({ userId, templates, own, selected, onApply, onClose
                   </ul>
                 </div>
               )}
-              <p id="style-own-limits" className="text-xs text-muted">{ownLimitsLine(own.styles.length)}</p>
+              {own.styles.length > 0 && <p id="style-own-limits" className="text-xs text-muted">{ownLimitsLine(own.styles.length)}</p>}
             </>
           )}
         </section>

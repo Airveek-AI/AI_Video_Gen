@@ -40,7 +40,6 @@ select pg_temp.expect('run owner', (select r.owner::text from public.airveek_tem
   'a0000000-0000-4000-8000-00000000000a');
 select pg_temp.expect('template is private + draft', (select t.status || ':' || t.owner::text from public.airveek_templates t
   where t.id = (select (j->>'template')::uuid from made where label='a1')), 'draft:a0000000-0000-4000-8000-00000000000a');
-select pg_temp.expect('busy', pg_temp.err($q$select public.airveek_own_style_create('a0000000-0000-4000-8000-00000000000a', 'Two', 'https://youtu.be/abc', null, null, 'YouTube')$q$), 'style_busy');
 select pg_temp.expect('bad name', pg_temp.err($q$select public.airveek_own_style_create('a0000000-0000-4000-8000-00000000000a', ' ', 'https://youtu.be/abc', null, null, 'YouTube')$q$), 'invalid_request');
 select pg_temp.expect('http refused', pg_temp.err($q$select public.airveek_own_style_create('b0000000-0000-4000-8000-00000000000b', 'x', 'http://youtu.be/abc', null, null, 'YouTube')$q$), 'invalid_request');
 select pg_temp.expect('big image refused', pg_temp.err($q$select public.airveek_own_style_create('b0000000-0000-4000-8000-00000000000b', 'x', null, 'image/png', 15728641, null)$q$), 'invalid_request');
@@ -72,7 +71,6 @@ delete from claimed;
 insert into claimed select public.airveek_claim_template_run();
 select pg_temp.expect('retry keeps the link', (select j->>'reference_url' from claimed), 'https://www.tiktok.com/@x/video/1');
 select public.airveek_fail_template_run((select (j->>'id')::uuid from claimed), (select (j->>'claim')::uuid from claimed), 'no', 'link_failed');
-select pg_temp.expect('second retry refused', pg_temp.err(format($q$select public.airveek_own_style_retry('a0000000-0000-4000-8000-00000000000a', %L)$q$, (select j->>'template' from made where label='a1'))), 'retry_limit');
 
 -- ---- a file style: planned path, start is idempotent, completes and goes live ----
 insert into made select 'a2', public.airveek_own_style_create('a0000000-0000-4000-8000-00000000000a', 'From a file', null, 'video/mp4', 5000000, null);
@@ -80,7 +78,6 @@ select pg_temp.expect('file path', (select j->>'path' from made where label='a2'
 select pg_temp.expect('start twice same run', (public.airveek_own_style_start('a0000000-0000-4000-8000-00000000000a', (select (j->>'template')::uuid from made where label='a2'))
   = public.airveek_own_style_start('a0000000-0000-4000-8000-00000000000a', (select (j->>'template')::uuid from made where label='a2')))::text, 'true');
 select pg_temp.expect('B cannot start A''s', pg_temp.err(format($q$select public.airveek_own_style_start('b0000000-0000-4000-8000-00000000000b', %L)$q$, (select j->>'template' from made where label='a2'))), 'not_found');
-select pg_temp.expect('3rd run today refused', pg_temp.err($q$select public.airveek_own_style_create('a0000000-0000-4000-8000-00000000000a', 'third', 'https://youtu.be/q', null, null, 'YouTube')$q$), 'style_day_limit');
 
 -- A makes a video with the style while it is being made: it waits, unpinned
 insert into public.airveek_profiles (user_id) select 'a0000000-0000-4000-8000-00000000000a' on conflict do nothing;
@@ -165,11 +162,11 @@ select pg_temp.expect('removed not listed', (public.airveek_own_styles('c0000000
 select pg_temp.expect('removed cannot be used', pg_temp.err(format($q$select public.airveek_create_video('c0000000-0000-4000-8000-00000000000c', 'p', %L, '[{"name":"a.mp4","size":1000,"mime":"video/mp4"}]'::jsonb, 100000000000)$q$,
   (select j->>'slug' from made where label='c1'))), 'style_unavailable');
 
--- ---- limits: 5 kept styles, 3 started in a day ----
+-- ---- no limits: more than 5 kept styles, more than 3 started in a day, several at once ----
 insert into auth.users (id, email, email_confirmed_at) values ('d0000000-0000-4000-8000-00000000000d', 'd@example.test', now());
 insert into public.airveek_templates (slug, name, status, owner)
   select 't-u-seed' || i, 'seed ' || i, 'draft', 'd0000000-0000-4000-8000-00000000000d' from generate_series(1, 5) i;
-select pg_temp.expect('6th kept refused', pg_temp.err($q$select public.airveek_own_style_create('d0000000-0000-4000-8000-00000000000d', 'six', 'https://youtu.be/q', null, null, 'YouTube')$q$), 'style_limit');
+select pg_temp.expect('6th kept allowed', pg_temp.err($q$select public.airveek_own_style_create('d0000000-0000-4000-8000-00000000000d', 'six', 'https://youtu.be/q', null, null, 'YouTube')$q$), 'ok');
 insert into auth.users (id, email, email_confirmed_at) values ('e0000000-0000-4000-8000-00000000000e', 'e@example.test', now());
 do $$ declare i int; begin
   for i in 1..3 loop
@@ -178,7 +175,7 @@ do $$ declare i int; begin
     update public.airveek_templates set status = 'archived' where owner = 'e0000000-0000-4000-8000-00000000000e';   -- removing gives nothing back
   end loop;
 end $$;
-select pg_temp.expect('4th in a day refused', pg_temp.err($q$select public.airveek_own_style_create('e0000000-0000-4000-8000-00000000000e', 'e4', 'https://youtu.be/q9', null, null, 'YouTube')$q$), 'style_day_limit');
+select pg_temp.expect('4th in a day allowed', pg_temp.err($q$select public.airveek_own_style_create('e0000000-0000-4000-8000-00000000000e', 'e4', 'https://youtu.be/q9', null, null, 'YouTube')$q$), 'ok');
 
 -- ---- industries: at most 3 per template, team only ----
 insert into public.airveek_templates (id, slug, name, status) values ('f0000000-0000-4000-8000-00000000000f', 't-team-one', 'Team one', 'draft');
@@ -189,17 +186,15 @@ select pg_temp.expect('trigger caps direct inserts', pg_temp.err($q$insert into 
 select pg_temp.expect('not team refused', pg_temp.err($q$select public.airveek_template_set_niches('a0000000-0000-4000-8000-00000000000a', 'f0000000-0000-4000-8000-00000000000f', array['coaches'])$q$), 'not_team');
 select pg_temp.expect('unknown niche refused', pg_temp.err($q$select public.airveek_template_set_niches('c0000000-0000-4000-8000-00000000000c', 'f0000000-0000-4000-8000-00000000000f', array['nope'])$q$), 'invalid_request');
 
--- ---- start refuses while another style of the same creator is being made ----
+-- ---- start works while another style of the same creator is being made ----
 insert into auth.users (id, email, email_confirmed_at) values ('90000000-0000-4000-8000-000000000009', 'g@example.test', now());
 create temp table gmade (label text primary key, j jsonb);
 insert into gmade select 'link', public.airveek_own_style_create('90000000-0000-4000-8000-000000000009', 'G link', 'https://youtu.be/g1', null, null, 'YouTube');
 insert into public.airveek_templates (id, slug, name, status, owner, reference_path, reference_mime, reference_size, reference_kind, created_by, status_by)
   values ('91000000-0000-4000-8000-000000000001', 't-u-gfile00001', 'G file', 'draft', '90000000-0000-4000-8000-000000000009',
     'templates/91000000-0000-4000-8000-000000000001/reference.mp4', 'video/mp4', 1000, 'video', '90000000-0000-4000-8000-000000000009', '90000000-0000-4000-8000-000000000009');
-select pg_temp.expect('start while another is queued', pg_temp.err($q$select public.airveek_own_style_start('90000000-0000-4000-8000-000000000009', '91000000-0000-4000-8000-000000000001')$q$), 'style_busy');
-update public.airveek_template_runs set status = 'processing' where owner = '90000000-0000-4000-8000-000000000009';
-select pg_temp.expect('start while another is processing', pg_temp.err($q$select public.airveek_own_style_start('90000000-0000-4000-8000-000000000009', '91000000-0000-4000-8000-000000000001')$q$), 'style_busy');
-select pg_temp.expect('start refuses nothing was queued', (select count(*)::text from public.airveek_template_runs where template_id = '91000000-0000-4000-8000-000000000001'), '0');
+select pg_temp.expect('start while another is queued allowed', (public.airveek_own_style_start('90000000-0000-4000-8000-000000000009', '91000000-0000-4000-8000-000000000001') is not null)::text, 'true');
+select pg_temp.expect('start queued one run', (select count(*)::text from public.airveek_template_runs where template_id = '91000000-0000-4000-8000-000000000001'), '1');
 update public.airveek_template_runs set status = 'failed' where owner = '90000000-0000-4000-8000-000000000009';
 select pg_temp.expect('start when idle', (public.airveek_own_style_start('90000000-0000-4000-8000-000000000009', '91000000-0000-4000-8000-000000000001') is not null)::text, 'true');
 
@@ -244,6 +239,17 @@ select pg_temp.expect('no execute for authenticated', (select count(*)::text fro
     and routine_name in ('airveek_own_style_create', 'airveek_own_style_start', 'airveek_own_style_retry', 'airveek_own_style_remove', 'airveek_own_styles',
       'airveek_own_limits', 'airveek_set_template_reference', 'airveek_template_set_niches', 'airveek_claim_video', 'airveek_claim_template_run',
       'airveek_create_video', 'airveek_fail_template_run')), '0');
+
+-- ---- a failed style can be tried again any number of times ----
+insert into auth.users (id, email, email_confirmed_at) values ('93000000-0000-4000-8000-000000000003', 'r@example.test', now());
+create temp table rmade (j jsonb);
+insert into rmade select public.airveek_own_style_create('93000000-0000-4000-8000-000000000003', 'R one', 'https://youtu.be/r1', null, null, 'YouTube');
+update public.airveek_template_runs set status = 'failed' where owner = '93000000-0000-4000-8000-000000000003';
+select pg_temp.expect('retry 1 ok', pg_temp.err(format($q$select public.airveek_own_style_retry('93000000-0000-4000-8000-000000000003', %L)$q$, (select j->>'template' from rmade))), 'ok');
+update public.airveek_template_runs set status = 'failed' where owner = '93000000-0000-4000-8000-000000000003';
+select pg_temp.expect('retry 2 ok (a third try)', pg_temp.err(format($q$select public.airveek_own_style_retry('93000000-0000-4000-8000-000000000003', %L)$q$, (select j->>'template' from rmade))), 'ok');
+update public.airveek_template_runs set status = 'failed' where owner = '93000000-0000-4000-8000-000000000003';
+select pg_temp.expect('retry 3 ok (a fourth try)', pg_temp.err(format($q$select public.airveek_own_style_retry('93000000-0000-4000-8000-000000000003', %L)$q$, (select j->>'template' from rmade))), 'ok');
 
 do $$ begin raise notice 'own styles: all checks passed'; end $$;
 rollback;

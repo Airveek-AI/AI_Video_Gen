@@ -36,11 +36,7 @@ test("the owner check is in the create function and in the claim", () => {
   }
 });
 
-test("the limits are the approved ones", () => {
-  assert.match(code, /t\.owner = p_user and t\.status <> 'archived'\) >= 5/, "5 kept");
-  assert.match(code, /interval '24 hours'[\s\S]*?>= 3 then\s+raise exception 'style_day_limit'/, "3 a day");
-  assert.match(code, /r\.status in \('queued', 'processing'\)\) then\s+raise exception 'style_busy'/, "one at a time");
-  assert.match(code, />= 2 then\s+raise exception 'retry_limit'/, "one retry");
+test("the size limits are the approved ones", () => {
   assert.match(code, /15728640/, "a picture up to 15 MB");
   assert.match(code, /314572800/, "a video up to 300 MB");
   assert.match(code, /'t-u-' \|\| substr\(md5/, "slug t-u-<10 characters>");
@@ -77,9 +73,7 @@ test("tables stay closed (row level security, no signed-in grants)", () => {
   assert.match(code, /\(jpg\|png\|webp\)/);
 });
 
-test("start refuses while another style is being made, Other stays last, the niche tables are closed, the sweep takes previews and failed styles", () => {
-  const start = code.slice(code.indexOf("function public.airveek_own_style_start("), code.indexOf("function public.airveek_own_style_retry("));
-  assert.match(start, /r\.owner = p_user and r\.status in \('queued','processing'\)\) then\s+raise exception 'style_busy'[\s\S]*insert into public\.airveek_template_runs/);
+test("Other stays last, the niche tables are closed, the sweep takes previews and failed styles", () => {
   assert.match(code, /case when id = 'other' then 200 else position \+ 100 end where position <= 100/);
   assert.match(code, /revoke all on public\.airveek_template_niches, public\.airveek_template_niche_links from anon, authenticated;/);
   const sweep = code.slice(code.indexOf("function public.airveek_expired_template_references("), code.indexOf("function public.airveek_create_video("));
@@ -99,4 +93,15 @@ test("behaviour on a throwaway database (only when AIRVEEK_TEST_PG is set)", { s
     { encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stderr, /own styles: all checks passed/);
+});
+
+test("the later migration removes every style limit and keeps the per-template lock", () => {
+  const later = readFileSync(new URL("20261226090000_airveek_no_style_limits.sql", dir), "utf8").replace(/--.*$/gm, "");
+  assert.ok(later.startsWith("\nbegin;") || later.trimStart().startsWith("begin;"));
+  for (const fn of ["airveek_own_limits", "airveek_own_style_start", "airveek_own_style_retry"]) assert.match(later, new RegExp(`create or replace function public\\.${fn}\\(`));
+  assert.ok(!/style_limit|style_day_limit|style_busy|retry_limit/.test(later), "no limit error is raised");
+  assert.ok(!/interval '24 hours'|>= 5|>= 3|>= 2/.test(later), "no count checks");
+  assert.match(later, /raise exception 'no_reference'/);
+  const all = readdirSync(dir).filter((file) => file.endsWith(".sql")).sort();
+  assert.ok(all.indexOf("20261226090000_airveek_no_style_limits.sql") > all.indexOf("20261225090000_airveek_queue_watch.sql"));
 });

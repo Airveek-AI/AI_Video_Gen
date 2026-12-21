@@ -187,10 +187,6 @@ export function errorText(code: string): string {
     case "upload_incomplete": return "The upload did not finish. Try again.";
     case "reference_uploaded": return "The reference video is already uploaded.";
     case "link_not_video": return "That link isn’t a video we can read. Try a Reels, TikTok, Shorts or YouTube link, or upload the file.";
-    case "style_limit": return "You have 5 styles. Remove one to add another.";
-    case "style_day_limit": return "You can make 3 styles a day. Try again tomorrow.";
-    case "style_busy": return "One of your styles is still being made. Add another when it’s ready.";
-    case "retry_limit": return "This style was already tried again. Remove it and try another video.";
     case "session": return "Log in again to continue.";
     default: return "Something went wrong. Try again.";
   }

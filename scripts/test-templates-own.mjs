@@ -122,12 +122,14 @@ test("own_list answers signed links and what the picker needs, never the claim o
   assert.deepEqual(log.filter((line) => line.startsWith("ownList|")), [`ownList|${creator}`]);
 });
 
-test("a failed style may be retried once: canRetry follows the tries", async () => {
+test("a failed style may be retried any number of times: canRetry ignores the tries", async () => {
   const failed = { ...ownRow, liveVersion: null, poster: null, loop: null, run: { id: "r", status: "failed", step: null, failCode: "link_private", site: "Instagram" } };
   const one = await once({ action: "own_list" }, { db: { ownList: async () => [{ ...failed, tries: 1 }] } });
   assert.deepEqual([one.body.styles[0].canRetry, one.body.styles[0].ready, one.body.styles[0].poster, one.body.styles[0].run.failCode], [true, false, null, "link_private"]);
   const two = await once({ action: "own_list" }, { db: { ownList: async () => [{ ...failed, tries: 2 }] } });
-  assert.equal(two.body.styles[0].canRetry, false);
+  assert.equal(two.body.styles[0].canRetry, true);
+  const nine = await once({ action: "own_list" }, { db: { ownList: async () => [{ ...failed, tries: 9 }] } });
+  assert.equal(nine.body.styles[0].canRetry, true);
 });
 
 test("own_create from a link: the host picks the label, the database gets the clean link, the server is woken", async () => {
@@ -280,10 +282,10 @@ test("own_retry and own_remove go to the database as the creator; retry wakes th
   }
 });
 
-test("the limits and failures the database reports reach the creator with their own codes", async () => {
+test("the failures the database reports reach the creator with their own codes", async () => {
   quiet();
   const cases = [
-    ["style_limit", 409], ["style_day_limit", 429], ["style_busy", 409], ["retry_limit", 409], ["not_found", 404], ["no_reference", 409],
+    ["not_found", 404], ["no_reference", 409],
   ];
   for (const [code, status] of cases) {
     const create = await once({ action: "own_create", name: "x", url: "https://youtu.be/abc" }, { db: { ownCreate: async () => { throw new Error(code); } } });

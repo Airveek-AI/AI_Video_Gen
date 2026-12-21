@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  anyMaking, checkOwnFile, defaultOwnName, failureOffersUpload, failureText, linkLooksValid, makingLine, normalizeLink, ownLimit, ownLimitsLine, ownMime, ownStateOf,
+  anyMaking, checkOwnFile, defaultOwnName, failureOffersUpload, failureText, linkLooksValid, makingLine, normalizeLink, ownLimitsLine, ownMime, ownStateOf,
   ownToVideoStyle, parseOwnStyles, siteOfLink,
 } from "../app/_lib/own-styles.ts";
 
@@ -40,12 +40,13 @@ test("names count up to the first free one", () => {
   assert.equal(defaultOwnName([{ name: "My style 1" }, { name: "My style 3" }]), "My style 2");
 });
 
-test("limits: five kept, and one at a time, said plainly", () => {
+test("no limits: any number of styles can be added, the line only counts them", () => {
   const ready = (n) => ({ name: `s${n}`, ready: true, run: null });
-  assert.deepEqual(ownLimit([]), { disabled: false, text: "" });
-  assert.deepEqual(ownLimit(Array.from({ length: 5 }, (_, n) => ready(n))), { disabled: true, text: "You have 5 styles. Remove one to add another." });
-  assert.equal(ownLimit([{ name: "a", ready: false, run: { status: "queued" } }]).text, "One style is being made. You can add another when it’s ready.");
-  assert.equal(ownLimitsLine(2), "You have 2 of 5 styles. You can make 3 a day, one at a time.");
+  assert.equal(ownLimitsLine(0), "");
+  assert.equal(ownLimitsLine(1), "You have 1 style.");
+  assert.equal(ownLimitsLine(6), "You have 6 styles.");
+  assert.equal(defaultOwnName(Array.from({ length: 6 }, (_, n) => ({ name: `My style ${n + 1}` }))), "My style 7");
+  assert.equal(ready(1).ready, true);
 });
 
 test("a link must be https with a dotted host; a bare address gets https once", () => {

@@ -160,10 +160,6 @@ const statuses = new Map<string, number>([
   ["upload_incomplete", 409],
   ["reference_uploaded", 409],
   ["link_not_video", 400],
-  ["style_limit", 409],
-  ["style_busy", 409],
-  ["retry_limit", 409],
-  ["style_day_limit", 429],
 ]);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const maxBodyBytes = 16 * 1024;
@@ -459,14 +455,14 @@ async function run(deps: Dependencies, user: string, body: Record<string, unknow
 
 // ---- own styles: any signed-in user, their own rows only ----
 
-// One hour links to the poster and loop of a style that is ready. A creator may retry a failed style once (2 tries in all).
+// One hour links to the poster and loop of a style that is ready. A creator may retry a failed style any number of times.
 async function ownList(deps: Dependencies, user: string) {
   const styles = await deps.db.ownList(user);
   return {
     styles: await Promise.all(styles.map(async (item) => ({
       id: item.id, slug: item.slug, name: item.name, ready: item.liveVersion !== null, referenceKind: item.referenceKind,
       createdAt: item.createdAt, tries: item.tries,
-      canRetry: item.run?.status === "failed" && item.liveVersion === null && item.tries < 2,
+      canRetry: item.run?.status === "failed" && item.liveVersion === null,
       poster: await link(deps.storage, item.poster, "image/jpeg"),
       loop: await link(deps.storage, item.loop, "video/mp4"),
       run: item.run && { status: item.run.status, step: item.run.step, failCode: item.run.failCode, site: item.run.site },

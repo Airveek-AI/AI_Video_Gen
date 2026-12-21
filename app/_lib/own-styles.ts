@@ -4,8 +4,6 @@ import type { VideoStyle } from "./editor-data.ts";
 import { uploadParts } from "./part-upload.ts";
 import { callTemplates, safeLink, TemplateError } from "./team-templates.ts";
 
-export const MAX_OWN_STYLES = 5;
-export const MAX_OWN_PER_DAY = 3;
 export const MAX_OWN_VIDEO_BYTES = 300 * 1024 * 1024;
 export const MAX_OWN_IMAGE_BYTES = 15 * 1024 * 1024;
 export const MAX_OWN_NAME = 40;
@@ -76,18 +74,12 @@ export function ownToVideoStyle(style: OwnStyle): VideoStyle {
 // "My style 1": the first number that is not in use.
 export function defaultOwnName(styles: readonly Pick<OwnStyle, "name">[]): string {
   const taken = new Set(styles.map((style) => style.name));
-  for (let n = 1; n <= MAX_OWN_STYLES + 1; n += 1) if (!taken.has(`My style ${n}`)) return `My style ${n}`;
+  for (let n = 1; n <= styles.length + 1; n += 1) if (!taken.has(`My style ${n}`)) return `My style ${n}`;
   return "My style";
 }
 
-// What the creator may add now. The server checks the same limits, so a stale list only ever allows an attempt that is refused.
-export function ownLimit(styles: readonly OwnStyle[]): { disabled: boolean; text: string } {
-  if (styles.length >= MAX_OWN_STYLES) return { disabled: true, text: `You have ${MAX_OWN_STYLES} styles. Remove one to add another.` };
-  if (anyMaking(styles)) return { disabled: true, text: "One style is being made. You can add another when it’s ready." };
-  return { disabled: false, text: "" };
-}
-
-export const ownLimitsLine = (count: number) => `You have ${count} of ${MAX_OWN_STYLES} styles. You can make ${MAX_OWN_PER_DAY} a day, one at a time.`;
+// There is no limit on how many styles a creator makes. The add controls are off only while this browser is sending an upload.
+export const ownLimitsLine = (count: number) => (count > 0 ? `You have ${count} ${count === 1 ? "style" : "styles"}.` : "");
 
 // ---- links ----
 
