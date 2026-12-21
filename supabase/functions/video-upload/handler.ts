@@ -83,6 +83,7 @@ const statuses = new Map<string, number>([
   ["origin", 403],
   ["not_found", 404],
   ["video_limit", 409],
+  ["daily_limit", 429],
   ["storage_limit", 409],
   ["storage_full", 409],
   ["upload_incomplete", 409],

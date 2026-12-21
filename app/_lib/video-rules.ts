@@ -84,9 +84,13 @@ export const EDIT_INVALID_TEXT = "That edit can’t be applied. Reload the page 
 export const TIMELINE_RELOAD_TEXT = "This editor is out of date. Reload the page.";
 export const TIMELINE_LOAD_TEXT = "Couldn’t load the timeline.";
 
+// How many videos and changes one person may make in 24 hours. The database enforces it (airveek_daily_video_limit); this only words the message.
+export const DAILY_VIDEO_LIMIT = 10;
+
 export function videoErrorText(message: string): string {
   switch (message) {
     case "video_limit": return "You already have 3 videos in progress. Wait for one to finish, or delete one.";
+    case "daily_limit": return `You’ve reached today’s limit of ${DAILY_VIDEO_LIMIT} videos and changes. You can make more tomorrow.`;
     case "storage_limit": return "Your storage is full. Delete a video and try again.";
     case "invalid_request": return "We couldn’t accept these files. Check them and try again.";
     case "upload_incomplete": return "The upload didn’t finish. Try again.";

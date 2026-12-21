@@ -238,7 +238,7 @@ test("start cleans up like delete when R2 fails, and answers 503", async () => {
 
 test("start maps database codes to their statuses and anything else to 503", async () => {
   const cases = [
-    ["video_limit", 409], ["storage_limit", 409], ["storage_full", 409], ["invalid_request", 400],
+    ["video_limit", 409], ["daily_limit", 429], ["storage_limit", 409], ["storage_full", 409], ["invalid_request", 400],
     ["permission denied for function airveek_create_video", 503],
   ];
   for (const [code, status] of cases) {
@@ -744,7 +744,7 @@ test("change checks the video id and the text before the database, and wakes not
 
 test("change passes the database codes on with their statuses, and wakes nothing on failure", async () => {
   const cases = [
-    ["not_changeable", 409], ["not_found", 404], ["video_busy", 409], ["video_limit", 409],
+    ["not_changeable", 409], ["not_found", 404], ["video_busy", 409], ["video_limit", 409], ["daily_limit", 429],
     ["storage_limit", 409], ["invalid_request", 400],
   ];
   for (const [code, status] of cases) {

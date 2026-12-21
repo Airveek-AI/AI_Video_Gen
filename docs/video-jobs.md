@@ -52,7 +52,8 @@ The worker runs on a private machine and its code is not in this public repo. It
 - 10 files per video, 500 MB per file, and at least one `video/*` file.
 - 3 active videos per user. An upload not finished within 24 hours stops counting.
 - 2 GiB per user, counting the originals still kept and the results.
-- `R2_CAP_BYTES` = 9663676416 (9 GiB) for the whole project, inside R2's 10 GB free allowance, counting originals still kept and every result. Past the cap, `start` answers 409 `storage_full`.
+- `R2_CAP_BYTES` = 107374182400 (100 GiB) for the whole project for the beta (it was 9663676416, 9 GiB, inside R2's 10 GB free allowance), counting originals still kept and every result. It is a Supabase function secret, not code: set it for `video-upload`. Past the cap, `start` answers 409 `storage_full`.
+- Daily limit: a person not in `airveek_team` may add at most `airveek_daily_video_limit()` (10) rows to `airveek_videos` in any rolling 24 hours (new video, change, chat follow-up, template video). A `before insert` trigger enforces it and answers `daily_limit`, which the handler maps to 429. Change the number in that one SQL function (and `DAILY_VIDEO_LIMIT` in `app/_lib/video-rules.ts`, which only words the message). Deleting a video removes its row, so it also frees a slot.
 - Uploads still incomplete after 1 day are removed by R2's lifecycle rule.
 - Originals are removed 24 hours after editing; results stay until the user deletes the video.
 
@@ -87,6 +88,6 @@ Set in Supabase for `video-upload` and `delete-account`: `R2_ENDPOINT`, `R2_BUCK
 
 ## Checks
 
-- SQL: `psql -v ON_ERROR_STOP=1 -f supabase/tests/videos.sql` and `supabase/tests/explore.sql` (roll back, synthetic accounts only).
+- SQL: `psql -v ON_ERROR_STOP=1 -f supabase/tests/videos.sql` `supabase/tests/explore.sql` and `supabase/tests/daily-limit.sql` (roll back, synthetic accounts only).
 - Unit: `pnpm test`. The video handler, account deletion, R2 XML, progress and question tests use fake dependencies.
 - Type check: `deno check` on both functions. In this repo, set `DENO_NO_PACKAGE_JSON=1` so Deno ignores the root `package.json`.
