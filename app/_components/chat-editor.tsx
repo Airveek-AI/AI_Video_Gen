@@ -164,10 +164,10 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
         <Message id="editor-empty" title="This version can’t be edited here" icon={Eye}>Editing works for versions made from now on. Ask for any change in the chat below.</Message>
       )}
       {status === "readonly" && (
-        <Message id="editor-readonly" title={readOnlyReason === "expired" ? "This version is too old to edit" : "View only for now"} icon={Eye}>
+        <Message id="editor-readonly" title={readOnlyReason === "expired" ? "This version is too old to edit" : "This video can’t be edited here"} icon={Eye}>
           {readOnlyReason === "expired"
             ? "Make a new video from the clip to keep editing."
-            : "Editing High-quality videos is coming. Upload again with your change in the request."}
+            : "Ask for any change in the chat below, or upload again with your change in the request."}
         </Message>
       )}
       {status === "loading" && <Skeleton />}

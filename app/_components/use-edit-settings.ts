@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getEditSettings, LOGO_MAX_BYTES, LOGO_TYPES, readSettingsProfile, removeLogo, resetChatFeel, setEditSettings, uploadLogo, type EditSettings, type SettingKey } from "../_lib/edit-settings";
+import { getEditSettings, logoViewUrl, LOGO_MAX_BYTES, LOGO_TYPES, readSettingsProfile, removeLogo, resetChatFeel, setEditSettings, uploadLogo, type EditSettings, type SettingKey } from "../_lib/edit-settings";
 import { videoErrorText } from "../_lib/video-rules";
 
 type Loaded = { key: string; settings: EditSettings; hasLogo: boolean; fresh: boolean | null; feelLabel: string | null };
@@ -54,6 +54,16 @@ export function useEditSettings(userId: string | undefined, chat: string | undef
     );
     return () => controller.abort();
   }, [key, userId, chat, attempt]);
+
+  // After a reload there is no picture in memory: ask for a link to the saved logo.
+  const hasLogoNow = loaded?.hasLogo === true;
+  const haveView = logoPreview !== null && logoPreview.owner === userId;
+  useEffect(() => {
+    if (!userId || !hasLogoNow || haveView) return;
+    let stale = false;
+    logoViewUrl(userId).then((url) => { if (!stale && url) setLogoPreview((previous) => previous && previous.owner === userId ? previous : { owner: userId, url }); }, () => undefined);
+    return () => { stale = true; };
+  }, [userId, hasLogoNow, haveView]);
 
   useEffect(() => () => { if (preview.current) URL.revokeObjectURL(preview.current); }, []);
 

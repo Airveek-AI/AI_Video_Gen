@@ -66,6 +66,18 @@ export async function uploadLogo(userId: string, file: File): Promise<void> {
   await callVideoFunction(userId, { action: "logo", step: "finish", mime }, 30_000);
 }
 
+// A short-lived link to the saved logo picture, or null when it cannot be found.
+export async function logoViewUrl(userId: string): Promise<string | null> {
+  const data = await callVideoFunction(userId, { action: "logo", step: "view" }, 30_000);
+  const url = isRecord(data) && typeof data.url === "string" ? data.url : "";
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || (parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")) ? url : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function removeLogo(userId: string): Promise<void> {
   await callVideoFunction(userId, { action: "logo", step: "remove" }, 30_000);
 }

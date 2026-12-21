@@ -9,6 +9,7 @@ import { presets, styles, tutorialUrl, type VideoStyle } from "../_lib/editor-da
 import { dismissNudge, EXPLORE_PATH, EXPLORE_VIDEO_PATH, getExplore, isShareId, myShares, shareVideo, unshareVideo, type ExploreShare } from "../_lib/explore";
 import { TEAM_TEMPLATES_PATH } from "../_lib/team-templates";
 import { fileKey, isMedia } from "../_lib/media";
+import { dismissTutorial, isTutorialDismissed, videoFileProblem } from "../_lib/upload-health";
 import { ownStateOf } from "../_lib/own-styles";
 import { checkDraft, isActive, MAX_CHANGE, mediaType, sendWhileBusyText, videoErrorText, type VideoQuality } from "../_lib/video-rules";
 import { branchOf, canChangeFrom, changeBase, changeFinished, chatDefaults, chatIdOf, chatsOf, failedChangeOf, versionNumber, versionRows } from "../_lib/video-chats";
@@ -41,6 +42,8 @@ import { useMobileComposer } from "./use-mobile-composer";
 import { useOwnStyles } from "./use-own-styles";
 import { useVideos } from "./use-videos";
 import { PENDING_ID, VideoConversation, type Turn } from "./video-conversation";
+
+const subscribeNever = () => () => undefined;
 
 // The editor's screens (player, timeline, guide) load when a creator opens the editor, and are fetched in idle time once a finished video is in the chat.
 const loadChatEditor = () => import("./chat-editor");
@@ -382,7 +385,10 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const settingsShown = inEditor ? railsInEditor.settings : settingsOpen;
   const sidebarId = "sidebar-drawer";
   const [drawerClosing, setDrawerClosing] = useState(false);
-  const [tutorialOpen, setTutorialOpen] = useState(true);
+  const [tutorialClosed, setTutorialClosed] = useState(false);
+  // The card stays away once dismissed, also after a reload (hidden on the server, shown after the browser has answered).
+  const tutorialDismissed = useSyncExternalStore(subscribeNever, () => isTutorialDismissed(window.localStorage), () => true);
+  const tutorialOpen = !tutorialClosed && !tutorialDismissed;
   const sidebarTitle = "drawer-title";
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -489,8 +495,15 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     const media = all.filter(isMedia);
     setFileError(media.length !== all.length ? "Choose a video, image, or audio file." : "");
     if (!media.length || uploading) return;
-    setFiles((current) => [...new Map([...current, ...media].map((file) => [fileKey(file), file])).values()]);
-    setModal(null);
+    // Videos must open in this browser (or look like a real video container) before they are added.
+    void Promise.all(media.map(async (file) => (mediaType(file)?.startsWith("video/") ? await videoFileProblem(file) : null))).then((problems) => {
+      const problem = problems.find((item) => item !== null);
+      const good = media.filter((_, index) => problems[index] === null);
+      if (problem) setFileError(problem);
+      if (!good.length) return;
+      setFiles((current) => [...new Map([...current, ...good].map((file) => [fileKey(file), file])).values()]);
+      setModal(null);
+    });
   }
 
   function focusComposer(scrollToTop = false) {
@@ -958,7 +971,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
             </div>
           )}
         </div>
-        {!signedIn && tutorialOpen && !offHome && <Tutorial onOpen={() => setModal("tutorial")} onDismiss={() => setTutorialOpen(false)} />}
+        {!signedIn && tutorialOpen && !offHome && <Tutorial onOpen={() => setModal("tutorial")} onDismiss={() => { dismissTutorial(window.localStorage); setTutorialClosed(true); }} />}
       </div>
       {account && !offHome && (
         <aside id="edit-settings-sidebar" aria-label="Edit settings" className={`hidden shrink-0 overflow-hidden border-l border-white/65 bg-surface motion-safe:transition-[width] motion-safe:duration-300 md:block ${settingsShown ? "w-[280px]" : "w-[53px]"}${inEditor && editorDark ? " editor-dark" : ""}`}>

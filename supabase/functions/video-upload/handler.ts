@@ -557,7 +557,7 @@ async function settings(deps: Dependencies, userId: string, body: Record<string,
   return { settings: await deps.db.setSettings(userId, chat, settingsOf(body.settings)) };
 }
 
-// The logo, in three steps. Sign: mime and size in, one upload link out. Finish: checks the object and saves it, then
+// The logo, in four steps (view: a link to show the saved logo, or null). Sign: mime and size in, one upload link out. Finish: checks the object and saves it, then
 // removes the logo it replaces. Remove: no logo any more. The key is only ever users/<id>/logo.<ext>.
 async function logo(deps: Dependencies, userId: string, body: Record<string, unknown>) {
   const step = body.step;
@@ -568,6 +568,14 @@ async function logo(deps: Dependencies, userId: string, body: Record<string, unk
   if (step === "remove") {
     await keep(null);
     return { logo: false };
+  }
+  if (step === "view") {
+    // A short-lived picture link for the saved logo (one key exists at a time: a replaced logo's old key is deleted).
+    for (const extension of logoExtensions) {
+      const key = `users/${userId}/logo.${extension}`;
+      if ((await deps.storage.objectSize(key)) !== null) return { url: await deps.storage.signGet(key) };
+    }
+    return { url: null };
   }
   const extension = typeof body.mime === "string" ? logoTypes.get(body.mime) : undefined;
   if (!extension || !logoExtensions.has(extension)) invalid();

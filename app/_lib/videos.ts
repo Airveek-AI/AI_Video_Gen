@@ -6,6 +6,7 @@ import type { ServerQuestion } from "./video-questions";
 import { parseReport, splitStep, type ChangeReport, type NoteProgress } from "./notes";
 import { parseLiveLinks, type LiveLinks } from "./live-pack";
 import { parseTimeline, timelineVersionOf, TIMELINE_VERSION, type Timeline } from "./timeline";
+import { isStaleUpload, STALE_UPLOAD_TEXT } from "./upload-health";
 import { EDIT_INVALID_TEXT, mediaType, parseSeconds, qualities, TIMELINE_LOAD_TEXT, TIMELINE_RELOAD_TEXT, videoErrorText, type VideoQuality, type VideoStatus } from "./video-rules";
 
 export type Video = {
@@ -94,9 +95,11 @@ function parseVideo(value: unknown): Video {
   if (resultSeconds === undefined) throw listError();
   const split = splitStep(value.step as string | null);
   const parsed = value.airveek_video_files.map(parseFile).sort((a, b) => a.position - b.position);
+  // An upload with no progress for 60 minutes is shown as failed (the database stops counting it at the same time).
+  const stale = isStaleUpload(value.status, typeof value.updated_at === "string" ? value.updated_at : value.created_at);
   return {
-    id: value.id, title: value.title, prompt: value.prompt, style: value.style, status: value.status,
-    step: split.text, noteProgress: split.progress, error: value.error, createdAt: value.created_at, notes: value.notes, resultSeconds,
+    id: value.id, title: value.title, prompt: value.prompt, style: value.style, status: stale ? "failed" : value.status,
+    step: split.text, noteProgress: split.progress, error: stale ? STALE_UPLOAD_TEXT : value.error, createdAt: value.created_at, notes: value.notes, resultSeconds,
     originalsRemoved: parsed.length > 0 && parsed.every((file) => file.removed),
     files: parsed.map(({ name, size }) => ({ name, size })),
     // Missing when the database has not got the question columns yet (the list falls back to the old columns).
@@ -112,7 +115,7 @@ function parseVideo(value: unknown): Video {
   };
 }
 
-const videoColumns = "id,title,prompt,style,status,step,error,created_at,notes,result_seconds";
+const videoColumns = "id,title,prompt,style,status,step,error,created_at,updated_at,notes,result_seconds";
 const questionColumns = `${videoColumns},answers,questions,preview_at`;
 const changeColumns = `${questionColumns},parent,root,changeable`;
 const qualityColumns = `${changeColumns},quality`;
