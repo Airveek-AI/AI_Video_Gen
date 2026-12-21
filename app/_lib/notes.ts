@@ -456,11 +456,12 @@ export function failureText(failure: string, next: string): string {
 // "We couldn’t" and have none of them.
 const ENGINE_TEXT = /\d+\.\d+|\b\d+\s?(?:ms|s|px|kb|mb|fps)\b|quality check|ffmpeg|ffprobe|exception|traceback|timed? ?out|\b(?:error|code|exit|signal|null|undefined|NaN|ENOENT|EPIPE)\b|[{}[\]<>\\/=_]|node:/i;
 
-// What the panel says when a change failed: one calm sentence, and the engine's own text only for "Details" (null when the sentence
-// already is that text, or there is none).
+// What the panel says when a change failed: the engine's own plain sentence as it is ("We couldn’t ..." gets the usual tidy-up; any other
+// capitalised sentence of up to 300 characters with no code words is shown too). Anything else becomes one calm sentence plus "Details".
 export function failureView(failure: string, next: string): { text: string; details: string | null } {
   const raw = failure.replace(/\s+/g, " ").trim();
   if (/^We couldn[’']t/i.test(raw) && !ENGINE_TEXT.test(raw)) return { text: failureText(raw, next), details: null };
+  if (raw.length <= 300 && !ENGINE_TEXT.test(raw) && /^\p{Lu}/u.test(raw) && /[.!?]$/.test(raw)) return { text: raw, details: null };
   return { text: `Something went wrong on our side while making ${next}.`, details: raw && raw !== "Please try again." ? Array.from(raw).slice(0, 600).join("") : null };
 }
 

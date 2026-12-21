@@ -319,6 +319,15 @@ test("failureView: an engine error never reaches the creator, only Details; the 
   assert.equal(failureView("We couldn’t render: ffmpeg exited with code 1", "v2").details, "We couldn’t render: ffmpeg exited with code 1");
   assert.deepEqual(failureView("", "v2"), { text: "Something went wrong on our side while making v2.", details: null });
   assert.equal(failureView("x".repeat(900), "v2").details.length, 600);
+  const colour = "I can't change the colour yet because this video has no brand colours set. The text, zooms and highlights can still be changed.";
+  assert.deepEqual(failureView(colour, "v2"), { text: colour, details: null });
+  assert.deepEqual(failureView("I couldn’t make that change. Try saying it in another way.", "v2"), { text: "I couldn’t make that change. Try saying it in another way.", details: null });
+  const notReady = "Changing this kind of video from the chat is not ready yet. Upload the clip again and put the change in your request.";
+  assert.deepEqual(failureView(notReady, "v2"), { text: notReady, details: null });
+  assert.deepEqual(failureView("editing failed", "v2"), { text: "Something went wrong on our side while making v2.", details: "editing failed" });
+  const long = `Please ${"wait ".repeat(60)}now.`;
+  assert.ok(long.length > 300);
+  assert.equal(failureView(long, "v2").text, "Something went wrong on our side while making v2.");
 });
 
 test("saveSent/loadSent: the notes and ask of the last Apply come back after a reload, once, and never under another plan", () => {
