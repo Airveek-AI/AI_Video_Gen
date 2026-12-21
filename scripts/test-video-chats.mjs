@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { branchOf, changeBase, chatDefaults, chatIdOf, chatsOf, failedChangeOf, versionNumber } from "../app/_lib/video-chats.ts";
+import { branchOf, changeBase, changeFinished, chatDefaults, chatIdOf, chatsOf, failedChangeOf, versionNumber } from "../app/_lib/video-chats.ts";
 
 const video = (id, extra = {}) => ({
   id, title: `Title ${id}`, prompt: `prompt ${id}`, status: "done", createdAt: "2026-12-16T10:00:00.000Z",
@@ -143,4 +143,18 @@ test("failedChangeOf: only the newest change made from this version, and only wh
   // A failure from another version is not this version's.
   assert.equal(failedChangeOf([v1, video("v2", { parent: "v1", root: "v1" }), video("f2", { parent: "v2", root: "v1", status: "failed" })], "v1"), undefined);
   assert.equal(failedChangeOf([v1, failed], undefined), undefined);
+});
+
+test("changeFinished: the editor never jumps when a change finishes; it offers the new version", () => {
+  // Watching the version the change was made from (v1), v2 finishes: stay on v1, offer v2.
+  assert.deepEqual(changeFinished({ was: true, busy: false, openId: "v1", earlyId: null, newestDoneId: "v2" }), { kind: "offer", id: "v2" });
+  // Watching an older version (v1 while v3 was made from v2): stay, offer v3.
+  assert.deepEqual(changeFinished({ was: true, busy: false, openId: "v1", earlyId: null, newestDoneId: "v3" }), { kind: "offer", id: "v3" });
+  // The version shown early from its live preview gets its final file: said once, nothing to offer.
+  assert.deepEqual(changeFinished({ was: true, busy: false, openId: "v2", earlyId: "v2", newestDoneId: "v2" }), { kind: "final-ready" });
+  // Already on the newest version, still busy, never busy, or the editor is closed: nothing.
+  assert.equal(changeFinished({ was: true, busy: false, openId: "v2", earlyId: null, newestDoneId: "v2" }), null);
+  assert.equal(changeFinished({ was: true, busy: true, openId: "v1", earlyId: null, newestDoneId: "v1" }), null);
+  assert.equal(changeFinished({ was: false, busy: false, openId: "v1", earlyId: null, newestDoneId: "v2" }), null);
+  assert.equal(changeFinished({ was: true, busy: false, openId: null, earlyId: null, newestDoneId: "v2" }), null);
 });

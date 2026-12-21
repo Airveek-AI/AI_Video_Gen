@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  checkDraft, isActive, mediaType, MAX_FILE_BYTES, parseSeconds, statusText, timeText, totalLengthError, videoErrorText,
+  CHANGE_RUNNING_TEXT, checkDraft, isActive, mediaType, MAX_FILE_BYTES, parseSeconds, sendWhileBusyText, statusText, timeText, totalLengthError, videoErrorText,
 } from "../app/_lib/video-rules.ts";
 
 const file = (name, type = "", size = 1024) => ({ name, type, size });
@@ -137,4 +137,12 @@ test("parseSeconds accepts numbers and numeric strings, null, and nothing else",
   assert.equal(parseSeconds(""), undefined);
   assert.equal(parseSeconds(undefined), undefined);
   assert.equal(parseSeconds({}), undefined);
+});
+
+test("Enter with no files while a change is being made says so, not \"Add a video to start.\"", () => {
+  assert.equal(sendWhileBusyText({ fileCount: 0, changeRunning: true }), CHANGE_RUNNING_TEXT);
+  assert.doesNotMatch(CHANGE_RUNNING_TEXT, /Add a video/);
+  assert.equal(sendWhileBusyText({ fileCount: 0, changeRunning: false }), null);
+  // A new upload with files goes on to the usual checks.
+  assert.equal(sendWhileBusyText({ fileCount: 1, changeRunning: true }), null);
 });

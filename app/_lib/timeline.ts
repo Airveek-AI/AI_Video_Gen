@@ -263,6 +263,21 @@ export function wordsIn(timeline: Pick<Timeline, "words">, a: number, b: number)
   return timeline.words.filter((word) => word.i <= high && (word.to ?? word.i) >= low);
 }
 
+// A drag on the timeline in Select mode, from `from` to `to` seconds: the transcript range of the words it covers, to ask about,
+// and where the playhead stays, which is where the pointer was let go (it followed the pointer all the way, so it never jumps back
+// to the first word). Null for a drag under 0.3 s (a click: only a seek) or one over no words.
+export const DRAG_SELECT_MIN_S = 0.3;
+export function dragSelection(timeline: Pick<Timeline, "words">, from: number, to: number): { a: number; b: number; at: number } | null {
+  const t0 = Math.min(from, to);
+  const t1 = Math.max(from, to);
+  if (t1 - t0 < DRAG_SELECT_MIN_S) return null;
+  const words = timeline.words.filter((word) => word.t1 > t0 && word.t0 < t1);
+  const first = words[0];
+  const last = words[words.length - 1];
+  if (!first || !last) return null;
+  return { a: first.i, b: last.to ?? last.i, at: to };
+}
+
 const clip = (text: string, max: number) => {
   const chars = Array.from(text.trim().replace(/\s+/g, " "));
   return chars.length <= max ? chars.join("") : `${chars.slice(0, max - 1).join("").trimEnd()}…`;

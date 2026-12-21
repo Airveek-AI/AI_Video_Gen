@@ -10,8 +10,8 @@ import { dismissNudge, EXPLORE_PATH, EXPLORE_VIDEO_PATH, getExplore, isShareId, 
 import { TEAM_TEMPLATES_PATH } from "../_lib/team-templates";
 import { fileKey, isMedia } from "../_lib/media";
 import { ownStateOf } from "../_lib/own-styles";
-import { checkDraft, isActive, MAX_CHANGE, mediaType, videoErrorText, type VideoQuality } from "../_lib/video-rules";
-import { branchOf, canChangeFrom, changeBase, chatDefaults, chatIdOf, chatsOf, failedChangeOf, versionNumber, versionRows } from "../_lib/video-chats";
+import { checkDraft, isActive, MAX_CHANGE, mediaType, sendWhileBusyText, videoErrorText, type VideoQuality } from "../_lib/video-rules";
+import { branchOf, canChangeFrom, changeBase, changeFinished, chatDefaults, chatIdOf, chatsOf, failedChangeOf, versionNumber, versionRows } from "../_lib/video-chats";
 import { answerIsOn, isSettingQuestion, setAnswer, settleAnswer, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
 import { answerVideo, changeVideo, deleteVideo, sendVideo, warmEngine, type Video } from "../_lib/videos";
 import { isWholeFilm, targetLabel, type Ask, type ChangeSpec, type ChangeSpecV2 } from "../_lib/edit-tray";
@@ -23,7 +23,7 @@ import { AuthModal } from "./auth-modal";
 import { Composer } from "./composer";
 import { CreditsBalance } from "./credits-balance";
 import { Dialog, ModalSurface } from "./dialog";
-import { EditSettingsPanel } from "./edit-settings";
+import { EditSettingsButton, EditSettingsPanel } from "./edit-settings";
 import { EditorSidebar } from "./editor-sidebar";
 import { ExploreView } from "./explore-view";
 import { ShareDialog, UnshareDialog } from "./share-dialog";
@@ -224,23 +224,33 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     editorSync(null);
     router.replace("/", { scroll: false });
   }, [accountId, listReady, editorOpenId, knownEdit, editorSync, router]);
-  // When the change being made is finished, the editor moves to the new version and says so.
+  // When the change being made is finished, the editor stays on the version being watched and offers the new one (see changeFinished).
   const newestDone = shown.findLast((turn) => turn.status === "done");
+  // The new version offered, on the version it was offered on; it goes once the creator opens it or moves to another version.
+  const [offer, setOffer] = useState<{ id: string; label: string; on: string } | null>(null);
   useEffect(() => {
     const was = wasBusy.current;
     wasBusy.current = busy;
-    // The version shown early while it was made now has its final file: said once, the editor stays where it is.
-    if (was && !busy && editorEarlyId !== null && editorEarlyId === editorOpenId && newestDone?.id === editorOpenId) {
+    const finish = changeFinished({ was, busy, openId: editorOpenId, earlyId: editorEarlyId, newestDoneId: newestDone?.id ?? null });
+    if (!finish) return;
+    if (finish.kind === "final-ready") {
       setAnnounce("The final file is ready");
       return;
     }
-    if (!was || busy || !editorOpenId || !newestDone || newestDone.id === editorOpenId) return;
-    const chat = chats.find((item) => item.id === chatIdOf(newestDone));
-    editorLanded(newestDone.id);
-    editorSync(newestDone.id);
-    router.replace(`/?edit=${encodeURIComponent(newestDone.id)}`, { scroll: false });
-    setAnnounce(chat ? `v${versionNumber(newestDone, chat)} is ready` : "The new version is ready");
-  }, [busy, editorOpenId, editorEarlyId, newestDone, chats, editorSync, editorLanded, router]);
+    const chat = newestDone ? chats.find((item) => item.id === chatIdOf(newestDone)) : undefined;
+    const label = chat && newestDone ? `v${versionNumber(newestDone, chat)}` : "The new version";
+    setOffer({ id: finish.id, label, on: editorOpenId ?? "" });
+    setAnnounce(`${label} is ready`);
+  }, [busy, editorOpenId, editorEarlyId, newestDone, chats]);
+  const offered = offer && offer.on === editorOpenId && offer.id !== editorOpenId ? offer : null;
+  const openOffered = useCallback(() => {
+    if (!offered) return;
+    editorLanded(offered.id);
+    editorSync(offered.id);
+    router.replace(`/?edit=${encodeURIComponent(offered.id)}`, { scroll: false });
+    setOffer(null);
+    setAnnounce("");
+  }, [offered, editorLanded, editorSync, router]);
   const activeTurn = shown.findLast((turn) => isActive(turn.status));
   const nextLabel = `v${shown.filter((turn) => turn.status === "done").length + 1}`;
   const changePercent = activeTurn ? changeProgressOf(activeTurn.status, activeTurn.step).percent : 100;
@@ -669,6 +679,12 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       await sendChange(base, prompt.trim());
       return;
     }
+    // A change of this chat is being made: say so, rather than asking for a video.
+    const waiting = sendWhileBusyText({ fileCount: files.length, changeRunning: changing || (inEditor && editor.busy) });
+    if (waiting) {
+      setFileError(waiting);
+      return;
+    }
     if (ownState === "failed") {
       setFileError("Your style couldn’t be made. Pick another style, or clear it and send again.");
       return;
@@ -859,9 +875,10 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
             </div>
             {inChat && !offHome && !inEditor && shown[0] && <p id="chat-title" className="hidden min-w-0 max-w-[50%] truncate text-sm md:block">{shown[0].title}</p>}
             <div className="ml-auto flex items-center gap-1">
-              <button id="open-edit-settings" type="button" aria-label="Edit settings" aria-haspopup="dialog" aria-expanded={modal === "settings"} onClick={() => setModal("settings")} className="grid size-9 place-items-center rounded-full text-stone-500 hover:bg-stone-200 md:hidden">
-                <SlidersHorizontal aria-hidden="true" size={17} />
-              </button>
+              {/* While editing, this header is hidden on phones and the editor's own bar has this button. */}
+              {!inEditor && (
+                <EditSettingsButton open={modal === "settings"} onOpen={() => setModal("settings")} size={17} className="grid size-9 place-items-center rounded-full text-stone-500 hover:bg-stone-200 md:hidden" />
+              )}
             <button id="open-upgrade" type="button" onClick={() => setModal("upgrade")} className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-[13px]/4 font-normal whitespace-nowrap text-[oklch(0.681_0.162_75.834)] transition-colors hover:bg-amber-100/60">
               <Zap aria-hidden="true" size={16} className="fill-amber-400 stroke-amber-400" /> Upgrade
             </button>
@@ -897,7 +914,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
             {inEditor ? (
               <ChatEditor editor={editor} progress={editorProgress} announce={announce} onRetry={retryChange}
                 next={nextLabel} percent={changePercent} failure={failedChange ? failedChange.error ?? "" : undefined}
-                ask={askAI} onOpenSettings={openEditSettings} onOpenVersion={openEditor} fromLabel={editor.applied ? labelOfId(editor.applied.from) : "the earlier version"}
+                ask={askAI} onOpenSettings={openEditSettings} settingsOpen={modal === "settings"} newVersion={offered ? { label: offered.label, onOpen: openOffered } : undefined} onOpenVersion={openEditor} fromLabel={editor.applied ? labelOfId(editor.applied.from) : "the earlier version"}
                 trayHost={trayHost} onApply={() => void applyEdits()} applying={applying} versions={editorVersions} />
             ) : inChat && accountId ? (
               <VideoConversation

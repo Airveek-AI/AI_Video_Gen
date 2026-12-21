@@ -3,7 +3,7 @@
 import { AudioLines, Film, Music2, Sparkles, Subtitles, Type } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { graphicText, mergeRanges, pathOfScene, spanText, type Lane, type Range } from "../_lib/edit-guide";
-import { clock as clockText, sceneAt, wordAt, wordsIn, type Scene, type Timeline } from "../_lib/timeline";
+import { clock as clockText, dragSelection, sceneAt, wordAt, wordsIn, type Scene, type Timeline } from "../_lib/timeline";
 import { timeOf } from "../_lib/notes";
 import { useEditorTime, type ChatEditor } from "./use-chat-editor";
 
@@ -440,11 +440,8 @@ export function TimelineStrip({ editor }: { editor: ChatEditor }) {
     const a = Math.min(state.from, at);
     const b = Math.max(state.from, at);
     if (!commenting) {
-      if (b - a < 0.3 || !timeline) return;
-      const words = timeline.words.filter((word) => word.t1 > a && word.t0 < b);
-      const first = words[0];
-      const last = words[words.length - 1];
-      if (first && last) editor.selectWords(first.i, last.to ?? last.i);
+      const picked = timeline ? dragSelection(timeline, state.from, at) : null;
+      if (picked) editor.selectWords(picked.a, picked.b, picked.at);
       return;
     }
     if (b - a < 0.3) editor.startDraft({ t0: a, t1: Math.min(duration, a + 1), lane: state.lane });

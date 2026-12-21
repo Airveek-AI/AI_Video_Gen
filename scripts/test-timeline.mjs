@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { labelOf, partName, parseRange, parseTimeline, sceneAt, timelineVersionOf, wordAt, wordsIn } from "../app/_lib/timeline.ts";
+import { dragSelection, labelOf, partName, parseRange, parseTimeline, sceneAt, timelineVersionOf, wordAt, wordsIn } from "../app/_lib/timeline.ts";
 
 const raw = () => JSON.parse(readFileSync(new URL("./fixtures/timeline.json", import.meta.url), "utf8"));
 const timeline = () => parseTimeline(raw());
@@ -130,4 +130,16 @@ test("sfx: missing gives null, a good list parses, a bad item or more than 80 gi
   const notList = raw(); notList.sfx = "x";
   assert.equal(parseTimeline(notList).sfx, null);
   assert.ok(parseTimeline(notList), "a bad sfx list never blocks editing");
+});
+
+test("a drag in Select mode picks the words it covers and leaves the playhead where it was let go", () => {
+  const tl = timeline();
+  // Left to right, 1.4 s to 2.9 s: words 3..6; the playhead stays at the release point, not the first word (1.32 s).
+  assert.deepEqual(dragSelection(tl, 1.4, 2.9), { a: 3, b: 6, at: 2.9 });
+  // Right to left: the same words, the playhead at the release point (the start of the range).
+  assert.deepEqual(dragSelection(tl, 2.9, 1.4), { a: 3, b: 6, at: 1.4 });
+  // Under 0.3 s is a click: no selection.
+  assert.equal(dragSelection(tl, 1.4, 1.6), null);
+  // Past the last word: no words, no selection.
+  assert.equal(dragSelection(tl, tl.duration + 1, tl.duration + 3), null);
 });

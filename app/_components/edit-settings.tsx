@@ -1,4 +1,4 @@
-import { ChevronRight, ImagePlus, X } from "lucide-react";
+import { ChevronRight, ImagePlus, SlidersHorizontal, X } from "lucide-react";
 import { useRef } from "react";
 import { LOGO_TYPES, type SettingKey } from "../_lib/edit-settings";
 import type { EditSettingsState } from "./use-edit-settings";
@@ -43,6 +43,16 @@ type PanelProps = {
 };
 
 // The creator's switches for the next edit. A switch saves at once; the note says when it takes effect.
+// The phone's Edit settings button, which opens the settings sheet: in the page header, and in the editor's own bar while editing
+// (the header is hidden there). Only one of them is on the page at a time.
+export function EditSettingsButton({ open, onOpen, className, size }: { open: boolean; onOpen: () => void; className: string; size: number }) {
+  return (
+    <button id="open-edit-settings" type="button" aria-label="Edit settings" title="Edit settings" aria-haspopup="dialog" aria-expanded={open} onClick={onOpen} className={className}>
+      <SlidersHorizontal aria-hidden="true" size={size} />
+    </button>
+  );
+}
+
 export function EditSettingsPanel({ scope, state, styleLabel, onChooseStyle }: PanelProps) {
   const prefix = scope === "sheet" ? "sheet-" : "";
   const sid = (name: string) => `${prefix}${name}`;

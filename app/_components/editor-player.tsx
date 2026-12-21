@@ -2,8 +2,8 @@
 
 import { Pause, Play, RotateCcw, RotateCw, Volume2 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { videoDriver } from "../_lib/player-driver";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { followVideo, videoDriver } from "../_lib/player-driver";
 import { clock as clockText, sceneAt } from "../_lib/timeline";
 import type { LiveStatus } from "./live-player";
 import { PlayerOutline } from "./player-outline";
@@ -121,66 +121,36 @@ export function EditorPlayer({ editor, note, next }: Props) {
     reloads.current = { light: 0, full: 0 };
   }, [baseId]);
 
+  // The video element on screen, as state: it can be replaced (the live player failing hands back to a new one, a link that fails
+  // and comes back, a later change), and every effect below follows whichever element is current, never only the first one.
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+  const attachVideo = useCallback((element: HTMLVideoElement | null) => {
+    videoRef.current = element;
+    setVideo(element);
+  }, [videoRef]);
+
   // The editor's seek, play and pause reach the preview video through this (the live player registers its own).
   useEffect(() => {
-    const element = videoRef.current;
-    if (!element) return;
-    return bindDriver(videoDriver(element));
-  }, [videoRef, bindDriver, shown, liveOn]);
+    if (!video) return;
+    return bindDriver(videoDriver(video));
+  }, [video, bindDriver]);
 
-  // The playhead follows each painted frame when the browser can say so, else the media clock.
+  // The playhead, the time and the Play button follow whichever video element is on screen (see followVideo).
   useEffect(() => {
-    const element = videoRef.current;
-    if (!element || !shown) return;
-    let frameHandle = 0;
-    let rafHandle = 0;
-    const withFrames = typeof element.requestVideoFrameCallback === "function";
-    const onFrame = () => {
-      player.onTime(element.currentTime);
-      frameHandle = element.requestVideoFrameCallback(onFrame);
-    };
-    const tick = () => {
-      player.onTime(element.currentTime);
-      if (!element.paused && !element.ended) rafHandle = requestAnimationFrame(tick);
-    };
-    const onPlay = () => {
-      player.onPlaying(true);
-      setBlockedAt(null);
-      if (!withFrames) rafHandle = requestAnimationFrame(tick);
-    };
-    const onPause = () => {
-      player.onPlaying(false);
-      player.onTime(element.currentTime);
-    };
-    const onSeeked = () => player.onTime(element.currentTime);
-    if (withFrames) frameHandle = element.requestVideoFrameCallback(onFrame);
-    element.addEventListener("play", onPlay);
-    element.addEventListener("pause", onPause);
-    element.addEventListener("ended", onPause);
-    element.addEventListener("seeked", onSeeked);
-    element.addEventListener("timeupdate", onSeeked);
-    return () => {
-      if (withFrames) element.cancelVideoFrameCallback(frameHandle);
-      cancelAnimationFrame(rafHandle);
-      element.removeEventListener("play", onPlay);
-      element.removeEventListener("pause", onPause);
-      element.removeEventListener("ended", onPause);
-      element.removeEventListener("seeked", onSeeked);
-      element.removeEventListener("timeupdate", onSeeked);
-    };
-  }, [videoRef, player, shown]);
+    if (!video || !shown) return;
+    return followVideo(video, player, () => setBlockedAt(null));
+  }, [video, player, shown]);
 
   // Closing the editor (or the element being replaced) lets go of that video and its memory. The element is captured here, so a newer one is never blanked.
-  const mounted = Boolean(shown) && !(failedLink !== null && failedLink === shown);
   useEffect(() => {
-    const element = videoRef.current;
+    const element = video;
     if (!element) return;
     return () => {
       element.pause();
       element.removeAttribute("src");
       element.load();
     };
-  }, [videoRef, mounted]);
+  }, [video]);
 
   // "Your connection is slow" only if the first frame has not come after 4 s.
   useEffect(() => {
@@ -191,6 +161,7 @@ export function EditorPlayer({ editor, note, next }: Props) {
 
   // A new version that landed starts by itself, 1.5 s before its first change. Sound first; if the browser says no, muted with a button; if that is refused too, a button.
   useEffect(() => {
+    // The element on screen now (the same one as `video`, which is in the dependencies so a replaced element is used too).
     const element = videoRef.current;
     if (startAt === null || !element || !src) return;
     let cancelled = false;
@@ -219,7 +190,7 @@ export function EditorPlayer({ editor, note, next }: Props) {
       cancelled = true;
       element.removeEventListener("loadedmetadata", run);
     };
-  }, [startAt, src, videoRef, seek, consumeStart, baseId]);
+  }, [startAt, src, video, videoRef, seek, consumeStart, baseId]);
 
   function onError() {
     if (!shown) return;
@@ -276,7 +247,7 @@ export function EditorPlayer({ editor, note, next }: Props) {
             {!loaded && <Placeholder editor={editor} />}
             <video
               id="editor-video"
-              ref={videoRef}
+              ref={attachVideo}
               src={shown ?? undefined}
               preload={preloadFor(light)}
               playsInline

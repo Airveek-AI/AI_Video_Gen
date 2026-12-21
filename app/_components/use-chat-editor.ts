@@ -167,8 +167,8 @@ export type ChatEditor = {
   /** Where the player should start and play by itself (the first change minus 1.5 s), or null. */
   startAt: number | null;
   consumeStart: () => void;
-  /** Selects the words a..b and seeks to the first one. Null clears the selection. Ignored while read-only. */
-  selectWords: (a: number, b: number) => void;
+  /** Selects the words a..b and seeks to `at`, or to the first word without it (a drag keeps the playhead where it was let go). Ignored while read-only. */
+  selectWords: (a: number, b: number, at?: number) => void;
   /** Selects a scene by id (its whole word range), seeks to its start. Ignored while read-only. */
   selectScene: (id: string) => void;
   /** Clears the selection. */
@@ -526,14 +526,14 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     return null;
   }, [selection, target, timeline]);
 
-  const pickWords = useCallback((a: number, b: number): boolean => {
+  const pickWords = useCallback((a: number, b: number, at?: number): boolean => {
     if (!baseId || !timeline) return false;
     const low = Math.min(a, b);
     const high = Math.max(a, b);
     const words = wordsIn(timeline, low, high);
     if (words.length === 0) return false;
     setPick({ id: baseId, sel: { a: low, b: high, kind: "words", scene: null } });
-    seek(words[0]!.t0);
+    seek(at ?? words[0]!.t0);
     return true;
   }, [baseId, timeline, seek]);
   const pickScene = useCallback((id: string): boolean => {
@@ -546,8 +546,8 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     return true;
   }, [baseId, timeline, seek]);
 
-  const selectWords = useCallback((a: number, b: number) => {
-    if (!readOnly) pickWords(a, b);
+  const selectWords = useCallback((a: number, b: number, at?: number) => {
+    if (!readOnly) pickWords(a, b, at);
   }, [readOnly, pickWords]);
   const selectScene = useCallback((id: string) => {
     if (!readOnly) pickScene(id);

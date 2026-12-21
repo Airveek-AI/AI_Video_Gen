@@ -9,6 +9,7 @@ import { versionTitle } from "../_lib/notes";
 import { TIMELINE_RELOAD_TEXT } from "../_lib/video-rules";
 import type { VersionEntry } from "./versions-panel";
 import { EditGuide } from "./edit-guide";
+import { EditSettingsButton } from "./edit-settings";
 import { EditorPlayer } from "./editor-player";
 import { EditTray } from "./edit-tray";
 import { TimelineStrip, usePhone } from "./timeline-strip";
@@ -30,6 +31,10 @@ type Props = {
   // The chat box, Edit settings and the older version, which the guide's steps reach for.
   ask: (text?: string) => void;
   onOpenSettings: () => void;
+  // Whether the phone's Edit settings sheet is open (for its button in the bar).
+  settingsOpen?: boolean;
+  // A newer version finished while this one is on screen: the editor stays here and offers it.
+  newVersion?: { label: string; onOpen: () => void };
   onOpenVersion: (id: string) => void;
   fromLabel: string;
   // Where the changes bar sits (in the dock beside the chat box), and the Apply the bar and the chat box share.
@@ -91,7 +96,7 @@ const watchOnline = (notify: () => void) => {
 };
 const useOffline = () => useSyncExternalStore(watchOnline, () => !navigator.onLine, () => false);
 
-export function ChatEditor({ editor, progress, notice, announce, next, percent, failure, ask, onOpenSettings, onOpenVersion, fromLabel, trayHost, onApply, applying, onRetry, versions }: Props) {
+export function ChatEditor({ editor, progress, notice, announce, next, percent, failure, ask, onOpenSettings, settingsOpen = false, newVersion, onOpenVersion, fromLabel, trayHost, onApply, applying, onRetry, versions }: Props) {
   const { status, timeline, readOnlyReason, busy } = editor;
   const phone = usePhone();
   const offline = useOffline();
@@ -198,6 +203,10 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
             {finalFile === "ready" ? "Final file ready" : "Making the final file…"}
           </p>
         )}
+        {/* Phone: the page header is hidden while editing, so Edit settings opens from here (laptop: the settings rail on the right). */}
+        {phone && (
+          <EditSettingsButton open={settingsOpen} onOpen={onOpenSettings} size={16} className={`${iconButton} hover:bg-panel`} />
+        )}
         <button
           id="editor-theme"
           type="button"
@@ -209,6 +218,12 @@ export function ChatEditor({ editor, progress, notice, announce, next, percent, 
         >{dark ? <Sun aria-hidden="true" size={16} /> : <Moon aria-hidden="true" size={16} />}</button>
       </div>
 
+      {newVersion && (
+        <div id="new-version-ready" role="status" className="mb-2 flex shrink-0 items-center gap-3 rounded-[8px] border border-line bg-panel px-4 py-2 text-[13px] leading-5 md:mb-2">
+          <span className="min-w-0 flex-1"><span className="font-medium">{newVersion.label} is ready.</span> You’re still on {editor.label || "this version"}.</span>
+          <button id="open-new-version" type="button" onClick={newVersion.onOpen} className="inline-flex h-8 shrink-0 items-center rounded-[8px] bg-ink px-3 text-[13px] font-medium text-white outline-none hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 max-md:h-11">Open {/^v\d+$/.test(newVersion.label) ? newVersion.label : "it"}</button>
+        </div>
+      )}
       {notice && <p role="alert" className="mb-2 shrink-0 rounded-[8px] bg-red-50 px-4 py-2 text-[13px] leading-5 text-red-700">{notice}</p>}
 
       {phone ? (

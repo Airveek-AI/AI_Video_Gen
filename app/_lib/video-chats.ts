@@ -94,3 +94,16 @@ export function failedChangeOf<T extends Pick<Video, "id" | "parent" | "status">
   const last = chatVideos.findLast((video) => video.parent === baseId && video.id !== pending);
   return last?.status === "failed" ? last : undefined;
 }
+
+// What the editor does when the change being made has just finished (`was` busy, now not). The version shown early from its live
+// preview gets its final file in place: said once. Otherwise the creator stays on the version they are watching, whichever it is
+// (also the one the change was made from), and is offered the new one with a button; the editor never jumps by itself.
+export type ChangeFinish = { kind: "final-ready" } | { kind: "offer"; id: string } | null;
+export function changeFinished({ was, busy, openId, earlyId, newestDoneId }: {
+  was: boolean; busy: boolean; openId: string | null; earlyId: string | null; newestDoneId: string | null;
+}): ChangeFinish {
+  if (!was || busy) return null;
+  if (earlyId !== null && earlyId === openId && newestDoneId === openId) return { kind: "final-ready" };
+  if (!openId || !newestDoneId || newestDoneId === openId) return null;
+  return { kind: "offer", id: newestDoneId };
+}

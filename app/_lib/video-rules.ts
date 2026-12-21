@@ -55,6 +55,12 @@ export function mediaType(file: Pick<DraftFile, "name" | "type">): MediaType | n
   return byExtension.get(file.name.slice(dot + 1).toLowerCase()) ?? null;
 }
 
+// Enter (or Send) with no files while a change of this chat is being made: what to say instead of asking for a video.
+export const CHANGE_RUNNING_TEXT = "A change is being made. Send your next one when it’s ready.";
+export function sendWhileBusyText({ fileCount, changeRunning }: { fileCount: number; changeRunning: boolean }): string | null {
+  return fileCount === 0 && changeRunning ? CHANGE_RUNNING_TEXT : null;
+}
+
 export function checkDraft({ prompt, files }: { prompt: string; files: DraftFile[] }): string | null {
   if (!files.some((file) => mediaType(file)?.startsWith("video/"))) return "Add a video to start.";
   if (files.length > MAX_FILES) return "Add up to 10 files.";
