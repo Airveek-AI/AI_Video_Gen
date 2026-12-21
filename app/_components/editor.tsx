@@ -197,6 +197,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const editorDark = useEditorDark();
   const [announce, setAnnounce] = useState("");
   const wasBusy = useRef(false);
+  // The version the change being made was sent from: a creator still on it when the change finishes is taken to the new version.
+  const changeMadeFrom = useRef<string | null>(null);
   // A reload or a shared link with ?edit= opens the chat that holds that version.
   const [editOpened, setEditOpened] = useState<string>();
   if (!editor.openId && editOpened) setEditOpened(undefined);
@@ -227,14 +229,19 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     editorSync(null);
     router.replace("/", { scroll: false });
   }, [accountId, listReady, editorOpenId, knownEdit, editorSync, router]);
-  // When the change being made is finished, the editor stays on the version being watched and offers the new one (see changeFinished).
+  // When the change being made is finished, the editor opens the new version, or offers it when another version was opened meanwhile (see changeFinished).
   const newestDone = shown.findLast((turn) => turn.status === "done");
   // The new version offered, on the version it was offered on; it goes once the creator opens it or moves to another version.
   const [offer, setOffer] = useState<{ id: string; label: string; on: string } | null>(null);
+  const goToVersion = useCallback((id: string) => {
+    editorLanded(id);
+    editorSync(id);
+    router.replace(`/?edit=${encodeURIComponent(id)}`, { scroll: false });
+  }, [editorLanded, editorSync, router]);
   useEffect(() => {
     const was = wasBusy.current;
     wasBusy.current = busy;
-    const finish = changeFinished({ was, busy, openId: editorOpenId, earlyId: editorEarlyId, newestDoneId: newestDone?.id ?? null });
+    const finish = changeFinished({ was, busy, openId: editorOpenId, earlyId: editorEarlyId, newestDoneId: newestDone?.id ?? null, fromId: changeMadeFrom.current });
     if (!finish) return;
     if (finish.kind === "final-ready") {
       setAnnounce("The final file is ready");
@@ -242,18 +249,21 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     }
     const chat = newestDone ? chats.find((item) => item.id === chatIdOf(newestDone)) : undefined;
     const label = chat && newestDone ? `v${versionNumber(newestDone, chat)}` : "The new version";
+    if (finish.kind === "open") {
+      goToVersion(finish.id);
+      setAnnounce(`${label} is ready`);
+      return;
+    }
     setOffer({ id: finish.id, label, on: editorOpenId ?? "" });
     setAnnounce(`${label} is ready`);
-  }, [busy, editorOpenId, editorEarlyId, newestDone, chats]);
+  }, [busy, editorOpenId, editorEarlyId, newestDone, chats, goToVersion]);
   const offered = offer && offer.on === editorOpenId && offer.id !== editorOpenId ? offer : null;
   const openOffered = useCallback(() => {
     if (!offered) return;
-    editorLanded(offered.id);
-    editorSync(offered.id);
-    router.replace(`/?edit=${encodeURIComponent(offered.id)}`, { scroll: false });
+    goToVersion(offered.id);
     setOffer(null);
     setAnnounce("");
-  }, [offered, editorLanded, editorSync, router]);
+  }, [offered, goToVersion]);
   const activeTurn = shown.findLast((turn) => isActive(turn.status));
   const nextLabel = `v${shown.filter((turn) => turn.status === "done").length + 1}`;
   const changePercent = activeTurn ? changeProgressOf(activeTurn.status, activeTurn.step).percent : 100;
@@ -646,6 +656,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       createdAt: new Date().toISOString(), notes: null, resultSeconds: null, originalsRemoved: false, answers: {}, questions: null, feelQuestion: null, previewAt: null, report: null,
       parent: parent.id, root, changeable: false, quality: parent.quality,
     };
+    changeMadeFrom.current = parent.id;
     setTouched(true);
     setChangeFrom(undefined);
     setPrompt("");

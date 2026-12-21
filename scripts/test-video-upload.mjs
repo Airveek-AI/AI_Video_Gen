@@ -620,6 +620,15 @@ test("download names are ASCII letters, digits, spaces, dashes and underscores, 
   assert.ok(long.length <= 60 && !long.endsWith(" "), long);
 });
 
+test("download names carry the version and trim the title, never the suffix", () => {
+  assert.equal(downloadName("My clip", 2), "My clip v2");
+  assert.equal(downloadName("My clip", 1), "My clip v1");
+  assert.equal(downloadName("My clip"), "My clip");
+  const long = downloadName("word ".repeat(30), 12);
+  assert.ok(long.length <= 60 && long.endsWith(" v12") && !long.includes("  "), long);
+  assert.equal(downloadName("\u6771\u4eac", 3), "airveek-video v3");
+});
+
 test("the download link carries the cleaned title, never the raw one", async () => {
   const { handler, log } = fake({ db: { resultFile: async () => ({ path: resultPath, title: 'Evil "name"\nnext\u00e9' }) } });
   const response = await call(handler, { action: "result", video });

@@ -145,16 +145,19 @@ test("failedChangeOf: only the newest change made from this version, and only wh
   assert.equal(failedChangeOf([v1, failed], undefined), undefined);
 });
 
-test("changeFinished: the editor never jumps when a change finishes; it offers the new version", () => {
-  // Watching the version the change was made from (v1), v2 finishes: stay on v1, offer v2.
-  assert.deepEqual(changeFinished({ was: true, busy: false, openId: "v1", earlyId: null, newestDoneId: "v2" }), { kind: "offer", id: "v2" });
-  // Watching an older version (v1 while v3 was made from v2): stay, offer v3.
-  assert.deepEqual(changeFinished({ was: true, busy: false, openId: "v1", earlyId: null, newestDoneId: "v3" }), { kind: "offer", id: "v3" });
-  // The version shown early from its live preview gets its final file: said once, nothing to offer.
-  assert.deepEqual(changeFinished({ was: true, busy: false, openId: "v2", earlyId: "v2", newestDoneId: "v2" }), { kind: "final-ready" });
+test("changeFinished: still on the version it was made from opens the new one; another version gets an offer", () => {
+  const base = { was: true, busy: false, earlyId: null };
+  // Still on v1, where the change was made: open v2 (results panel, auto-play, glow).
+  assert.deepEqual(changeFinished({ ...base, openId: "v1", newestDoneId: "v2", fromId: "v1" }), { kind: "open", id: "v2" });
+  // Opened v1 while v3 was made from v2: stay, offer v3 (the button gives the same result as the automatic open).
+  assert.deepEqual(changeFinished({ ...base, openId: "v1", newestDoneId: "v3", fromId: "v2" }), { kind: "offer", id: "v3" });
+  // The origin is not known (page reloaded): never jump, offer.
+  assert.deepEqual(changeFinished({ ...base, openId: "v1", newestDoneId: "v2", fromId: null }), { kind: "offer", id: "v2" });
+  // The version shown early from its live preview gets its final file: said once, nothing to open or offer.
+  assert.deepEqual(changeFinished({ was: true, busy: false, openId: "v2", earlyId: "v2", newestDoneId: "v2", fromId: "v1" }), { kind: "final-ready" });
   // Already on the newest version, still busy, never busy, or the editor is closed: nothing.
-  assert.equal(changeFinished({ was: true, busy: false, openId: "v2", earlyId: null, newestDoneId: "v2" }), null);
-  assert.equal(changeFinished({ was: true, busy: true, openId: "v1", earlyId: null, newestDoneId: "v1" }), null);
-  assert.equal(changeFinished({ was: false, busy: false, openId: "v1", earlyId: null, newestDoneId: "v2" }), null);
-  assert.equal(changeFinished({ was: true, busy: false, openId: null, earlyId: null, newestDoneId: "v2" }), null);
+  assert.equal(changeFinished({ ...base, openId: "v2", newestDoneId: "v2", fromId: "v1" }), null);
+  assert.equal(changeFinished({ ...base, busy: true, openId: "v1", newestDoneId: "v1", fromId: "v1" }), null);
+  assert.equal(changeFinished({ ...base, was: false, openId: "v1", newestDoneId: "v2", fromId: "v1" }), null);
+  assert.equal(changeFinished({ ...base, openId: null, newestDoneId: "v2", fromId: "v1" }), null);
 });

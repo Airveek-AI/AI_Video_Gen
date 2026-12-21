@@ -103,7 +103,7 @@ function VideoActions({ video, onDelete, download, explore, onEdit, callout = fa
   );
 }
 
-function ResultPlayer({ video, userId, onDelete, explore, onEdit, callout }: { video: Video; userId: string; onDelete: (id: string) => void; explore?: ExploreControls; onEdit?: (id: string) => void; callout: boolean }) {
+function ResultPlayer({ video, userId, onDelete, explore, onEdit, callout, version }: { video: Video; userId: string; onDelete: (id: string) => void; explore?: ExploreControls; onEdit?: (id: string) => void; callout: boolean; version?: number }) {
   const notesHeading = useId();
   const [result, setResult] = useState<Result>({ id: video.id, links: null, failed: false });
   const [round, setRound] = useState(0);
@@ -115,7 +115,7 @@ function ResultPlayer({ video, userId, onDelete, explore, onEdit, callout }: { v
 
   useEffect(() => {
     let alive = true;
-    getResult(userId, video.id).then((found) => {
+    getResult(userId, video.id, version).then((found) => {
       if (!alive) return;
       setResult({ id: video.id, links: { ...found, loadedAt: Date.now() }, failed: false });
     }, () => {
@@ -126,7 +126,7 @@ function ResultPlayer({ video, userId, onDelete, explore, onEdit, callout }: { v
     return () => {
       alive = false;
     };
-  }, [userId, video.id, round]);
+  }, [userId, video.id, version, round]);
 
   // A stale Download click fetched fresh links first; start the download once they are here.
   useEffect(() => {
@@ -220,7 +220,7 @@ export function VideoView({ video, userId, onDelete, version, explore, onEdit }:
       )}
 
       {video.status === "done" && version !== undefined && <p className="mt-4 text-[13px] text-muted">{versionTitle(`v${version}`, video)}</p>}
-      {video.status === "done" ? <ResultPlayer video={video} userId={userId} onDelete={onDelete} explore={explore} onEdit={onEdit} callout={version === 1} /> : <VideoActions video={video} onDelete={onDelete} />}
+      {video.status === "done" ? <ResultPlayer video={video} userId={userId} onDelete={onDelete} explore={explore} onEdit={onEdit} callout={version === 1} version={version} /> : <VideoActions video={video} onDelete={onDelete} />}
     </article>
   );
 }

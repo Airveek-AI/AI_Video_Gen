@@ -96,9 +96,16 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const maxBodyBytes = 64 * 1024;
 
 // The download name: ASCII letters, digits, spaces, dashes and underscores; any other run becomes one space.
-export function downloadName(title: string): string {
-  const cleaned = title.replace(/[^A-Za-z0-9 _-]+/g, " ").replace(/ +/g, " ").trim().slice(0, 60).trim();
-  return cleaned || "airveek-video";
+// With the version number the creator sees ("<title> v2"), so every version saves under its own name; the title is trimmed, never the suffix.
+export function downloadName(title: string, version?: number | null): string {
+  const suffix = version ? ` v${version}` : "";
+  const cleaned = title.replace(/[^A-Za-z0-9 _-]+/g, " ").replace(/ +/g, " ").trim().slice(0, 60 - suffix.length).trim();
+  return `${cleaned || "airveek-video"}${suffix}`;
+}
+
+// The version number the page sends for the download name: a whole number from 1 to 999; anything else is simply not used.
+function versionOf(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 999 ? value : null;
 }
 
 function invalid(): never {
@@ -359,7 +366,7 @@ async function result(deps: Dependencies, userId: string, body: Record<string, u
   const previews = previewPaths(file.path);
   const [watch, download, proxy, frames] = await Promise.all([
     deps.storage.signGet(file.path, { contentType: "video/mp4" }),
-    deps.storage.signGet(file.path, { filename: `${downloadName(file.title)}.mp4` }),
+    deps.storage.signGet(file.path, { filename: `${downloadName(file.title, versionOf(body.version))}.mp4` }),
     file.proxy && previews ? deps.storage.signGet(previews.proxy, { contentType: "video/mp4" }) : null,
     file.frames && previews ? deps.storage.signGet(previews.frames, { contentType: "image/jpeg" }) : null,
   ]);

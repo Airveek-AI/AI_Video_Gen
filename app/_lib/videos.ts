@@ -367,8 +367,9 @@ function optionalUrl(value: unknown): string | null {
   }
 }
 
-export async function getResult(userId: string, id: string): Promise<VideoResult> {
-  const data = await callVideoFunction(userId, { action: "result", video: id }, 30_000);
+// `version` (1, 2, ...) puts the version in the download name, so each version saves as its own file.
+export async function getResult(userId: string, id: string, version?: number): Promise<VideoResult> {
+  const data = await callVideoFunction(userId, { action: "result", video: id, ...(version ? { version } : {}) }, 30_000);
   if (!isRecord(data)) throw new Error(videoErrorText(""));
   return { watch: safeUrl(data.watch), download: safeUrl(data.download), proxy: optionalUrl(data.proxy), frames: optionalUrl(data.frames) };
 }

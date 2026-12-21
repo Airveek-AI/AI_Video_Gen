@@ -33,10 +33,10 @@ export function VersionHistory({ chatVideos, userId, uploading, targetId, onCont
     void turn?.querySelector("video")?.play().catch(() => undefined);
   }
 
-  async function download(id: string) {
+  async function download(id: string, version: number) {
     setError("");
     try {
-      const links = await getResult(userId, id);
+      const links = await getResult(userId, id, version > 0 ? version : undefined);
       const link = document.createElement("a");
       link.href = links.download;
       link.download = "";
@@ -68,7 +68,7 @@ export function VersionHistory({ chatVideos, userId, uploading, targetId, onCont
               {video.status === "done" && number > 0 && (
                 <div className="flex flex-wrap gap-2">
                   <button id={`version-play-${number}`} type="button" className={action} onClick={() => play(video.id)}><Play aria-hidden="true" size={13} />Play</button>
-                  <button id={`version-download-${number}`} type="button" className={action} onClick={() => void download(video.id)}><Download aria-hidden="true" size={13} />Download</button>
+                  <button id={`version-download-${number}`} type="button" className={action} onClick={() => void download(video.id, number)}><Download aria-hidden="true" size={13} />Download</button>
                   {onEdit && video.changeable && (
                     <button id={`version-edit-${number}`} type="button" className={action} onClick={() => onEdit(video.id)}><Pencil aria-hidden="true" size={13} />Edit</button>
                   )}
