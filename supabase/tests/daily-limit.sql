@@ -31,31 +31,31 @@ insert into auth.users (id, email, email_confirmed_at)
 select pg_temp.u(n), 'daily-limit-' || n || '@example.invalid', now() from generate_series(1, 5) as n;
 insert into public.airveek_team (user_id, role) values (pg_temp.u(2), 'member');
 
-select pg_temp.expect(public.airveek_daily_video_limit()::text, '10');
+select pg_temp.expect(public.airveek_daily_video_limit()::text, '50');
 
--- A normal user: ten inserts pass, the eleventh is daily_limit, and so is every later one.
-select pg_temp.expect(pg_temp.try_sql(format('select pg_temp.add(%L, 10)', pg_temp.u(1))), 'OK');
+-- A normal user: fifty inserts pass, the fifty-first is daily_limit, and so is every later one.
+select pg_temp.expect(pg_temp.try_sql(format('select pg_temp.add(%L, 50)', pg_temp.u(1))), 'OK');
 select pg_temp.expect(pg_temp.try_sql(format('select pg_temp.add(%L, 1)', pg_temp.u(1))), 'P0001 daily_limit');
 select pg_temp.expect(pg_temp.try_sql(format('select pg_temp.add(%L, 1)', pg_temp.u(1))), 'P0001 daily_limit');
-select pg_temp.expect((select count(*)::text from public.airveek_videos where user_id = pg_temp.u(1)), '10');
+select pg_temp.expect((select count(*)::text from public.airveek_videos where user_id = pg_temp.u(1)), '50');
 
 -- Other users are not affected by it.
 select pg_temp.expect(pg_temp.try_sql(format('select pg_temp.add(%L, 1)', pg_temp.u(3))), 'OK');
 
--- A single statement that adds eleven rows fails as a whole.
-select pg_temp.expect(pg_temp.try_sql(format('select pg_temp.add(%L, 11)', pg_temp.u(4))), 'P0001 daily_limit');
+-- A single statement that adds fifty-one rows fails as a whole.
+select pg_temp.expect(pg_temp.try_sql(format('select pg_temp.add(%L, 51)', pg_temp.u(4))), 'P0001 daily_limit');
 select pg_temp.expect((select count(*)::text from public.airveek_videos where user_id = pg_temp.u(4)), '0');
 
 -- A team member is exempt.
-select pg_temp.expect(pg_temp.try_sql(format('select pg_temp.add(%L, 25)', pg_temp.u(2))), 'OK');
-select pg_temp.expect((select count(*)::text from public.airveek_videos where user_id = pg_temp.u(2)), '25');
+select pg_temp.expect(pg_temp.try_sql(format('select pg_temp.add(%L, 75)', pg_temp.u(2))), 'OK');
+select pg_temp.expect((select count(*)::text from public.airveek_videos where user_id = pg_temp.u(2)), '75');
 
 -- Rows older than 24 hours do not count; rows just inside the window do.
-select pg_temp.add(pg_temp.u(5), 10, interval '25 hours');
-select pg_temp.expect(pg_temp.try_sql(format('select pg_temp.add(%L, 10)', pg_temp.u(5))), 'OK');
+select pg_temp.add(pg_temp.u(5), 50, interval '25 hours');
+select pg_temp.expect(pg_temp.try_sql(format('select pg_temp.add(%L, 50)', pg_temp.u(5))), 'OK');
 select pg_temp.expect(pg_temp.try_sql(format('select pg_temp.add(%L, 1)', pg_temp.u(5))), 'P0001 daily_limit');
 delete from public.airveek_videos where user_id = pg_temp.u(5);
-select pg_temp.add(pg_temp.u(5), 9, interval '23 hours');
+select pg_temp.add(pg_temp.u(5), 49, interval '23 hours');
 select pg_temp.expect(pg_temp.try_sql(format('select pg_temp.add(%L, 1)', pg_temp.u(5))), 'OK');
 select pg_temp.expect(pg_temp.try_sql(format('select pg_temp.add(%L, 1)', pg_temp.u(5))), 'P0001 daily_limit');
 

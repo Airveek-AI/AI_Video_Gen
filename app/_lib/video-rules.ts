@@ -91,7 +91,7 @@ export const TIMELINE_RELOAD_TEXT = "This editor is out of date. Reload the page
 export const TIMELINE_LOAD_TEXT = "Couldn’t load the timeline.";
 
 // How many videos and changes one person may make in 24 hours. The database enforces it (airveek_daily_video_limit); this only words the message.
-export const DAILY_VIDEO_LIMIT = 10;
+export const DAILY_VIDEO_LIMIT = 50;
 
 export function videoErrorText(message: string): string {
   switch (message) {

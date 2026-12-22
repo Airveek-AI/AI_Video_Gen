@@ -93,7 +93,7 @@ test("videoErrorText maps each backend message and falls back", () => {
   assert.equal(videoErrorText("upload_incomplete"), "The upload didn’t finish. Try again.");
   assert.equal(videoErrorText("video_busy"), "This video is being edited right now. Try again when it’s done.");
   assert.equal(videoErrorText("file_too_large"), "This file is too large to upload. Try a smaller one.");
-  assert.equal(videoErrorText("daily_limit"), "You’ve reached today’s limit of 10 videos and changes. You can make more tomorrow.");
+  assert.equal(videoErrorText("daily_limit"), "You’ve reached today’s limit of 50 videos and changes. You can make more tomorrow.");
   assert.equal(videoErrorText("storage_full"), "Airveek is full right now. Please try again later.");
   assert.equal(videoErrorText("session"), "Your session has ended. Sign in and try again.");
   assert.equal(videoErrorText("files_remain"), "Something went wrong. Try again.");
