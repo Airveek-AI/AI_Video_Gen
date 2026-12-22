@@ -1,6 +1,6 @@
 import { Check, LoaderCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { CHANGE_LABELS, CHANGE_TIME_LEFT, CHANGE_TITLES, changeProgressOf, isWaitingForAnswers, progressOf, STAGE_LABELS, STAGE_TITLES, timeLeft } from "../_lib/video-progress";
+import { CHANGE_LABELS, CHANGE_TIME_LEFT, CHANGE_TITLES, changeProgressOf, isWaitingForAnswers, progressOf, STAGE_LABELS, STAGE_TITLES, timeLeft, WAITING_FOR_STYLE } from "../_lib/video-progress";
 import { loadPreview, type Video } from "../_lib/videos";
 
 // The server's draft picture. It is read only when its time changed; the last one stays until a new one arrives.
@@ -63,7 +63,9 @@ export function VideoProgress({ video, userId, file, uploadProgress }: VideoProg
   const reduced = useReducedMotion();
   const uploading = video.status === "uploading";
   const picture = useDraftPicture(userId, video.id, video.previewAt, video.status === "processing");
-  const estimate = uploading || isWaitingForAnswers(video.step) ? null : change ? CHANGE_TIME_LEFT : timeLeft(percent);
+  // In line, but not for a free editor: the creator's own style is still being made.
+  const waitsForStyle = video.status === "queued" && video.step === WAITING_FOR_STYLE;
+  const estimate = uploading || waitsForStyle || isWaitingForAnswers(video.step) ? null : change ? CHANGE_TIME_LEFT : timeLeft(percent);
 
   return (
     <section id={`video-progress-${video.id}`} aria-label="Your video progress" className="flex flex-col gap-4 rounded-3xl border border-line bg-white p-4 md:p-5">
@@ -80,7 +82,7 @@ export function VideoProgress({ video, userId, file, uploadProgress }: VideoProg
           </div>
         )}
         <div className="flex min-w-0 flex-1 flex-col gap-3">
-          <p role="status" className="text-[15px] font-medium">{video.status === "queued" ? "Your video is in line" : titles[stage]}</p>
+          <p role="status" className="text-[15px] font-medium">{waitsForStyle ? "Your video starts when your style is ready" : video.status === "queued" ? "Your video is in line" : titles[stage]}</p>
           <ol aria-label="Steps" className="flex flex-col gap-2.5">
             {labels.map((label, index) => (
               <li key={label} className={`flex items-start gap-2 text-[14px] leading-5 ${index > stage ? "text-muted" : ""}`}>

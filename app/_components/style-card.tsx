@@ -1,6 +1,7 @@
 import { Volume2, VolumeX } from "lucide-react";
 import { useRef, useState } from "react";
 import type { VideoStyle } from "../_lib/editor-data";
+import { StyleMedia } from "./style-media";
 
 type StyleCardProps = { id: string; item: VideoStyle; selected: boolean; onChoose: () => void };
 
@@ -35,10 +36,7 @@ export function StyleCard({ id, item, selected, onChoose }: StyleCardProps) {
         className="relative block h-[230px] md:h-70 w-full rounded-2xl bg-surface ring-brand ring-offset-2 ring-offset-canvas transition-transform enabled:active:scale-[0.97] aria-pressed:ring-2 motion-reduce:transition-none"
       >
         <span className="absolute inset-0 overflow-hidden rounded-2xl">
-          {/* Local, already-compressed reference artwork; no image server is needed. */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          {item.poster ? <img src={item.poster} alt="" width={180} height={280} draggable={false} loading="lazy" className="size-full object-cover" /> : <span className="grid size-full place-items-center bg-linear-to-br from-surface to-line p-3 text-center text-sm font-medium text-muted">{item.label}</span>}
-          {playing && item.clip && <video aria-hidden="true" ref={video} src={item.clip} muted={muted} autoPlay loop playsInline className="absolute inset-0 size-full object-cover" poster={item.poster || undefined} />}
+          <StyleMedia label={item.label} poster={item.poster} clip={item.clip} playing={playing} muted={muted} video={video} />
         </span>
         {!selected && <span className="pointer-events-none absolute inset-x-2 bottom-2 flex h-8 translate-y-1 items-center justify-center whitespace-nowrap rounded-full bg-brand px-3 py-2 text-[13px] leading-4 font-medium text-brand-ink opacity-0 transition-[opacity,translate] duration-150 group-hover/style:translate-y-0 group-hover/style:opacity-100 group-active/style:bg-brand-hover group-has-[:focus-visible]/style:translate-y-0 group-has-[:focus-visible]/style:opacity-100 md:pointer-coarse:translate-y-0 md:pointer-coarse:opacity-100 motion-reduce:transition-none">
           Use Style

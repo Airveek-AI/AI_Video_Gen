@@ -11,7 +11,8 @@ export const presets = [
 
 // A built-in style, or a team template (id starts with "t-", with the version it was picked at). An empty poster has no picture.
 // `own` marks a creator's own style (private to them): the tile and the send look up whether it is still being made.
-export type VideoStyle = { id: string; label: string; poster: string; clip: string; version?: number; own?: boolean };
+// `unresolved`: only the id is known (the style of a chat); its name and picture come from the lists (see styleNow).
+export type VideoStyle = { id: string; label: string; poster: string; clip: string; version?: number; own?: boolean; unresolved?: boolean };
 
 const styleCatalog = [
   ["quick-class", "Quick Class", "01a23bcd-b07b-70e7-9df9-981c180aae4a"],

@@ -11,7 +11,8 @@ import { dismissNudge, EXPLORE_PATH, EXPLORE_VIDEO_PATH, getExplore, isShareId, 
 import { TEAM_TEMPLATES_PATH } from "../_lib/team-templates";
 import { fileKey, isMedia } from "../_lib/media";
 import { dismissTutorial, isTutorialDismissed, videoFileProblem } from "../_lib/upload-health";
-import { ownStateOf } from "../_lib/own-styles";
+import { OWN_ACCEPT, checkOwnFile, removeOwnStyle, retryOwnStyle } from "../_lib/own-styles";
+import { chatStyle, STYLE_STARTING_TEXT, styleNow, styleSendProblem, withoutLink, type StyleLink } from "../_lib/style-choice";
 import { checkDraft, isActive, MAX_CHANGE, mediaType, sendWhileBusyText, videoErrorText, type VideoQuality } from "../_lib/video-rules";
 import { branchOf, canChangeFrom, changeBase, changeFinished, chatDefaults, chatIdOf, chatsOf, failedChangeOf, versionNumber, versionRows } from "../_lib/video-chats";
 import { answerIsOn, isSettingQuestion, setAnswer, settleAnswer, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
@@ -42,6 +43,7 @@ import { Tutorial } from "./tutorial";
 import { UpgradeModal } from "./upgrade-modal";
 import { useMobileComposer } from "./use-mobile-composer";
 import { useOwnStyles } from "./use-own-styles";
+import { useStyleMaker, type StyleInput } from "./use-style-maker";
 import { useVideos } from "./use-videos";
 import { PENDING_ID, VideoConversation, type Turn } from "./video-conversation";
 
@@ -84,7 +86,7 @@ const brandClass = "bg-brand text-brand-ink hover:bg-brand-hover";
 export function Editor({ brand, active }: { brand: ReactNode; active: boolean }) {
   const [prompt, setPrompt] = useState("");
   const [activePreset, setActivePreset] = useState<string>();
-  const [style, setStyle] = useState<VideoStyle>();
+  const [pickedStyle, setStyle] = useState<VideoStyle>();
   const [styleSource, setStyleSource] = useState<StyleSource>();
   const path = usePathname().replace(/\/$/, "");
   const exploreView = path === EXPLORE_PATH ? "list" : path === EXPLORE_VIDEO_PATH ? "video" : null;
@@ -104,9 +106,16 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const team = useTeamRole(accountId);
   const list = useVideos(accountId);
   const templates = useTemplates();
-  const own = useOwnStyles(accountId, modal === "styles" || style?.own === true);
-  const ownOnTile = style?.own ? own.styles.find((item) => item.slug === style.id) : undefined;
-  const ownState = ownOnTile ? ownStateOf(ownOnTile) : undefined;
+  const own = useOwnStyles(accountId, modal === "styles" || pickedStyle?.own === true);
+  const maker = useStyleMaker(accountId, own);
+  // The picked style as the lists know it now: its name and picture, and whether the creator's own is still being made.
+  const styleKnown = styleNow(pickedStyle, {
+    templates: templates.list.templates, templatesReady: templates.status === "ready",
+    own: own.styles, ownFresh: own.fresh, uploadingId: maker.job?.kind === "upload" ? maker.job.id : null,
+  });
+  const style = styleKnown?.style;
+  // Counts the picks, so a style that takes a moment to start never replaces a later pick.
+  const stylePicks = useRef(0);
   const [conversation, setConversation] = useState<Conversation>();
   const current = conversation?.owner === accountId ? conversation : undefined;
   const turns = current?.turns ?? noTurns;
@@ -357,6 +366,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const sidebarTitle = "drawer-title";
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const styleFile = useRef<HTMLInputElement>(null);
   const pageScroll = useRef<HTMLDivElement>(null);
   const shell = useRef<HTMLDivElement>(null);
   const composerDock = useRef<HTMLDivElement>(null);
@@ -403,12 +413,13 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     deleteOwner.current = accountId;
   }, [accountId]);
 
+  const sendingFile = uploadProgress !== null || maker.job?.kind === "upload";
   useEffect(() => {
-    if (uploadProgress === null) return;
+    if (!sendingFile) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [uploadProgress]);
+  }, [sendingFile]);
 
   // Answers go to the server once their video has an id. A failed save stays on screen with a retry.
   useEffect(() => {
@@ -484,15 +495,70 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     });
   }
 
+  function pickStyle(next: VideoStyle | undefined) {
+    stylePicks.current += 1;
+    maker.clearProblem();
+    setFileError("");
+    setStyleSource(undefined);
+    setStyle(next);
+  }
+
+  // A style made from a link or a file is the style of the message from its first moment, also while it is being made.
+  // Resolves to whether it was started. `replaces` is a failed style it takes the place of.
+  async function startStyle(input: StyleInput, replaces?: { id: string }): Promise<boolean> {
+    setTouched(true);
+    if (!accountId) {
+      setModal("signup");
+      return false;
+    }
+    setFileError("");
+    const before = pickedStyle;
+    const pick = stylePicks.current;
+    let made: string | undefined;
+    const result = await maker.start(input, (next) => {
+      made = next.id;
+      if (stylePicks.current === pick) {
+        setStyleSource(undefined);
+        setStyle(next);
+      }
+      if (replaces) void removeOwnStyle(accountId, replaces.id).then(() => own.forget(replaces.id), () => undefined);
+    });
+    if (result === "cancelled") setStyle((current) => (current && current.id === made ? before : current));
+    return result === "started";
+  }
+
+  async function startFromLink(link: StyleLink) {
+    if (await startStyle({ url: link.url })) setPrompt((text) => withoutLink(text, link.raw));
+  }
+
+  // "Upload the file" under the message, after a link that could not be used: the new style takes the failed one's place and name.
+  function takeStyleFile(file: File | undefined) {
+    if (!file) return;
+    const problem = checkOwnFile(file);
+    setFileError(problem);
+    if (problem) return;
+    const failed = styleKnown?.state === "failed" ? styleKnown.own : undefined;
+    void startStyle({ file, name: failed?.name }, failed);
+  }
+
+  async function retryStyle() {
+    const failed = styleKnown?.own;
+    if (!failed || !accountId) return;
+    setFileError("");
+    try {
+      await retryOwnStyle(accountId, failed.id);
+    } catch (failure) {
+      setFileError(failure instanceof Error ? failure.message : "Something went wrong. Try again.");
+    }
+    own.refresh();
+  }
+
   // "Use this style" on Explore opens the start screen with `?style_source=<shareId>&style=<styleId>`.
   function applyStyleSource(source: string, styleId: string | null) {
     setTouched(true);
-    setStyle(styles.find((item) => item.id === styleId));
+    pickStyle(styles.find((item) => item.id === styleId));
     // An old or broken link still picks the style; only a real share is counted as a use.
-    if (!isShareId(source)) {
-      setStyleSource(undefined);
-      return;
-    }
+    if (!isShareId(source)) return;
     setStyleSource({ id: source, title: null, removed: false });
     getExplore(source).then(
       (item) => setStyleSource((current) => current?.id === source ? { id: source, title: item?.title ?? null, removed: !item } : current),
@@ -504,8 +570,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   function applyStyle(next: VideoStyle | undefined) {
     if (uploading) return;
     setTouched(true);
-    setStyleSource(undefined);
-    setStyle(next);
+    pickStyle(next);
     setModal(null);
     focusComposer(true);
   }
@@ -513,8 +578,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   function chooseStyle(item: VideoStyle) {
     if (uploading) return;
     setTouched(true);
-    setStyleSource(undefined);
-    setStyle((current) => current?.id === item.id ? undefined : item);
+    // Picking the picked style again keeps it; clearing it is an action of its own.
+    if (item.id !== style?.id) pickStyle(item);
     setModal(null);
     focusComposer(true);
   }
@@ -527,35 +592,36 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     focusComposer(true);
   }
 
-  function resetDraft({ keepStyle = false } = {}) {
-    setPrompt("");
+  function resetDraft({ keepStyle = false, keepWords = false } = {}) {
+    if (!keepWords) setPrompt("");
     setActivePreset(undefined);
-    if (!keepStyle) setStyle(undefined);
-    setStyleSource(undefined);
+    if (keepStyle) setStyleSource(undefined);
+    else pickStyle(undefined);
     setFiles([]);
     setFileError("");
   }
 
   // The next message in a chat starts with the chat's style and quality; the creator can change them in the composer.
-  function adoptChat(chatVideos: readonly Video[]) {
+  function adoptChat(chatVideos: readonly Video[], keepStyle = false) {
     const defaults = chatDefaults(chatVideos);
     if (!defaults) return;
-    setStyle(styles.find((item) => item.id === defaults.style) ?? templates.list.templates.find((item) => item.id === defaults.style));
+    if (!keepStyle) pickStyle(chatStyle(defaults.style, styles));
     setQuality(defaults.quality);
   }
 
-  function startNewVideo() {
+  function openStart(keep?: { keepStyle: boolean; keepWords: boolean }) {
     if (uploading) return;
     if (editor.openId) editorClose();
     setTouched(true);
     takeStep();
     if (inChat) measureDock();
-    resetDraft();
+    resetDraft(keep);
     setConversation(undefined);
     setModal(null);
     pageScroll.current?.scrollTo({ top: 0 });
     focusComposer();
   }
+  const startNewVideo = () => openStart();
 
   // Opens a chat by its root id: every version of it is shown, and new ones come in by themselves.
   function selectChat(id: string) {
@@ -588,7 +654,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       if (!keepDraft) resetDraft();
       if (root === undefined || !accountId) setConversation(undefined);
       else {
-        adoptChat(chatsOf(list.videos).find((chat) => chat.id === root)?.videos ?? []);
+        // A style picked while the page was still loading is newer than the chat's.
+        adoptChat(chatsOf(list.videos).find((chat) => chat.id === root)?.videos ?? [], keepDraft && pickedStyle !== undefined);
         setConversation({ owner: accountId, root, turns: [] });
       }
     }
@@ -687,8 +754,9 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       setFileError(waiting);
       return;
     }
-    if (ownState === "failed") {
-      setFileError("Your style couldn’t be made. Pick another style, or clear it and send again.");
+    const styleProblem = maker.job?.kind === "link" ? STYLE_STARTING_TEXT : styleSendProblem(styleKnown?.state);
+    if (styleProblem) {
+      setFileError(styleProblem);
       return;
     }
     const problem = checkDraft({ prompt, files });
@@ -751,7 +819,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
         onProgress: setUploadProgress,
       });
       changeTurn((item) => ({ ...item, status: "queued" }));
-      resetDraft({ keepStyle: chat !== undefined });
+      // The chat is open now, and its next message starts with its style (see adoptChat).
+      resetDraft({ keepStyle: true });
       list.refresh();
       focusComposer();
     } catch (error) {
@@ -950,9 +1019,10 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
             {/* The tray row sits in the dock, so it stays pinned right above the chat box. */}
             {inEditor && <div id="edit-tray-host" ref={setTrayHost} />}
             {/* While the files are sent, the draft is already in the conversation. It comes back if the upload fails. */}
-            <Composer prompt={uploading ? "" : prompt} setPrompt={(value) => { setPrompt(value); setActivePreset(undefined); }} style={uploading ? undefined : style} styleSource={uploading ? undefined : styleSource} ownState={ownState} quality={quality} onQuality={setQuality} files={uploading ? noFiles : files} fileError={fileError} input={input}
+            <Composer prompt={uploading ? "" : prompt} setPrompt={(value) => { setPrompt(value); setActivePreset(undefined); }} styleStatus={{ now: uploading ? undefined : styleKnown, job: maker.job, problem: maker.problem, onRetry: () => void retryStyle(), onUpload: () => styleFile.current?.click(), onChoose: () => setModal("styles") }}
+              madeWith={base?.style ?? null} onNewWithStyle={() => openStart({ keepStyle: true, keepWords: true })} onUseLink={(link) => void startFromLink(link)} styleSource={uploading ? undefined : styleSource} quality={quality} onQuality={setQuality} files={uploading ? noFiles : files} fileError={fileError} input={input}
               onChooseFiles={() => picker.current?.click()} onDropFiles={addFiles}
-              onRemoveStyle={() => { setStyle(undefined); setStyleSource(undefined); focusComposer(); }}
+              onRemoveStyle={() => { pickStyle(undefined); focusComposer(); }}
               onRemoveFile={(file) => setFiles((items) => items.filter((entry) => fileKey(entry) !== fileKey(file)))}
               uploadProgress={uploadProgress} onCancelUpload={() => uploadController.current?.abort()} onSend={(seconds) => void send(seconds)}
               conversation={inChat} canChange={base !== undefined} changeTarget={changeTarget}
@@ -987,7 +1057,9 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
         </aside>
       )}
       <input id="attachment-picker" hidden ref={picker} type="file" multiple accept="video/*,audio/*,image/*" onChange={(event) => { addFiles(event.target.files); event.target.value = ""; }} />
-      {modal === "styles" && <StylePicker userId={accountId} templates={templates} own={own} selected={style} onApply={applyStyle} onClose={close} onNeedLogin={() => setModal("signup")} />}
+      <input id="style-file-picker" hidden ref={styleFile} type="file" accept={OWN_ACCEPT} onChange={(event) => { takeStyleFile(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
+      {modal === "styles" && <StylePicker userId={accountId} templates={templates} own={own} maker={maker} selected={styleKnown?.state === "gone" ? undefined : style}
+        onStart={startStyle} onRemoved={(slug) => { if (style?.id === slug) pickStyle(undefined); }} onApply={applyStyle} onClose={close} onNeedLogin={() => setModal("signup")} />}
       {modal === "tutorial" && <Dialog id="tutorial-dialog" title="Watch the editing tutorial" wide onClose={close}><video id="editor-tutorial-video" aria-label="Video editing tutorial" className="w-full rounded-xl bg-black" controls playsInline autoPlay poster="/tutorial.webp" src={tutorialUrl} /><p className="mt-3 text-sm text-muted">2 min tutorial · <a id="editor-tutorial-direct-link" className="underline" href={tutorialUrl}>Open video directly</a></p></Dialog>}
       {deleteTarget && <Dialog id="delete-video-dialog" title="Delete video?" onClose={() => { if (!deleting) setPendingDelete(undefined); }}>
         <p className="text-sm leading-6">{deleteVersions > 0

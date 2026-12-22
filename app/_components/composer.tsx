@@ -1,20 +1,24 @@
-import { ArrowUp, ChevronDown, FileVideo, Film, ImagePlus, Plus, Sparkles, Square, X } from "lucide-react";
+import { ArrowUp, ChevronDown, FileVideo, Film, ImagePlus, LoaderCircle, Plus, Sparkles, Square, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from "react";
-import type { VideoStyle } from "../_lib/editor-data";
 import { fileKey, readDuration } from "../_lib/media";
-import type { OwnState } from "../_lib/own-styles";
+import { styleLinkIn, styleNeedsNewVideo, type StyleLink } from "../_lib/style-choice";
 import { mediaType, qualities, totalLengthError, type VideoQuality } from "../_lib/video-rules";
 import { Menu } from "./menu";
 import { StartTiles } from "./start-tiles";
+import { NewStyleNote, StyleLinkRow, StyleStatus, type StyleStatusProps } from "./style-status";
 
 type ComposerProps = {
   prompt: string;
   setPrompt: (value: string) => void;
-  style?: VideoStyle;
+  // How the style of the message is doing, and a style being started. The style itself is `styleStatus.now.style`.
+  styleStatus: StyleStatusProps;
+  // The style of the finished video that text alone changes.
+  madeWith: string | null;
+  onNewWithStyle: () => void;
+  // A video link in the message becomes the style.
+  onUseLink: (link: StyleLink) => void;
   // The style came from a video on Explore: its title, or null while it loads or once it was removed.
   styleSource?: { title: string | null; removed: boolean };
-  // How the style is doing when it is the creator's own (still being made, ready or failed).
-  ownState?: OwnState;
   quality: VideoQuality;
   onQuality: (value: VideoQuality) => void;
   files: File[];
@@ -55,11 +59,13 @@ function resizePrompt(field: HTMLTextAreaElement) {
 }
 
 export function Composer({
-  prompt, setPrompt, style, styleSource, ownState, quality, onQuality, files, fileError, input, onChooseFiles,
+  prompt, setPrompt, styleStatus, madeWith, onNewWithStyle, onUseLink, styleSource, quality, onQuality, files, fileError, input, onChooseFiles,
   onDropFiles, onRemoveStyle, onRemoveFile, onSend, uploadProgress, onCancelUpload,
   conversation, canChange, busy, onChooseStyle, changeTarget, inEditor = false, selection,
 }: ComposerProps) {
   const [dragging, setDragging] = useState(false);
+  const { now, job } = styleStatus;
+  const style = now?.style;
   // A new video starts with the three tiles (raw video, style, assets): only the raw video is required.
   const startMode = !conversation;
   const hasVideo = files.some((file) => mediaType(file)?.startsWith("video/"));
@@ -73,6 +79,13 @@ export function Composer({
   const sending = useRef(false);
   // Text alone asks for a change; attaching a clip makes a new video.
   const changeMode = canChange && files.length === 0;
+  // A failed or removed style says so itself.
+  const styleNote = changeMode && now?.state !== "failed" && now?.state !== "gone" && styleNeedsNewVideo(style, madeWith);
+  // "Keep as text" holds for that link, also while more of it is typed, until it leaves the message.
+  const [keptLink, setKeptLink] = useState<string | null>(null);
+  const link = styleLinkIn(prompt);
+  if (keptLink !== null && !prompt.includes(keptLink)) setKeptLink(null);
+  const offeredLink = link && !locked && (keptLink === null || !link.raw.startsWith(keptLink)) ? link : null;
   const editorPlaceholder = !inEditor || !changeMode ? null
     : busy ? "You can type your next change now…"
     : selection && !selection.kind ? "Add to this note, or ask AI…"
@@ -142,7 +155,7 @@ export function Composer({
   }
 
   // The editor's chat box is one row (add, text, send) while it only asks for a change; anything more uses the full box.
-  const compact = inEditor && changeMode && !style;
+  const compact = inEditor && changeMode && !style && !job && !styleStatus.problem;
   const field = (
     <textarea
       id="prompt-input"
@@ -210,6 +223,7 @@ export function Composer({
           <button id="change-target-clear" type="button" aria-label="Change the newest version instead" className="relative grid size-5 shrink-0 place-items-center rounded-full text-muted after:absolute after:-inset-1 hover:text-ink" onClick={changeTarget.onClear}><X aria-hidden="true" size={12} /></button>
         </p>
       )}
+      {offeredLink && <StyleLinkRow link={offeredLink} busy={job !== null} inEditor={inEditor} onUse={() => onUseLink(offeredLink)} onKeep={() => { setKeptLink(offeredLink.raw); input.current?.focus(); }} />}
       <form
         id="prompt-form"
         aria-label="Video prompt"
@@ -230,7 +244,7 @@ export function Composer({
         }}
       >
         {startMode && (
-          <StartTiles files={files} style={style} ownState={ownState} locked={locked} rawError={Boolean(fileError || lengthError?.files === files)}
+          <StartTiles files={files} style={style} styleState={now?.state} styleStep={job?.kind === "upload" ? `Uploading ${Math.round(job.fraction * 100)}%` : now?.own?.run?.step?.trim() || "Waiting to start"} locked={locked} rawError={Boolean(fileError || lengthError?.files === files)}
             onChooseFiles={onChooseFiles} onClearFiles={() => files.forEach(onRemoveFile)} onChooseStyle={onChooseStyle} onClearStyle={onRemoveStyle} />
         )}
         {(startMode ? files.length > 1 : files.length > 0) && (
@@ -245,6 +259,8 @@ export function Composer({
         {!compact && field}
         {startMode && style && styleSource?.title && <p id="style-source-note" className="px-5 pb-1 text-xs text-muted">Style from Explore: {styleSource.title}</p>}
         {style && styleSource?.removed && <p id="style-source-removed" role="status" className="px-5 pb-1 text-xs text-muted">This video was removed. We’ll use the {style.label} style.</p>}
+        {!locked && <StyleStatus {...styleStatus} newVideo={!changeMode && (startMode || files.length > 0)} />}
+        {styleNote && <NewStyleNote onNewVideo={onNewWithStyle} />}
         {fileError && <p className="px-5 pb-1 text-xs text-red-700" role="alert">{fileError}</p>}
         {lengthError?.files === files && <p className="px-5 pb-1 text-xs text-red-700" role="alert">{lengthError.text}</p>}
         {compact ? (
@@ -259,7 +275,7 @@ export function Composer({
           {style && !startMode && (
             <span id="applied-style" title={styleSource?.title ? `Style from Explore: ${styleSource.title}` : undefined} className={`flex h-9 min-w-0 ${styleSource?.title ? "max-w-44 md:max-w-80" : "max-w-44"} items-center gap-1.5 rounded-full bg-surface py-1 pr-2 pl-1 text-[13px] leading-4`}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              {style.poster ? <img src={style.poster} alt="" width={24} height={24} className="size-6 shrink-0 rounded-full object-cover" /> : <span aria-hidden="true" className="size-6 shrink-0 rounded-full bg-line" />}
+              {style.poster ? <img src={style.poster} alt="" width={24} height={24} className="size-6 shrink-0 rounded-full object-cover" /> : <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-line">{(now?.state === "making" || now?.state === "uploading") && <LoaderCircle size={13} className="animate-spin motion-reduce:animate-none" />}</span>}
               {styleSource?.title ? <span className="min-w-0 truncate">Style from Explore: {styleSource.title}</span> : <>
                 <span className="sr-only">Style: </span>
                 <span className="min-w-0 truncate">{style.label}</span>

@@ -1,17 +1,18 @@
 "use client";
 
 import { ArrowLeft, Check, ChevronDown, Clapperboard, ImageUp, LoaderCircle, Play, RotateCcw, Trash2, Upload, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useMemo, useRef, useState, type DragEvent } from "react";
 import { styles as builtInStyles, type VideoStyle } from "../_lib/editor-data";
 import {
-  checkOwnFile, createOwnFromFile, createOwnFromLink, defaultOwnName, failureOffersUpload, failureText, linkLooksValid, linkSupported, makingLine, MAX_OWN_NAME, normalizeLink, UNSUPPORTED_LINK,
-  OWN_ACCEPT, ownLimitsLine, ownStateOf, ownToVideoStyle, removeOwnStyle, retryOwnStyle, siteOfLink, type OwnStyle,
+  checkOwnFile, defaultOwnName, linkLooksValid, linkSupported, makingLine, MAX_OWN_NAME, normalizeLink, UNSUPPORTED_LINK,
+  OWN_ACCEPT, ownFailure, ownLimitsLine, ownStateOf, ownToVideoStyle, removeOwnStyle, retryOwnStyle, siteOfLink, type OwnState, type OwnStyle,
 } from "../_lib/own-styles";
-import { TemplateError } from "../_lib/team-templates";
 import { libraryOf } from "../_lib/templates";
 import { ModalSurface } from "./dialog";
 import { Menu } from "./menu";
+import { StyleMedia } from "./style-media";
 import type { OwnStylesState } from "./use-own-styles";
+import type { StyleInput, StyleMaker } from "./use-style-maker";
 import type { TemplatesState } from "./use-templates";
 
 type PickerProps = {
@@ -19,7 +20,12 @@ type PickerProps = {
   userId: string | undefined;
   templates: TemplatesState;
   own: OwnStylesState;
+  maker: StyleMaker;
+  // The style of the message. A style started here becomes it at once, without Apply.
   selected?: VideoStyle;
+  onStart: (input: StyleInput) => Promise<boolean>;
+  // One of the creator's styles was removed: the message must not keep it.
+  onRemoved: (slug: string) => void;
   // A style, or undefined for "Chosen for you".
   onApply: (style: VideoStyle | undefined) => void;
   onClose: () => void;
@@ -27,7 +33,6 @@ type PickerProps = {
 };
 
 type Draft = { kind: "file"; file: File } | { kind: "link"; url: string };
-type Job = { kind: "upload"; fraction: number } | { kind: "link"; site: string };
 type Card = { id: string; label: string; poster: string; clip: string; yours: boolean };
 
 const INDUSTRY_KEY = "airveek-industry";
@@ -43,40 +48,35 @@ function savedIndustry(): string {
   }
 }
 
-export function StylePicker({ userId, templates, own, selected, onApply, onClose, onNeedLogin }: PickerProps) {
+export function StylePicker({ userId, templates, own, maker, selected, onStart, onRemoved, onApply, onClose, onNeedLogin }: PickerProps) {
   const [industry, setIndustry] = useState(savedIndustry);
   const [category, setCategory] = useState("");
   const [pick, setPick] = useState<string | null>(selected?.id ?? null);
+  // A style that was just started (or cancelled) changes the message's style while this is open: the pick follows it.
+  const [seen, setSeen] = useState(selected?.id);
+  if (selected?.id !== seen) {
+    setSeen(selected?.id);
+    setPick(selected?.id ?? null);
+  }
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [link, setLink] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const [name, setName] = useState("");
-  const [job, setJob] = useState<Job | null>(null);
   const [notice, setNotice] = useState<{ text: string; upload: boolean } | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [dismissedFailure, setDismissedFailure] = useState<string | null>(null);
-  const awaiting = useRef<string | null>(null);
-  const abort = useRef<AbortController | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const list = templates.list;
+  const { job } = maker;
   const busy = job !== null;
+  const uploadingId = job?.kind === "upload" ? job.id : null;
+  const stateOf = (item: OwnStyle): OwnState => (item.id === uploadingId ? "making" : ownStateOf(item));
+  const shownNotice = notice ?? maker.problem;
   const signedIn = userId !== undefined;
   const nicheNames = useMemo(() => new Map(list.niches.map((item) => [item.id, item])), [list.niches]);
   // A remembered industry that no longer exists is "All industries".
   const industryId = industry !== "" && nicheNames.has(industry) ? industry : "";
   const categoryId = category !== "" && list.categories.some((item) => item.id === category) ? category : "";
-
-  useEffect(() => () => abort.current?.abort(), []);
-
-  // A style just made from this picker is chosen as soon as the list has it.
-  useEffect(() => {
-    const wanted = awaiting.current;
-    const made = wanted ? own.styles.find((item) => item.id === wanted) : undefined;
-    if (!made) return;
-    awaiting.current = null;
-    setPick(made.slug);
-  }, [own.styles]);
 
   const ownBySlug = useMemo(() => new Map(own.styles.map((item) => [item.slug, item])), [own.styles]);
   const cards = useMemo<Card[]>(() => {
@@ -91,13 +91,10 @@ export function StylePicker({ userId, templates, own, selected, onApply, onClose
   const pickedStyle = useMemo<VideoStyle | undefined>(() => {
     if (pick === null) return undefined;
     const mine = ownBySlug.get(pick);
-    if (mine) return ownStateOf(mine) === "failed" ? undefined : ownToVideoStyle(mine);
+    if (mine) return mine.id !== uploadingId && ownStateOf(mine) === "failed" ? undefined : ownToVideoStyle(mine);
     const found = builtInStyles.find((item) => item.id === pick) ?? list.templates.find((item) => item.id === pick);
     return found ?? (selected?.id === pick ? selected : undefined);
-  }, [pick, ownBySlug, list.templates, selected]);
-
-  // A link that failed shows its notice in the drop zone until the creator removes that style or dismisses the notice.
-  const failedLink = own.styles.find((item) => ownStateOf(item) === "failed" && failureOffersUpload(item.run?.failCode ?? null) && item.id !== dismissedFailure);
+  }, [pick, ownBySlug, list.templates, selected, uploadingId]);
 
   function chooseIndustry(id: string) {
     setIndustry(id);
@@ -110,25 +107,25 @@ export function StylePicker({ userId, templates, own, selected, onApply, onClose
 
   function takeFile(file: File | undefined) {
     if (!file || busy) return;
+    maker.clearProblem();
     const problem = checkOwnFile(file);
     if (problem) {
       setNotice({ text: problem, upload: false });
       return;
     }
     setNotice(null);
-    setDismissedFailure(failedLink?.id ?? null);
     setDraft({ kind: "file", file });
     setName(defaultOwnName(own.styles));
   }
 
   function takeLink() {
     if (busy || !linkLooksValid(normalizeLink(link))) return;
+    maker.clearProblem();
     if (!linkSupported(link)) {
       setNotice({ text: UNSUPPORTED_LINK, upload: true });
       return;
     }
     setNotice(null);
-    setDismissedFailure(failedLink?.id ?? null);
     setDraft({ kind: "link", url: normalizeLink(link) });
     setName(defaultOwnName(own.styles));
   }
@@ -137,15 +134,11 @@ export function StylePicker({ userId, templates, own, selected, onApply, onClose
     fileInput.current?.click();
   }
 
-  // "Upload the file instead": a style whose link failed is put away, and the file picker opens.
+  // "Upload the file" after a link that can't be read.
   function uploadInstead() {
-    const gone = failedLink;
     setNotice(null);
+    maker.clearProblem();
     openFilePicker();
-    if (gone && userId) {
-      setDismissedFailure(gone.id);
-      void removeOwnStyle(userId, gone.id).then(() => { own.forget(gone.id); own.refresh(); }, () => undefined);
-    }
   }
 
   async function make() {
@@ -156,35 +149,15 @@ export function StylePicker({ userId, templates, own, selected, onApply, onClose
       return;
     }
     setNotice(null);
-    const controller = new AbortController();
-    abort.current = controller;
-    setJob(draft.kind === "link" ? { kind: "link", site: siteOfLink(draft.url) } : { kind: "upload", fraction: 0 });
-    try {
-      const id = draft.kind === "link"
-        ? await createOwnFromLink(userId, trimmed, draft.url)
-        : await createOwnFromFile(userId, { name: trimmed, file: draft.file }, (fraction) => setJob({ kind: "upload", fraction }), controller.signal);
-      awaiting.current = id;
-      setDraft(null);
-      setLink("");
-      own.refresh();
-    } catch (failure) {
-      if (!controller.signal.aborted) {
-        const code = failure instanceof TemplateError ? failure.code : "";
-        setNotice({ text: failure instanceof Error ? failure.message : "Something went wrong. Try again.", upload: draft.kind === "link" && code === "link_not_video" });
-        // The style may exist as a draft whose upload did not finish; the list shows it, and it can be removed.
-        own.refresh();
-        if (draft.kind === "link") setDraft(null);
-      }
-    } finally {
-      abort.current = null;
-      setJob(null);
-    }
+    const started = await onStart(draft.kind === "link" ? { url: draft.url, name: trimmed } : { file: draft.file, name: trimmed });
+    // A refused link goes back to the box it came from. A file stays, so it can be sent again.
+    if (started || draft.kind === "link") setDraft(null);
+    if (started) setLink("");
   }
 
   function cancelDraft() {
-    abort.current?.abort();
+    maker.cancel();
     setDraft(null);
-    setJob(null);
     setNotice(null);
   }
 
@@ -206,6 +179,7 @@ export function StylePicker({ userId, templates, own, selected, onApply, onClose
       await removeOwnStyle(userId, style.id);
       own.forget(style.id);
       if (pick === style.slug) setPick(null);
+      onRemoved(style.slug);
       own.refresh();
     } catch (failure) {
       setNotice({ text: failure instanceof Error ? failure.message : "Something went wrong. Try again.", upload: false });
@@ -220,10 +194,6 @@ export function StylePicker({ userId, templates, own, selected, onApply, onClose
 
   function togglePreview(id: string) {
     setPreviewId((current) => (current === id ? null : id));
-  }
-
-  function choose(id: string) {
-    setPick((current) => (current === id ? null : id));
   }
 
   const nicheItems = [{ id: "", name: "All industries" }, ...list.niches];
@@ -254,13 +224,13 @@ export function StylePicker({ userId, templates, own, selected, onApply, onClose
             </div>
           ) : (
             <>
-              {notice && <OwnNotice text={notice.text} onUpload={notice.upload ? uploadInstead : undefined} />}
-              {draft ? (
+              {shownNotice && <OwnNotice text={shownNotice.text} onUpload={shownNotice.upload ? uploadInstead : undefined} />}
+              {draft || job ? (
                 <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-3">
-                  <p className="truncate text-[13px] text-muted">{draft.kind === "file" ? draft.file.name : `Link from ${siteOfLink(draft.url)}`}</p>
+                  <p className="truncate text-[13px] text-muted">{draft?.kind === "file" ? draft.file.name : draft ? `Link from ${siteOfLink(draft.url)}` : job?.kind === "link" ? `Link from ${job.site}` : "Your file"}</p>
                   <div>
                     <label htmlFor="style-own-name" className="mb-1.5 block text-[13px] font-medium">Name this style</label>
-                    <input id="style-own-name" value={name} maxLength={MAX_OWN_NAME} disabled={busy} autoComplete="off" onChange={(event) => setName(event.currentTarget.value)} className={field} />
+                    <input id="style-own-name" value={job ? job.name : name} maxLength={MAX_OWN_NAME} disabled={busy} autoComplete="off" onChange={(event) => setName(event.currentTarget.value)} className={field} />
                   </div>
                   {job?.kind === "upload" && (
                     <div id="style-own-progress" role="progressbar" aria-label="Uploading" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(job.fraction * 100)}>
@@ -310,8 +280,8 @@ export function StylePicker({ userId, templates, own, selected, onApply, onClose
                   <h3 className="mb-2 text-[13px] font-medium">My styles</h3>
                   <ul id="style-own-list" className="flex flex-col gap-2">
                     {own.styles.map((item) => (
-                      <OwnRow key={item.id} item={item} picked={pick === item.slug} confirming={removing === item.id}
-                        onPick={() => choose(item.slug)} onRetry={() => void retry(item)} onAskRemove={() => (ownStateOf(item) === "failed" ? void remove(item) : setRemoving(item.id))}
+                      <OwnRow key={item.id} item={item} state={stateOf(item)} uploading={item.id === uploadingId} inMessage={selected?.id === item.slug} picked={pick === item.slug} confirming={removing === item.id}
+                        onPick={() => setPick(item.slug)} onRetry={() => void retry(item)} onAskRemove={() => (stateOf(item) === "failed" ? void remove(item) : setRemoving(item.id))}
                         onKeep={() => setRemoving(null)} onRemove={() => void remove(item)} />
                     ))}
                   </ul>
@@ -342,7 +312,7 @@ export function StylePicker({ userId, templates, own, selected, onApply, onClose
               {cards.map((card) => (
                 <li key={card.id} className="min-w-0">
                   <LibraryCard card={card} picked={pick === card.id} previewing={previewId === card.id}
-                    onHover={(on) => setPreviewId((current) => (on ? card.id : current === card.id ? null : current))} onToggle={() => togglePreview(card.id)} onChoose={() => choose(card.id)} />
+                    onHover={(on) => setPreviewId((current) => (on ? card.id : current === card.id ? null : current))} onToggle={() => togglePreview(card.id)} onChoose={() => setPick(card.id)} />
                 </li>
               ))}
             </ul>
@@ -369,11 +339,9 @@ function OwnNotice({ text, onUpload }: { text: string; onUpload?: () => void }) 
 }
 
 // One of the creator's styles: a button to pick it (when it is ready or being made), its state, and the actions it allows.
-function OwnRow({ item, picked, confirming, onPick, onRetry, onAskRemove, onKeep, onRemove }: {
-  item: OwnStyle; picked: boolean; confirming: boolean; onPick: () => void; onRetry: () => void; onAskRemove: () => void; onKeep: () => void; onRemove: () => void;
+function OwnRow({ item, state, uploading, inMessage, picked, confirming, onPick, onRetry, onAskRemove, onKeep, onRemove }: {
+  item: OwnStyle; state: OwnState; uploading: boolean; inMessage: boolean; picked: boolean; confirming: boolean; onPick: () => void; onRetry: () => void; onAskRemove: () => void; onKeep: () => void; onRemove: () => void;
 }) {
-  const state = ownStateOf(item);
-  const failure = failureText(item.run?.failCode ?? null, item.run?.site ?? null);
   const thumb = (
     <span className="relative grid h-14 w-11 shrink-0 place-items-center overflow-hidden rounded-lg bg-stone-200 text-muted">
       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -391,9 +359,9 @@ function OwnRow({ item, picked, confirming, onPick, onRetry, onAskRemove, onKeep
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium">{item.name}</p>
           <p className={`text-xs leading-4 ${state === "failed" ? "text-red-700" : "text-muted"}`}>
-            {state === "making" ? makingLine(item) : state === "ready" ? "Ready. Use it on any video." : failure}
+            {uploading ? "Uploading…" : state === "making" ? makingLine(item) : state === "ready" ? "Ready. Use it on any video." : ownFailure(item)}
           </p>
-          {state === "making" && <p className="text-xs leading-4 text-muted">about 5 min</p>}
+          {state === "making" && <p className="text-xs leading-4 text-muted">{inMessage ? "about 5 min · picked for your video, you can close this" : "about 5 min"}</p>}
           {confirming ? (
             <p className="-ml-2 mt-0.5 flex flex-wrap items-center gap-x-1 text-xs">
               <span className="pl-2">Remove this style?</span>
@@ -405,7 +373,7 @@ function OwnRow({ item, picked, confirming, onPick, onRetry, onAskRemove, onKeep
               {state === "failed" && item.canRetry && (
                 <button id={`own-style-retry-${item.id}`} type="button" onClick={onRetry} className="inline-flex h-11 items-center gap-1 px-2 font-medium underline"><RotateCcw aria-hidden="true" size={12} />Try again</button>
               )}
-              <button id={`own-style-remove-${item.id}`} type="button" onClick={onAskRemove} className="inline-flex h-11 items-center gap-1 px-2 text-muted underline hover:text-ink"><Trash2 aria-hidden="true" size={12} />Remove</button>
+              <button id={`own-style-remove-${item.id}`} type="button" disabled={uploading} onClick={onAskRemove} className="inline-flex h-11 items-center gap-1 px-2 text-muted underline hover:text-ink disabled:opacity-50"><Trash2 aria-hidden="true" size={12} />Remove</button>
             </p>
           )}
         </div>
@@ -428,9 +396,7 @@ function LibraryCard({ card, picked, previewing, onHover, onToggle, onChoose }: 
         <button id={`style-card-${card.id}`} type="button" aria-pressed={picked} aria-label={card.label}
           onClick={() => { if (window.matchMedia("(pointer: coarse)").matches) onToggle(); else onChoose(); }}
           className={`relative block aspect-[9/16] w-full overflow-hidden rounded-2xl bg-surface outline-offset-2 ${picked ? "ring-2 ring-brand ring-offset-2" : previewing ? "ring-2 ring-stone-300 ring-offset-2" : ""}`}>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          {card.poster ? <img src={card.poster} alt="" width={180} height={320} loading="lazy" draggable={false} className="size-full object-cover" /> : <span className="grid size-full place-items-center bg-linear-to-br from-surface to-line p-3 text-center text-sm font-medium text-muted">{card.label}</span>}
-          {previewing && card.clip && <video aria-hidden="true" src={card.clip} poster={card.poster || undefined} muted autoPlay loop playsInline preload="none" className="absolute inset-0 size-full object-cover" />}
+          <StyleMedia label={card.label} poster={card.poster} clip={card.clip} playing={previewing} />
           {card.yours && <span className="absolute top-2 left-2 rounded-full bg-ink px-2 py-0.5 text-[11px] font-medium text-white">Yours</span>}
           {previewing && <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] text-white"><Play aria-hidden="true" size={9} className="fill-white" />preview</span>}
         </button>

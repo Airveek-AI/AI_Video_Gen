@@ -4,9 +4,10 @@ export const STAGE_LABELS = ["Upload", "Listen to your video", "Plan the edit", 
 export const STAGE_TITLES = ["Uploading your video", "Listening to your video", "Planning your edit", "Designing your scenes", "Making your final video"] as const;
 
 // Every step text the worker writes, in the order it writes them (SPEC section 2), with its stage and percent.
+export const WAITING_FOR_STYLE = "Waiting for your style to be ready";
 const STEPS: ReadonlyArray<{ text: string; stage: number; percent: number }> = [
   // A video sent with the creator's own style that is still being made waits for it, before anything else.
-  { text: "Waiting for your style to be ready", stage: 1, percent: 15 },
+  { text: WAITING_FOR_STYLE, stage: 1, percent: 15 },
   { text: "Getting your files", stage: 1, percent: 16 },
   { text: "Joining your videos", stage: 1, percent: 18 },
   { text: "Preparing your video", stage: 1, percent: 20 },
@@ -45,7 +46,7 @@ export function progressOf(status: VideoStatus, step: string | null, uploadProgr
     const sent = clamp(uploadProgress ?? 0);
     return { stage: 0, percent: Math.round(sent * UPLOAD_SHARE), detail: `${Math.round(sent * 100)}%` };
   }
-  if (status === "queued") return { stage: 1, percent: UPLOAD_SHARE, detail: "In line" };
+  if (status === "queued") return { stage: 1, percent: UPLOAD_SHARE, detail: step === WAITING_FOR_STYLE ? WAITING_FOR_STYLE : "In line" };
   const known = STEPS.find((item) => item.text === step);
   if (known) return { stage: known.stage, percent: known.percent, detail: known.text };
   return { stage: 1, percent: UPLOAD_SHARE, detail: step?.trim() || null };

@@ -26,6 +26,7 @@ export type OwnStyle = {
   loop: string | null;
   run: OwnRun | null;
 };
+export type NewOwnStyle = Pick<OwnStyle, "id" | "slug">;
 // What the picker and the Style tile show for one own style.
 export type OwnState = "making" | "ready" | "failed";
 
@@ -53,9 +54,10 @@ export function parseOwnStyles(value: unknown): OwnStyle[] {
   });
 }
 
+// A style without a run is a file whose upload never finished: nothing is making it. (While this page uploads it, the page knows.)
 export function ownStateOf(style: Pick<OwnStyle, "ready" | "run">): OwnState {
   if (style.ready) return "ready";
-  return style.run?.status === "failed" ? "failed" : "making";
+  return !style.run || style.run.status === "failed" ? "failed" : "making";
 }
 
 export const anyMaking = (styles: readonly OwnStyle[]) => styles.some((style) => ownStateOf(style) === "making");
@@ -69,6 +71,23 @@ export function makingLine(style: Pick<OwnStyle, "run">): string {
 // The style a video is sent with. A style that is still being made has no version yet; the video waits for it.
 export function ownToVideoStyle(style: OwnStyle): VideoStyle {
   return { id: style.slug, label: style.name, poster: style.poster ?? "", clip: style.loop ?? "", own: true };
+}
+
+// A style this page has just started, shown before the list has it. A file has no run until its upload is done.
+export function startedOwnStyle({ id, slug }: NewOwnStyle, name: string, queued: boolean): OwnStyle {
+  return {
+    id, slug, name, ready: false, referenceKind: "video", tries: 1, canRetry: false, poster: null, loop: null,
+    run: queued ? { status: "queued", step: null, failCode: null, site: null } : null,
+  };
+}
+
+// The list is read every few seconds while a style is being made, and each answer signs the pictures and loops again. The address
+// that is already on screen stays, so nothing is loaded twice.
+export function keepLinks(previous: readonly OwnStyle[], next: readonly OwnStyle[]): OwnStyle[] {
+  const file = (link: string) => link.split("?")[0];
+  const same = (before: string | null | undefined, now: string | null) => (before && now && file(before) === file(now) ? before : now);
+  const old = new Map(previous.map((item) => [item.id, item]));
+  return next.map((item) => ({ ...item, poster: same(old.get(item.id)?.poster, item.poster), loop: same(old.get(item.id)?.loop, item.loop) }));
 }
 
 // "My style 1": the first number that is not in use.
@@ -123,15 +142,18 @@ export function linkSupported(text: string): boolean {
 
 export const UNSUPPORTED_LINK = "That link isn’t a video we can read. Paste a Reels, TikTok, Shorts or YouTube link, or upload the video file.";
 
-// The site name for the line "Getting the video from Instagram…". The server decides; this only labels the wait.
-export function siteOfLink(text: string): string {
+// The video site a link belongs to; null for any other address.
+export function videoSiteOf(text: string): string | null {
   try {
     const host = new URL(normalizeLink(text)).hostname.toLowerCase();
-    return sites.find(([domains]) => domains.some((domain) => host === domain || host.endsWith(`.${domain}`)))?.[1] ?? "the link";
+    return sites.find(([domains]) => domains.some((domain) => host === domain || host.endsWith(`.${domain}`)))?.[1] ?? null;
   } catch {
-    return "the link";
+    return null;
   }
 }
+
+// The site name for the line "Getting the video from Instagram…". The server decides; this only labels the wait.
+export const siteOfLink = (text: string): string => videoSiteOf(text) ?? "the link";
 
 // The picker's notice for each way a link can fail, with the site named when the server knows it.
 export function failureText(code: OwnFailCode | null, site: string | null): string {
@@ -147,6 +169,12 @@ export function failureText(code: OwnFailCode | null, site: string | null): stri
 
 // A link problem lets the creator fall back to the file; "make_failed" is about the video itself, so it does not.
 export const failureOffersUpload = (code: OwnFailCode | null) => code !== null && code !== "make_failed";
+
+export const UNFINISHED_UPLOAD = "The upload didn’t finish. Upload the file again.";
+
+// Why one style failed, and whether a file is the way on (also when it can't be tried again).
+export const ownFailure = (style: Pick<OwnStyle, "run">) => (style.run ? failureText(style.run.failCode, style.run.site) : UNFINISHED_UPLOAD);
+export const ownNeedsFile = (style: Pick<OwnStyle, "run" | "canRetry">) => !style.run || !style.canRetry || failureOffersUpload(style.run.failCode);
 
 // ---- files ----
 
@@ -181,10 +209,13 @@ export async function listOwnStyles(userId: string): Promise<OwnStyle[]> {
   return parseOwnStyles(await callTemplates(userId, { action: "own_list" }));
 }
 
-export async function createOwnFromLink(userId: string, name: string, url: string): Promise<string> {
-  const data = await callTemplates(userId, { action: "own_create", name, url: normalizeLink(url) });
-  if (!isRecord(data) || typeof data.id !== "string") throw new TemplateError("");
-  return data.id;
+function parseCreated(data: unknown): NewOwnStyle {
+  if (!isRecord(data) || typeof data.id !== "string" || typeof data.slug !== "string") throw new TemplateError("");
+  return { id: data.id, slug: data.slug };
+}
+
+export async function createOwnFromLink(userId: string, name: string, url: string): Promise<NewOwnStyle> {
+  return parseCreated(await callTemplates(userId, { action: "own_create", name, url: normalizeLink(url) }));
 }
 
 function parseSigned(value: unknown, size: number) {
@@ -196,20 +227,20 @@ function parseSigned(value: unknown, size: number) {
   return { partSize, urls };
 }
 
-// Plans the style, uploads the file part by part, finishes it (which queues the make). Returns the style's id.
+// Plans the style, uploads the file part by part, finishes it (which queues the make).
+// `onCreated` gets the style as soon as it exists, before its file is up.
 export async function createOwnFromFile(
   userId: string,
   input: { name: string; file: File },
   onProgress: (fraction: number) => void,
   signal: AbortSignal,
-  onCreated?: (id: string) => void,
-): Promise<string> {
+  onCreated: (style: NewOwnStyle) => void,
+): Promise<void> {
   const mime = ownMime(input.file);
   if (!mime) throw new TemplateError("invalid_request");
-  const data = await callTemplates(userId, { action: "own_create", name: input.name, mime, size: input.file.size });
-  if (!isRecord(data) || typeof data.id !== "string") throw new TemplateError("");
-  const id = data.id;
-  onCreated?.(id);
+  const created = parseCreated(await callTemplates(userId, { action: "own_create", name: input.name, mime, size: input.file.size }));
+  onCreated(created);
+  const { id } = created;
   const signFile = async () => parseSigned(await callTemplates(userId, { action: "own_sign", template: id }), input.file.size);
   const plan = await signFile();
   await uploadParts({
@@ -220,7 +251,6 @@ export async function createOwnFromFile(
     throw new TemplateError("upload_incomplete");
   });
   await callTemplates(userId, { action: "own_finish", template: id }, 60_000);
-  return id;
 }
 
 export const retryOwnStyle = async (userId: string, template: string) => {

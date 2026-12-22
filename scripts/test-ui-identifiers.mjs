@@ -16,7 +16,7 @@ keyIds.push(
   // Phase B: the start tiles, the style picker (own side and library) and the team's industries.
   "start-title", "start-tiles", "start-tile-raw", "start-tile-style", "start-tile-assets", "start-raw-remove", "start-style-clear", "start-hint",
   "style-picker", "style-picker-close", "style-own", "style-own-upload", "style-own-link", "style-own-link-go", "style-own-name", "style-own-list",
-  "style-own-fallback", "style-library", "style-picker-clear", "style-picker-apply", "template-industries", "template-niches-save",
+  "style-own-fallback", "style-status", "style-status-retry", "style-status-upload", "style-link-row", "style-link-use", "style-link-keep", "style-new-video-note", "style-new-video", "style-library", "style-picker-clear", "style-picker-apply", "template-industries", "template-niches-save",
   "word-picker", "word-fix-input", "player-outline", "player-play-change", "timeline-lane-labels", "timeline-selection", "edit-tray", "apply-edits", "edit-callout",
 );
 const kebabCase = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;

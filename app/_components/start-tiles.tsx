@@ -1,15 +1,17 @@
-import { FileVideo, LoaderCircle, Plus, X } from "lucide-react";
+import { Check, FileVideo, LoaderCircle, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { VideoStyle } from "../_lib/editor-data";
 import { fileKey, readDuration } from "../_lib/media";
-import type { OwnState } from "../_lib/own-styles";
+import type { StyleState } from "../_lib/style-choice";
 import { mediaType } from "../_lib/video-rules";
 
 type StartTilesProps = {
   files: File[];
   style?: VideoStyle;
-  // How the style on the tile is doing, when it is the creator's own: still being made, ready or failed.
-  ownState?: OwnState;
+  // How the style on the tile is doing, when it is the creator's own (being made, ready, failed) or was removed.
+  styleState?: StyleState;
+  // The words on the tile while it is being made: the step, or how far its upload is.
+  styleStep?: string;
   locked: boolean;
   // The raw video was refused (too long, wrong type): the tile's border turns red.
   rawError: boolean;
@@ -59,11 +61,12 @@ function Label({ children, tone = "light" }: { children: ReactNode; tone?: "ligh
   );
 }
 
-export function StartTiles({ files, style, ownState, locked, rawError, onChooseFiles, onClearFiles, onChooseStyle, onClearStyle }: StartTilesProps) {
+export function StartTiles({ files, style, styleState, styleStep, locked, rawError, onChooseFiles, onClearFiles, onChooseStyle, onClearStyle }: StartTilesProps) {
   const first = files.find((file) => mediaType(file)?.startsWith("video/")) ?? files[0];
   const more = files.length - 1;
-  const makingOwn = style?.own === true && ownState === "making";
-  const failedOwn = style?.own === true && ownState === "failed";
+  const making = styleState === "making" || styleState === "uploading";
+  const failed = styleState === "failed" || styleState === "gone";
+  const stateLabel = making ? "Making…" : styleState === "failed" ? "Failed" : style?.label;
   return (
     <div id="start-tiles" role="group" aria-label="Your video, style and assets" className="flex gap-2.5 px-4 pt-4 md:px-5">
       <div className={`${tile} ${first ? `bg-stone-900 ${rawError ? "ring-2 ring-red-600" : "border border-line"}` : `border border-dashed bg-white ${rawError ? "border-red-600" : "border-stone-300"}`}`}>
@@ -87,17 +90,23 @@ export function StartTiles({ files, style, ownState, locked, rawError, onChooseF
         {first && <button id="start-raw-remove" type="button" disabled={locked} aria-label={files.length > 1 ? "Remove all files" : "Remove the raw video"} onClick={onClearFiles} className={corner}><X aria-hidden="true" size={12} /></button>}
       </div>
 
-      <div className={`${tile} ${style ? `bg-surface ${failedOwn ? "ring-2 ring-red-600" : "border border-line"}` : "border border-dashed border-stone-300 bg-white"}`}>
+      <div className={`${tile} ${style ? `bg-surface ${failed ? "ring-2 ring-red-600" : "border border-line"}` : "border border-dashed border-stone-300 bg-white"}`}>
         <button id="start-tile-style" type="button" disabled={locked}
-          aria-label={style ? `Style: ${style.label}${makingOwn ? ", being made" : failedOwn ? ", couldn’t be made" : ""}. Change it` : undefined} title={style?.label} onClick={onChooseStyle}
+          aria-label={style ? `Style: ${style.label}${making ? ", being made" : styleState === "failed" ? ", couldn’t be made" : styleState === "ready" ? ", ready" : ""}. Change it` : undefined} title={style?.label} onClick={onChooseStyle}
           className={`absolute inset-0 text-left disabled:cursor-default ${style ? "" : "flex flex-col items-center justify-center gap-0.5 px-1 text-center hover:bg-surface"}`}>
           {style ? (
             <>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               {style.poster ? <img src={style.poster} alt="" width={84} height={112} draggable={false} className="absolute inset-0 size-full object-cover" /> : <span aria-hidden="true" className="absolute inset-0 bg-linear-to-br from-surface to-line" />}
-              {makingOwn && <span className="absolute inset-0 grid place-items-center bg-black/40"><LoaderCircle aria-hidden="true" size={20} className="animate-spin text-white motion-reduce:animate-none" /></span>}
-              {failedOwn && <span aria-hidden="true" className="absolute top-1.5 left-1.5 size-2.5 rounded-full bg-red-600 ring-2 ring-white" />}
-              <Label>{makingOwn ? "Making…" : failedOwn ? "Couldn’t make" : style.label}</Label>
+              {making && (
+                <span className="absolute inset-0 flex flex-col items-center gap-1 bg-black/60 px-1 pt-5 text-center text-white">
+                  <LoaderCircle aria-hidden="true" size={18} className="shrink-0 animate-spin motion-reduce:animate-none" />
+                  {styleStep && <span className="line-clamp-2 text-[10px] leading-3">{styleStep}</span>}
+                </span>
+              )}
+              {styleState === "ready" && <span aria-hidden="true" className="absolute top-1 left-1 grid size-4 place-items-center rounded-full bg-brand text-brand-ink"><Check size={11} strokeWidth={3} /></span>}
+              {failed && <span aria-hidden="true" className="absolute top-1.5 left-1.5 size-2.5 rounded-full bg-red-600 ring-2 ring-white" />}
+              <Label>{stateLabel}</Label>
             </>
           ) : (
             <>
