@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatStyle, isOwnSlug, NEW_STYLE_NOTE, styleLinkIn, styleNeedsNewVideo, styleNow, styleSendProblem, withoutLink } from "../app/_lib/style-choice.ts";
+import { bringsDraftStyleBack, chatStyle, DRAFT_STYLE_KEY, draftStyleToKeep, isOwnSlug, keepDraftStyle, keptDraftStyle, NEW_STYLE_NOTE, styleLinkIn, styleNeedsNewVideo, styleNow, styleSendProblem, withoutLink } from "../app/_lib/style-choice.ts";
 import { keepLinks, ownFailure, ownNeedsFile, ownStateOf, startedOwnStyle } from "../app/_lib/own-styles.ts";
 import { progressOf, WAITING_FOR_STYLE } from "../app/_lib/video-progress.ts";
 
@@ -66,6 +66,58 @@ test("another style on a finished video needs a new video", () => {
   assert.equal(styleNeedsNewVideo({ id: SLUG }, SLUG), false);
   assert.equal(styleNeedsNewVideo(undefined, SLUG), false);
   assert.match(NEW_STYLE_NOTE, /new videos/);
+});
+
+const memory = (value) => {
+  const data = new Map(value === undefined ? [] : [[DRAFT_STYLE_KEY, value]]);
+  return { data, store: () => ({ getItem: (key) => data.get(key) ?? null, setItem: (key, next) => data.set(key, next), removeItem: (key) => data.delete(key) }) };
+};
+
+test("after a refresh the unsent message has its style again, in every state", () => {
+  const { data, store } = memory();
+  keepDraftStyle(store, "u1", draftStyleToKeep({ account: "u1", onStart: true, style: { id: SLUG, label: "My style 1", poster: "https://r/p.jpg", clip: "", own: true } }));
+  assert.deepEqual(JSON.parse(data.get(DRAFT_STYLE_KEY)), { account: "u1", style: SLUG });
+  const back = keptDraftStyle(store, "u1", builtIn);
+  assert.equal(styleNow(back, lists()).state, "loading");
+  assert.equal(styleNow(back, lists({ own: [mine()], ownFresh: true })).state, "making");
+  assert.equal(styleNow(back, lists({ own: [mine({ ready: true })], ownFresh: true })).state, "ready");
+  assert.equal(styleNow(back, lists({ own: [mine({ run: { status: "failed", step: null, failCode: "link_failed", site: "TikTok" } })], ownFresh: true })).state, "failed");
+  assert.equal(styleNow(back, lists({ own: [], ownFresh: true })).state, "gone");
+  keepDraftStyle(store, "u1", "quick-class");
+  assert.equal(keptDraftStyle(store, "u1", builtIn), builtIn[0]);
+});
+
+test("the remembered style goes when it is cleared or replaced, New video starts, the message is sent, or the account changes", () => {
+  const cases = {
+    "removed, or New video": { account: "u1", onStart: true, style: undefined },
+    "sent, or a chat was opened": { account: "u1", onStart: false, style: { id: SLUG } },
+    "signed out": { account: undefined, onStart: true, style: { id: SLUG } },
+  };
+  for (const [name, now] of Object.entries(cases)) {
+    const { data, store } = memory(JSON.stringify({ account: "u1", style: SLUG }));
+    keepDraftStyle(store, now.account, draftStyleToKeep(now));
+    assert.equal(data.size, 0, name);
+  }
+  const { data, store } = memory(JSON.stringify({ account: "u1", style: SLUG }));
+  assert.equal(keptDraftStyle(store, "u2", builtIn), undefined);
+  keepDraftStyle(store, "u1", draftStyleToKeep({ account: "u1", onStart: true, style: builtIn[0] }));
+  assert.deepEqual([data.size, keptDraftStyle(store, "u1", builtIn)], [1, builtIn[0]]);
+});
+
+test("a pick, a chat and a style from Explore win over the remembered style", () => {
+  assert.equal(bringsDraftStyleBack({ picked: false, at: "start" }), true);
+  assert.equal(bringsDraftStyleBack({ picked: false, at: "away" }), true);
+  assert.equal(bringsDraftStyleBack({ picked: true, at: "start" }), false);
+  for (const at of ["chat", "edit", "style"]) assert.equal(bringsDraftStyleBack({ picked: false, at }), false, at);
+});
+
+test("blocked storage or rubbish in it remembers nothing and throws nothing", () => {
+  const blocked = () => { throw new Error("SecurityError"); };
+  assert.doesNotThrow(() => { keepDraftStyle(blocked, "u1", SLUG); keepDraftStyle(blocked, "u1", null); });
+  assert.equal(keptDraftStyle(blocked, "u1", builtIn), undefined);
+  for (const value of ["", "{", "null", "5", "[]", '"x"', '{"account":"u1"}', '{"account":"u1","style":7}', '{"account":"u1","style":"nope"}', '{"account":"u1","style":"t-<b>"}', `{"style":"${SLUG}"}`]) {
+    assert.equal(keptDraftStyle(memory(value).store, "u1", builtIn), undefined, value);
+  }
 });
 
 test("one link to a video site is found, alone or inside text", () => {

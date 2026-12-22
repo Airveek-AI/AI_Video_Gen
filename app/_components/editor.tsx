@@ -6,13 +6,14 @@ import { usePathname } from "next/navigation";
 import dynamic from "next/dynamic";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { presets, styles, tutorialUrl, type VideoStyle } from "../_lib/editor-data";
-import type { Screen } from "../_lib/chat-address";
+import { parseAddress, type Screen } from "../_lib/chat-address";
 import { dismissNudge, EXPLORE_PATH, EXPLORE_VIDEO_PATH, getExplore, isShareId, myShares, shareVideo, unshareVideo, type ExploreShare } from "../_lib/explore";
+import { PROFILE_PATH } from "../_lib/profile";
 import { TEAM_TEMPLATES_PATH } from "../_lib/team-templates";
 import { fileKey, isMedia } from "../_lib/media";
 import { dismissTutorial, isTutorialDismissed, videoFileProblem } from "../_lib/upload-health";
 import { OWN_ACCEPT, checkOwnFile, removeOwnStyle, retryOwnStyle } from "../_lib/own-styles";
-import { chatStyle, STYLE_STARTING_TEXT, styleNow, styleSendProblem, withoutLink, type StyleLink } from "../_lib/style-choice";
+import { bringsDraftStyleBack, chatStyle, draftStyleToKeep, keepDraftStyle, keptDraftStyle, STYLE_STARTING_TEXT, styleNow, styleSendProblem, withoutLink, type StyleLink } from "../_lib/style-choice";
 import { checkDraft, isActive, MAX_CHANGE, mediaType, sendWhileBusyText, videoErrorText, type VideoQuality } from "../_lib/video-rules";
 import { branchOf, canChangeFrom, changeBase, changeFinished, chatDefaults, chatIdOf, chatsOf, failedChangeOf, versionNumber, versionRows } from "../_lib/video-chats";
 import { answerIsOn, isSettingQuestion, setAnswer, settleAnswer, type AnswerStore, type QuestionKey } from "../_lib/video-questions";
@@ -47,6 +48,7 @@ import { useStyleMaker, type StyleInput } from "./use-style-maker";
 import { useVideos } from "./use-videos";
 import { PENDING_ID, VideoConversation, type Turn } from "./video-conversation";
 
+const sessionStore = () => window.sessionStorage;
 const subscribeNever = () => () => undefined;
 
 // The editor's screens (player, timeline, guide) load when a creator opens the editor, and are fetched in idle time once a finished video is in the chat.
@@ -116,9 +118,27 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const style = styleKnown?.style;
   // Counts the picks, so a style that takes a moment to start never replaces a later pick.
   const stylePicks = useRef(0);
+  // Something on this page chose the style (or none). A style brought back after a refresh is not a choice: a chat's own style wins over it.
+  const [styleChosen, setStyleChosen] = useState(false);
+  // The account the style on screen belongs to. The first one gets the style of its unsent message back; another one starts without.
+  const [styleOwner, setStyleOwner] = useState<string>();
+  if (styleOwner !== accountId) {
+    setStyleOwner(accountId);
+    if (styleOwner !== undefined) setStyle(undefined);
+    else if (accountId && bringsDraftStyleBack({ picked: styleChosen, at: parseAddress(window.location.pathname, window.location.search, PROFILE_PATH).at })) {
+      setStyle(keptDraftStyle(sessionStore, accountId, styles));
+    }
+  }
   const [conversation, setConversation] = useState<Conversation>();
   const current = conversation?.owner === accountId ? conversation : undefined;
   const turns = current?.turns ?? noTurns;
+  const draftStyle = draftStyleToKeep({ account: accountId, onStart: current === undefined, style: pickedStyle });
+  const draftOwner = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    // Until someone is signed in, nothing is known about what was kept. After that, signing out clears it.
+    if (accountId || draftOwner.current) keepDraftStyle(sessionStore, accountId, draftStyle);
+    draftOwner.current = accountId;
+  }, [accountId, draftStyle]);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const uploadController = useRef<AbortController | null>(null);
   const [uploadingId, setUploadingId] = useState<string>();
@@ -497,6 +517,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
 
   function pickStyle(next: VideoStyle | undefined) {
     stylePicks.current += 1;
+    setStyleChosen(true);
     maker.clearProblem();
     setFileError("");
     setStyleSource(undefined);
@@ -518,6 +539,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     const result = await maker.start(input, (next) => {
       made = next.id;
       if (stylePicks.current === pick) {
+        setStyleChosen(true);
         setStyleSource(undefined);
         setStyle(next);
       }
@@ -655,7 +677,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       if (root === undefined || !accountId) setConversation(undefined);
       else {
         // A style picked while the page was still loading is newer than the chat's.
-        adoptChat(chatsOf(list.videos).find((chat) => chat.id === root)?.videos ?? [], keepDraft && pickedStyle !== undefined);
+        adoptChat(chatsOf(list.videos).find((chat) => chat.id === root)?.videos ?? [], keepDraft && styleChosen && pickedStyle !== undefined);
         setConversation({ owner: accountId, root, turns: [] });
       }
     }
