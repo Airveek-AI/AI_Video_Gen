@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { trayKey, type Ask, type DirectOp, type NoteKind, type Target, type TrayItem } from "../_lib/edit-tray";
 import { changedRanges, mergeRanges, parentOf, playFrom, type Applied, type GuidePath, type Lane, type Range } from "../_lib/edit-guide";
@@ -12,7 +11,8 @@ import { parseRange, sceneAt, wordsIn, type Scene, type Timeline } from "../_lib
 import { isActive, TIMELINE_LOAD_TEXT } from "../_lib/video-rules";
 import { applyLiveOps, type LiveState } from "../_lib/live-edit";
 import { liveWanted } from "../_lib/live-config";
-import { parseLivePack, stateOf, type LiveLinks, type LivePack } from "../_lib/live-pack";
+import { stateOf, type LiveLinks, type LivePack } from "../_lib/live-pack";
+import { watchLivePack } from "../_lib/live-pack-load";
 import { mayAdoptEarly } from "../_lib/live-ref";
 
 // Jumping to the version while it is still being made, then back when its live preview could not play, looked like the page
@@ -173,13 +173,13 @@ export type ChatEditor = {
   selectScene: (id: string) => void;
   /** Clears the selection. */
   clearSelection: () => void;
-  /** Opens the editor for a finished version, and puts `?edit=<id>` in the address. */
+  /** Opens the editor for a finished version. The address follows by itself (ChatAddress), here and in `close`. */
   open: (id: string) => void;
-  /** Closes the editor (the same as the browser's Back after open). The tray and selection are kept for that version. */
+  /** Closes the editor and shows its chat. The tray and selection are kept for that version. */
   close: () => void;
-  /** The id of the version the editor is open for, or null. The URL reader and `open` set it. */
+  /** The id of the version the editor is open for, or null. `open` and the address set it. */
   openId: string | null;
-  /** For the URL reader only: sets `openId` from `?edit=` without pushing history. */
+  /** For the address and for landing on a new version: sets `openId`; null closes the editor. */
   syncId: (id: string | null) => void;
   /** For the players only: the preview video element, the way whichever player is on screen registers its driver (the call returns the way to let it go), and what they report back. */
   videoRef: RefObject<HTMLVideoElement | null>;
@@ -284,9 +284,7 @@ const noLanes: Lane[] = [];
 type Input = { userId: string | undefined; videos: readonly Video[]; busy: boolean; label: (video: Video) => string };
 
 export function useChatEditor({ userId, videos, busy, label }: Input): ChatEditor {
-  const router = useRouter();
   const [openId, setOpenId] = useState<string | null>(null);
-  const pushed = useRef(false);
   const [early, setEarly] = useState<Early | null>(null);
   // A finished version, or the version being made when it was adopted for its live preview (its early timeline had `live`).
   const base = useMemo(() => (openId ? videos.find((video) => video.id === openId && (video.status === "done" || (video.status === "processing" && video.id === early?.id))) ?? null : null), [openId, videos, early]);
@@ -395,16 +393,7 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   const packedHere = packed !== null && packed.key === packKey;
   useEffect(() => {
     if (!packKey || !packLink || packedHere) return;
-    const controller = new AbortController();
-    fetch(packLink, { signal: controller.signal, credentials: "omit" })
-      .then((response) => (response.ok ? response.json() : Promise.reject(new Error("pack"))))
-      .then((raw: unknown) => {
-        const pack = parseLivePack(raw);
-        setPacked({ key: packKey, pack: pack && pack.id === liveRefId ? pack : null });
-      }, () => {
-        if (!controller.signal.aborted) setPacked({ key: packKey, pack: null });
-      });
-    return () => controller.abort();
+    return watchLivePack(packLink, liveRefId ?? "", (pack) => setPacked({ key: packKey, pack }));
   }, [packKey, packLink, packedHere, liveRefId]);
 
   // While the version made from this one is still being rendered, its timeline can already carry the live preview (the engine publishes the
@@ -427,7 +416,6 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
         setWhere({ id: childId, path: "ready" });
         setStartedFor(null);
         setOpenId(childId);
-        router.replace(`/?edit=${encodeURIComponent(childId)}`, { scroll: false });
       }, () => {
         if (alive && !controller.signal.aborted) timer = window.setTimeout(look, POLL_MS * 2);
       });
@@ -438,7 +426,7 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [userId, parentId, childId, liveOk, round, router, skipEarly]);
+  }, [userId, parentId, childId, liveOk, round, skipEarly]);
 
   // A new version starts at 0:00, paused. (One that was shown early and is now done keeps playing.)
   useEffect(() => {
@@ -669,17 +657,6 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
   }, [baseId]);
   const closeSfx = useCallback(() => setSfxState(null), []);
 
-  // Moving to another version while the editor is open replaces the address, so Back to chat (and the browser's Back) leaves the editor.
-  const open = useCallback((id: string) => {
-    const already = openId !== null;
-    setOpenId(id);
-    if (already) {
-      router.replace(`/?edit=${encodeURIComponent(id)}`, { scroll: false });
-      return;
-    }
-    pushed.current = true;
-    router.push(`/?edit=${encodeURIComponent(id)}`, { scroll: false });
-  }, [router, openId]);
   const forgetSent = useCallback(() => {
     setSent(null);
     setLandedId(null);
@@ -688,13 +665,7 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     setOpenId(null);
     forgetSent();
     setWhere({ id: null, path: "notes" });
-    if (pushed.current) {
-      pushed.current = false;
-      router.back();
-    } else {
-      router.replace("/", { scroll: false });
-    }
-  }, [router, forgetSent]);
+  }, [forgetSent]);
   const syncId = useCallback((id: string | null) => {
     setOpenId((previous) => (previous === id ? previous : id));
     if (id === null) forgetSent();
@@ -839,8 +810,7 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     setOpenId((previous) => (previous === early.id ? early.parent : previous));
     setLandedId(null);
     setWhere({ id: early.parent, path: "making" });
-    router.replace(`/?edit=${encodeURIComponent(early.parent)}`, { scroll: false });
-  }, [early, lost, gone, router]);
+  }, [early, lost, gone]);
   const applied: Applied | null = sent ? { ops: sent.ops, ask: sent.ask, ranges: sent.ranges, from: sent.from, lines: sent.lines, notes: sent.notes } : null;
 
   return {
@@ -850,7 +820,7 @@ export function useChatEditor({ userId, videos, busy, label }: Input): ChatEdito
     tool, setTool: writeTool, canNote, draft, pinVideo, startDraft, cancelDraft, saveDraft, editNote, removeNote, selectedNote, jumpNote, clearNote: () => selectNote(null), retryNote,
     tab, setTab, sfxPanel, openSfx, closeSfx,
     playing, clock, seek, toggle, pause, selectWords, selectScene, clearSelection,
-    open, close, openId, syncId, videoRef: ref, bindDriver, player, live,
+    open: setOpenId, close, openId, syncId, videoRef: ref, bindDriver, player, live,
     retry: () => setRound((value) => value + 1),
   };
 }

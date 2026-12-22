@@ -2,10 +2,11 @@
 
 import { Compass, PanelLeft, PanelRight, SlidersHorizontal, X, Zap } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname } from "next/navigation";
 import dynamic from "next/dynamic";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { presets, styles, tutorialUrl, type VideoStyle } from "../_lib/editor-data";
+import type { Screen } from "../_lib/chat-address";
 import { dismissNudge, EXPLORE_PATH, EXPLORE_VIDEO_PATH, getExplore, isShareId, myShares, shareVideo, unshareVideo, type ExploreShare } from "../_lib/explore";
 import { TEAM_TEMPLATES_PATH } from "../_lib/team-templates";
 import { fileKey, isMedia } from "../_lib/media";
@@ -21,6 +22,7 @@ import { changeProgressOf } from "../_lib/video-progress";
 import type { AccountMenuAction } from "./account-menu";
 import { useAccount } from "./account-provider";
 import { AuthModal } from "./auth-modal";
+import { ChatAddress } from "./chat-address";
 import { Composer } from "./composer";
 import { CreditsBalance } from "./credits-balance";
 import { Dialog, ModalSurface } from "./dialog";
@@ -76,26 +78,6 @@ const isWide = () => window.matchMedia(wideQuery).matches;
 const neverWide = () => false;
 type StyleSource = { id: string; title: string | null; removed: boolean };
 
-// "Use this style" on Explore opens the editor with `?style_source=<shareId>&style=<styleId>`.
-function StyleSourceReader({ onFound }: { onFound: (source: string, styleId: string | null) => void }) {
-  const params = useSearchParams();
-  const source = params.get("style_source");
-  const styleId = params.get("style");
-  useEffect(() => {
-    if (source) onFound(source, styleId);
-  }, [source, styleId, onFound]);
-  return null;
-}
-
-// "Edit" on a version opens the editor with `?edit=<versionId>`; reloading or going Back follows the address.
-function EditParamReader({ onFound }: { onFound: (id: string | null) => void }) {
-  const edit = useSearchParams().get("edit");
-  useEffect(() => {
-    onFound(edit);
-  }, [edit, onFound]);
-  return null;
-}
-
 const pillClass = "inline-flex h-10 items-center justify-center rounded-full px-4 text-[13px] font-medium whitespace-nowrap";
 const brandClass = "bg-brand text-brand-ink hover:bg-brand-hover";
 
@@ -104,7 +86,6 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const [activePreset, setActivePreset] = useState<string>();
   const [style, setStyle] = useState<VideoStyle>();
   const [styleSource, setStyleSource] = useState<StyleSource>();
-  const router = useRouter();
   const path = usePathname().replace(/\/$/, "");
   const exploreView = path === EXPLORE_PATH ? "list" : path === EXPLORE_VIDEO_PATH ? "video" : null;
   const onExplore = exploreView !== null;
@@ -137,20 +118,16 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const [answers, setAnswers] = useState<AnswerStore>({});
   // The first thing the creator does ends the automatic opening of an active video.
   const [touched, setTouched] = useState(false);
-  const [openedFor, setOpenedFor] = useState<string>();
+  // Chats made on this page, and a count of what the creator opened: the address needs both (see ChatAddress).
+  const [madeChats, setMadeChats] = useState<ReadonlySet<string>>(noKeys);
+  const [steps, setSteps] = useState(0);
+  const takeStep = () => setSteps((count) => count + 1);
+  // The address is followed from the second render on: by then the router is listening to the history.
+  const hydrated = useSyncExternalStore(subscribeNever, () => true, () => false);
   const turnCount = useRef(0);
   // One change request at a time: the composer and Apply both reach `sendChange`.
   const changeInFlight = useRef(false);
   const answering = useRef(new Set<string>());
-  // On a fresh visit, the newest video that is still in line or being edited opens once, unless the creator has done something.
-  if (accountId && list.status === "ready" && openedFor !== accountId && !touched) {
-    setOpenedFor(accountId);
-    const active = list.videos.find((video) => isActive(video.status));
-    if (active) {
-      setConversation({ owner: accountId, root: chatIdOf(active), turns: [] });
-      adoptChat(chatsOf(list.videos).find((chat) => chat.id === chatIdOf(active))?.videos ?? []);
-    }
-  }
   // The composer already shows this one; its row would read as an unfinished upload.
   const videos = useMemo(() => list.videos.filter((video) => video.id !== uploadingId), [list.videos, uploadingId]);
   const chats = useMemo(() => chatsOf(videos), [videos]);
@@ -199,36 +176,11 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const wasBusy = useRef(false);
   // The version the change being made was sent from: a creator still on it when the change finishes is taken to the new version.
   const changeMadeFrom = useRef<string | null>(null);
-  // A reload or a shared link with ?edit= opens the chat that holds that version.
-  const [editOpened, setEditOpened] = useState<string>();
-  if (!editor.openId && editOpened) setEditOpened(undefined);
-  if (accountId && list.status === "ready" && editor.openId && editOpened !== editor.openId) {
-    setEditOpened(editor.openId);
-    const target = list.videos.find((video) => video.id === editor.openId);
-    if (target) {
-      setTouched(true);
-      setChangeFrom(target.id);
-      if (openRoot !== chatIdOf(target)) {
-        adoptChat(chatsOf(list.videos).find((chat) => chat.id === chatIdOf(target))?.videos ?? []);
-        setConversation({ owner: accountId, root: chatIdOf(target), turns: [] });
-      }
-    }
-  }
   const editorOpenId = editor.openId;
   const editorSync = editor.syncId;
   const editorClose = editor.close;
   const editorLanded = editor.landed;
-  const listReady = list.status === "ready";
   const editorEarlyId = editor.earlyId;
-  // A finished version, or the one being made that the editor shows from its live preview.
-  const listHas = (id: string) => list.videos.some((video) => video.id === id && (video.status === "done" || (video.id === editorEarlyId && video.status === "processing")));
-  const knownEdit = editorOpenId !== null && listHas(editorOpenId);
-  // An id that is not one of the creator's finished versions goes away from the address.
-  useEffect(() => {
-    if (!accountId || !listReady || !editorOpenId || knownEdit) return;
-    editorSync(null);
-    router.replace("/", { scroll: false });
-  }, [accountId, listReady, editorOpenId, knownEdit, editorSync, router]);
   // When the change being made is finished, the editor opens the new version, or offers it when another version was opened meanwhile (see changeFinished).
   const newestDone = shown.findLast((turn) => turn.status === "done");
   // The new version offered, on the version it was offered on; it goes once the creator opens it or moves to another version.
@@ -236,8 +188,8 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   const goToVersion = useCallback((id: string) => {
     editorLanded(id);
     editorSync(id);
-    router.replace(`/?edit=${encodeURIComponent(id)}`, { scroll: false });
-  }, [editorLanded, editorSync, router]);
+    setChangeFrom(id);
+  }, [editorLanded, editorSync]);
   useEffect(() => {
     const was = wasBusy.current;
     wasBusy.current = busy;
@@ -288,6 +240,9 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   function openEditor(id: string) {
     setChangeFrom(id);
     setAnnounce("");
+    setTouched(true);
+    // Moving to another version while the editor is open keeps the same step, so Back leaves the editor.
+    if (editor.openId === null) takeStep();
     editor.open(id);
   }
 
@@ -529,14 +484,13 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     });
   }
 
-  const applyStyleSource = useCallback((source: string, styleId: string | null) => {
+  // "Use this style" on Explore opens the start screen with `?style_source=<shareId>&style=<styleId>`.
+  function applyStyleSource(source: string, styleId: string | null) {
     setTouched(true);
-    setConversation(undefined);
     setStyle(styles.find((item) => item.id === styleId));
     // An old or broken link still picks the style; only a real share is counted as a use.
     if (!isShareId(source)) {
       setStyleSource(undefined);
-      router.replace("/", { scroll: false });
       return;
     }
     setStyleSource({ id: source, title: null, removed: false });
@@ -544,8 +498,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       (item) => setStyleSource((current) => current?.id === source ? { id: source, title: item?.title ?? null, removed: !item } : current),
       () => {},
     );
-    router.replace("/", { scroll: false });
-  }, [router]);
+  }
 
   // Apply in the style picker: a style, or none ("Chosen for you").
   function applyStyle(next: VideoStyle | undefined) {
@@ -595,11 +548,11 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
     if (uploading) return;
     if (editor.openId) editorClose();
     setTouched(true);
+    takeStep();
     if (inChat) measureDock();
     resetDraft();
     setConversation(undefined);
     setModal(null);
-    if (offHome) router.push("/");
     pageScroll.current?.scrollTo({ top: 0 });
     focusComposer();
   }
@@ -608,7 +561,12 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
   function selectChat(id: string) {
     const chat = chats.find((item) => item.id === id);
     if (!chat || !accountId || uploading) return;
-    if (editor.openId) editorClose();
+    // Picking the open chat from its editor only closes the editor; anything else is a step of its own.
+    if (editor.openId && current?.root === id && !offHome) editorClose();
+    else {
+      if (editor.openId) editorClose();
+      takeStep();
+    }
     setTouched(true);
     if (!inChat) measureDock();
     if (current?.root !== id) {
@@ -619,13 +577,33 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       document.getElementById(`chat-turn-${chat.newest.id}`)?.scrollIntoView({ block: "nearest" });
     }
     setModal(null);
-    if (offHome) router.push("/");
+  }
+
+  // Shows what the address says: after a load, a link, Back or Forward (ChatAddress decides).
+  function showScreen(screen: Screen, keepDraft: boolean) {
+    if (editor.openId && screen.at !== "edit") editorSync(null);
+    const root = screen.at === "start" ? undefined : screen.at === "chat" ? screen.id : screen.chat;
+    if (root !== current?.root || (root === undefined && conversation)) {
+      if (inChat !== (root !== undefined)) measureDock();
+      if (!keepDraft) resetDraft();
+      if (root === undefined || !accountId) setConversation(undefined);
+      else {
+        adoptChat(chatsOf(list.videos).find((chat) => chat.id === root)?.videos ?? []);
+        setConversation({ owner: accountId, root, turns: [] });
+      }
+    }
+    if (screen.at === "edit") {
+      setTouched(true);
+      setChangeFrom(screen.id);
+      editorSync(screen.id);
+    }
   }
 
   // Videos that were deleted leave the open chat and the list at once.
   function forgetVideos(ids: string[]) {
     if (shown.every((turn) => ids.includes(turn.id))) measureDock();
     list.forget(ids);
+    setMadeChats((previous) => new Set([...previous].filter((id) => !ids.includes(id))));
     setConversation((previous) => {
       if (!previous || previous.owner !== accountId) return previous;
       const root = previous.root && ids.includes(previous.root) ? undefined : previous.root;
@@ -766,6 +744,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
         onCreated: (id) => {
           createdId = id;
           setUploadingId(id);
+          setMadeChats((previous) => new Set(previous).add(id));
           changeTurn((item) => ({ ...item, id }));
           setConversation((previous) => previous?.owner === account.id && previous.root === undefined ? { ...previous, root: id } : previous);
         },
@@ -777,6 +756,7 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
       focusComposer();
     } catch (error) {
       // The turn goes and the draft stays. Cancelling shows nothing.
+      setMadeChats((previous) => new Set([...previous].filter((id) => id !== createdId)));
       setConversation((previous) => {
         if (!previous || previous.owner !== account.id) return previous;
         const remaining = previous.turns.filter((item) => item.key !== key);
@@ -961,7 +941,11 @@ export function Editor({ brand, active }: { brand: ReactNode; active: boolean })
             )}
           </div>
           )}
-          {!offHome && <Suspense fallback={null}><StyleSourceReader onFound={applyStyleSource} /><EditParamReader onFound={editorSync} /></Suspense>}
+          {hydrated && <Suspense fallback={null}>
+            <ChatAddress accountId={accountId} videos={list.videos} listReady={list.status === "ready"} hasTurns={turns.length > 0} earlyId={editorEarlyId} uploading={uploading} made={madeChats} steps={steps} untouched={!touched}
+              screen={!openRoot ? { at: "start" } : editor.openId ? { at: "edit", id: editor.openId, chat: openRoot } : { at: "chat", id: openRoot }}
+              onShow={showScreen} onStyle={applyStyleSource} onStale={list.refresh} />
+          </Suspense>}
           <div ref={composerDock} id="composer-dock" className={`${offHome ? "hidden " : ""}${inEditor ? "relative z-20 mx-auto w-full shrink-0 px-3 pt-2 pb-1 md:absolute md:right-[calc(0.75rem+1px)] md:bottom-[calc(0.75rem+1px)] md:w-[calc(var(--editor-panel-w)-2px)] md:px-2 md:pt-2 md:pb-2" : `fixed right-4 bottom-(--dock-offset) left-[18px] z-20 md:right-auto md:left-auto md:mx-auto md:w-full md:max-w-[800px] md:px-4 ${inChat ? "max-md:before:absolute max-md:before:-inset-x-5 max-md:before:top-6 max-md:before:-bottom-10 max-md:before:-z-10 max-md:before:bg-canvas max-md:before:content-[''] md:shadow-[0_12px_0_var(--color-canvas)] md:sticky md:bottom-0 md:mt-auto md:pt-2 md:pb-4 md:bg-canvas md:before:absolute md:before:inset-x-0 md:before:bottom-full md:before:h-6 md:before:bg-linear-to-t md:before:from-canvas md:before:to-transparent md:before:content-['']" : "md:static md:z-auto md:pt-7"}`}`}>
             {/* The tray row sits in the dock, so it stays pinned right above the chat box. */}
             {inEditor && <div id="edit-tray-host" ref={setTrayHost} />}
